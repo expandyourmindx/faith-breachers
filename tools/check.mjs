@@ -35,14 +35,14 @@ const rules = [
     message: 'Math.random is not allowed; use a named stream from src/core/rng.js',
   },
   {
-    dirs: ['src/sim'],
+    dirs: ['src/sim', 'src/worldgen'],
     pattern: /(\bfrom\s*|\bimport\s*\(?\s*)['"]three(\/[^'"]*)?['"]/,
-    message: 'src/sim must not import three',
+    message: 'src/sim and src/worldgen must not import three',
   },
   {
-    dirs: ['src/sim'],
+    dirs: ['src/sim', 'src/worldgen'],
     pattern: /\b(window|document|localStorage)\b/,
-    message: 'src/sim must not use window, document or localStorage',
+    message: 'src/sim and src/worldgen must not use window, document or localStorage',
   },
   {
     dirs: ['src/input', 'src/render', 'src/debug'],
