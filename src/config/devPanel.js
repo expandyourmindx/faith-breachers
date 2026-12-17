@@ -165,6 +165,40 @@ export function createDevPanel(config, seedOptions = null) {
     if (saveSupported) {
       sysFolder.add(actions, 'saveToProject').name('Save to Project');
     }
+
+    if (system === 'atmosphere') {
+      const presetChoices = [];
+      for (const t of ['trench_badlands', 'impact_caldera', 'flooded_arc_mire', 'shattered_basalt_spires']) {
+        presetChoices.push(`${t}.variant0`, `${t}.variant1`);
+      }
+      const copyState = {
+        source: presetChoices[0],
+        copyToActive: () => {
+          const ovP = config.get('atmosphere.override.preset');
+          const ovV = config.get('atmosphere.override.variant');
+          const dstP = ovP && ovP !== 'auto' ? ovP : seedOptions?.getAtmosphere?.()?.preset ?? 'trench_badlands';
+          const dstV = ovV && ovV !== 'auto' ? ovV : String(seedOptions?.getAtmosphere?.()?.variant ?? 0);
+          const srcPrefix = `atmosphere.${copyState.source}.`;
+          const dstPrefix = `atmosphere.${dstP}.variant${dstV}.`;
+          const copyWalk = (node, p) => {
+            for (const k of Object.keys(node)) {
+              const v = node[k];
+              if (v && typeof v === 'object' && 'path' in v) {
+                if (v.path.startsWith(srcPrefix)) {
+                  const sub = v.path.slice(srcPrefix.length);
+                  config.set(dstPrefix + sub, config.get(v.path));
+                }
+              } else if (v && typeof v === 'object') {
+                copyWalk(v, `${p}.${k}`);
+              }
+            }
+          };
+          copyWalk(tree, 'atmosphere');
+        },
+      };
+      sysFolder.add(copyState, 'source', presetChoices).name('Copy From');
+      sysFolder.add(copyState, 'copyToActive').name('Copy to Active Preset');
+    }
   }
 
   function syncUI() {

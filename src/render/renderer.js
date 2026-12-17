@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { EventType } from '../core/protocol.js';
 import { findPlayer } from './renderState.js';
 import { createWorldGroup } from './worldMesh.js';
+import { createAtmosphereSystem } from './atmosphere.js';
+import { createParticleSystem } from './particles.js';
 
 const PLAYER_COLORS = [0x4f9dde, 0x6fcf6f, 0xe0c341, 0xc77dde];
 const DUMMY_COLOR = 0xb33a3a;
@@ -9,59 +11,23 @@ const FIRE_FLASH_MS = 80;
 
 // Draws render state. Reads state and reacts to events; never writes sim state.
 export function createRenderer({ config, container }) {
-  const fogColor = config.get('world.atmosphere.fogColor');
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(fogColor);
-  scene.fog = new THREE.FogExp2(fogColor, config.get('world.atmosphere.fogDensity'));
-
-  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 500);
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 2000);
   camera.rotation.order = 'YXZ';
   camera.position.set(0, 1.6, 6);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
   container.appendChild(renderer.domElement);
 
-  const hemi = new THREE.HemisphereLight(0x7d8fa3, 0x3d3024, 0.55);
-  scene.add(hemi);
-
-  const sun = new THREE.DirectionalLight(0xffe0b5, 1.55);
-  sun.position.set(80, 28, 55);
-  scene.add(sun);
-
-  // Sky gradient dome (horizon = fogColor, zenith = skyTopColor, 1 draw call).
-  const skyGeom = new THREE.SphereGeometry(1200, 24, 14);
-  const skyColors = new Float32Array(skyGeom.attributes.position.count * 3);
-  skyGeom.setAttribute('color', new THREE.BufferAttribute(skyColors, 3));
-  const skyDome = new THREE.Mesh(
-    skyGeom,
-    new THREE.MeshBasicMaterial({
-      vertexColors: true,
-      side: THREE.BackSide,
-      fog: false,
-      depthWrite: false,
-    })
-  );
-  scene.add(skyDome);
-
-  function updateSkyGradient(horizonHex, topHex) {
-    const bot = new THREE.Color(horizonHex);
-    const top = new THREE.Color(topHex);
-    const pos = skyGeom.attributes.position;
-    const col = skyGeom.attributes.color;
-    const c = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) {
-      const t = Math.max(0, Math.min(1, pos.getY(i) / 1200));
-      c.copy(bot).lerp(top, Math.pow(t, 0.65));
-      col.setXYZ(i, c.r, c.g, c.b);
-    }
-    col.needsUpdate = true;
-  }
-  let currentSkyTop = '#141a24';
-  updateSkyGradient(fogColor, currentSkyTop);
+  const atmosphere = createAtmosphereSystem({ scene, renderer, config });
+  const particles = createParticleSystem({ scene, config });
 
   let worldHandle = null;
+  let currentWorld = null;
   let soloPropGroup = null;
 
   const crosshair = document.createElement('div');
@@ -71,13 +37,11 @@ export function createRenderer({ config, container }) {
   document.body.appendChild(crosshair);
   let flashUntil = 0;
 
-  config.onChange('world.atmosphere.fogDensity', (density) => {
-    scene.fog.density = density;
-  });
-  config.onChange('world.atmosphere.fogColor', (color) => {
-    scene.fog.color.set(color);
-    scene.background.set(color);
-    updateSkyGradient(color, currentSkyTop);
+  config.onPrefixChange('atmosphere.', () => {
+    atmosphere.apply(currentWorld);
+    particles.apply(currentWorld);
+    worldHandle?.updateMaterialColors?.();
+    worldHandle?.updateWaterAppearance?.();
   });
 
   const liveColorKeys = [
@@ -147,37 +111,19 @@ export function createRenderer({ config, container }) {
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
+  let lastRenderMs = performance.now();
   return {
     domElement: renderer.domElement,
 
     async setWorld(world, propsManifest) {
+      currentWorld = world;
       if (worldHandle) {
         scene.remove(worldHandle.group);
         worldHandle.dispose();
         worldHandle = null;
       }
-      if (world.atmosphere) {
-        const atm = world.atmosphere;
-        scene.fog.density = atm.fogDensity;
-        scene.fog.color.set(atm.fogColor);
-        scene.background.set(atm.fogColor);
-        currentSkyTop = atm.skyTopColor ?? currentSkyTop;
-        updateSkyGradient(atm.fogColor, currentSkyTop);
-
-        const elevRad = ((atm.sunElevationDeg ?? 18) * Math.PI) / 180;
-        const dist = 120;
-        sun.position.set(
-          Math.cos(elevRad) * dist * 0.8,
-          Math.sin(elevRad) * dist,
-          Math.cos(elevRad) * dist * 0.6
-        );
-        sun.color.set(atm.sunColor);
-        sun.intensity = atm.sunIntensity;
-
-        if (atm.hemiSkyColor) hemi.color.set(atm.hemiSkyColor);
-        if (atm.hemiGroundColor) hemi.groundColor.set(atm.hemiGroundColor);
-        if (atm.hemiIntensity !== undefined) hemi.intensity = atm.hemiIntensity;
-      }
+      atmosphere.apply(world);
+      particles.apply(world);
       worldHandle = await createWorldGroup(world, propsManifest, config);
       worldHandle.group.visible = soloPropGroup === null;
       scene.add(worldHandle.group);
@@ -258,8 +204,14 @@ export function createRenderer({ config, container }) {
         }
       }
 
+      const nowMs = performance.now();
+      const dtSec = Math.min(0.1, Math.max(0.001, (nowMs - lastRenderMs) / 1000));
+      lastRenderMs = nowMs;
+      atmosphere.update(dtSec, camera.position);
+      particles.update(dtSec, camera.position, nowMs / 1000);
+
       crosshair.style.background =
-        performance.now() < flashUntil ? 'rgba(255,200,80,1)' : 'rgba(255,255,255,0.8)';
+        nowMs < flashUntil ? 'rgba(255,200,80,1)' : 'rgba(255,255,255,0.8)';
       renderer.render(scene, camera);
     },
   };

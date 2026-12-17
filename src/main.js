@@ -77,6 +77,10 @@ async function init() {
     seed: currentSeed,
     onSeedChange: (s) => rebuildWorld(s),
     onNewSeed: () => rebuildWorld(randomSeed()),
+    getAtmosphere: () => ({
+      preset: world?.atmospherePreset,
+      variant: world?.atmosphereVariant,
+    }),
   });
   attachPropViewer({ gui: panel.gui, manifest: propsManifest, renderer });
 

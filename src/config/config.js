@@ -4,6 +4,7 @@ import { serializeSystemConfig } from './persist.js';
 
 export const SYSTEMS = [
   'world',
+  'atmosphere',
   'pacing',
   'enemies',
   'player',
@@ -21,6 +22,7 @@ class ConfigManager {
     this._trees = new Map();
     this._overrides = {};
     this._changeListeners = new Map();
+    this._prefixListeners = [];
     this._applyListeners = { regen: new Set(), restart: new Set() };
     this._pendingApplies = new Set();
     this._stateListeners = new Set();
@@ -257,6 +259,15 @@ class ConfigManager {
     return () => this._changeListeners.get(path)?.delete(callback);
   }
 
+  onPrefixChange(prefix, callback) {
+    const rec = { prefix, callback };
+    this._prefixListeners.push(rec);
+    return () => {
+      const idx = this._prefixListeners.indexOf(rec);
+      if (idx !== -1) this._prefixListeners.splice(idx, 1);
+    };
+  }
+
   onApply(kind, callback) {
     if (!this._applyListeners[kind]) {
       console.warn(`[config] Unknown apply kind "${kind}".`);
@@ -273,9 +284,11 @@ class ConfigManager {
 
   _emitChange(path, value) {
     const listeners = this._changeListeners.get(path);
-    if (!listeners) return;
-    for (const cb of listeners) {
-      cb(value);
+    if (listeners) {
+      for (const cb of listeners) cb(value);
+    }
+    for (const rec of this._prefixListeners) {
+      if (path.startsWith(rec.prefix)) rec.callback(path, value);
     }
   }
 

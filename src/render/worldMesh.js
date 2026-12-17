@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { resolveActivePreset } from './atmosphere.js';
 
 function hash01(i) {
   let x = (i ^ 0x9e3779b9) >>> 0;
@@ -17,13 +18,19 @@ function computeTerrainVertexColors(world, config) {
   const count = heights.length;
   const colors = new Float32Array(count * 3);
 
-  const cBed = readColorArray(config, 'world.materials.colors.bedrock', '#6c6258');
+  const { prefix } = resolveActivePreset(config, world);
+  const ovOn = Boolean(config?.get(`${prefix}.ground.overrideEnabled`));
+
+  const cBed = readColorArray(config, ovOn ? `${prefix}.ground.bedrockColor` : 'world.materials.colors.bedrock', '#6c6258');
   const cScree = readColorArray(config, 'world.materials.colors.scree', '#5d554d');
   const cSed = readColorArray(config, 'world.materials.colors.sediment', '#7d6045');
   const cGrav = readColorArray(config, 'world.materials.colors.gravel', '#767168');
-  const cSand = readColorArray(config, 'world.materials.colors.sand', '#cbb07a');
-  const cMud = readColorArray(config, 'world.materials.colors.mud', '#3b3126');
-  const cSoil = readColorArray(config, 'world.materials.colors.soil', '#606443');
+  const cSand = readColorArray(config, ovOn ? `${prefix}.ground.sandColor` : 'world.materials.colors.sand', '#cbb07a');
+  const cMud = readColorArray(config, ovOn ? `${prefix}.ground.mudColor` : 'world.materials.colors.mud', '#3b3126');
+  const cSoil = readColorArray(config, ovOn ? `${prefix}.ground.soilColor` : 'world.materials.colors.soil', '#606443');
+
+  const tint = ovOn ? readColorArray(config, `${prefix}.ground.tintColor`, '#ffffff') : [1, 1, 1];
+  const tintStr = ovOn ? (config?.get(`${prefix}.ground.tintStrength`) ?? 0) : 0;
 
   const strataColors = [
     readColorArray(config, 'world.materials.colors.stratum0', '#8a7660'),
@@ -75,6 +82,12 @@ function computeTerrainVertexColors(world, config) {
       cSand[2] * wSand +
       cMud[2] * wMud +
       cSoil[2] * wSoil;
+
+    if (tintStr > 0) {
+      r = r * (1 - tintStr) + tint[0] * tintStr;
+      g = g * (1 - tintStr) + tint[1] * tintStr;
+      b = b * (1 - tintStr) + tint[2] * tintStr;
+    }
 
     const v = hash01(i) * variation;
     colors[i * 3] = Math.min(1, Math.max(0, r + v));
@@ -273,5 +286,16 @@ export async function createWorldGroup(world, _propsManifest, config) {
     });
   }
 
-  return { group, updateMaterialColors: terrain.updateColors, dispose };
+  function updateWaterAppearance() {
+    const { prefix } = resolveActivePreset(config, world);
+    const baseHex = config?.get(`${prefix}.water.color`) ?? '#226888';
+    const skyHex = config?.get(`${prefix}.sky.horizonColor`) ?? '#242b33';
+    const reflect = config?.get(`${prefix}.water.skyReflect`) ?? 0.3;
+    const opacity = config?.get(`${prefix}.water.opacity`) ?? 0.82;
+    waterMat.color.set(baseHex).lerp(new THREE.Color(skyHex), reflect);
+    waterMat.opacity = opacity;
+  }
+  updateWaterAppearance();
+
+  return { group, updateMaterialColors: terrain.updateColors, updateWaterAppearance, dispose };
 }

@@ -149,8 +149,12 @@ export function createDebugTools({ client, session, transport, config, seed, ele
       const info = renderer.getInfo();
       const inWater = local && currentWorld ? currentWorld.isWater(local.x, local.z) : false;
       const m = currentWorld?.metrics;
+      const ovP = config.get('atmosphere.override.preset');
+      const ovV = config.get('atmosphere.override.variant');
+      const atmP = ovP && ovP !== 'auto' ? ovP : m?.atmospherePreset ?? '';
+      const atmV = ovV && ovV !== 'auto' ? ovV : m?.atmosphereVariant ?? 0;
       const geoLine = m
-        ? `geo: v${m.variant} chk ${m.checksumHex} | water ${(m.waterPct * 100).toFixed(1)}% (L:${m.lakeCount} R:${m.riverCount} WF:${m.waterfallCount}) | walk ${(m.walkablePct * 100).toFixed(1)}% | gen ${m.timings.totalMs.toFixed(0)}ms`
+        ? `geo: v${m.variant} atm ${atmP}.v${atmV} chk ${m.checksumHex} | water ${(m.waterPct * 100).toFixed(1)}% (L:${m.lakeCount} R:${m.riverCount} WF:${m.waterfallCount}) | walk ${(m.walkablePct * 100).toFixed(1)}% | gen ${m.timings.totalMs.toFixed(0)}ms`
         : '';
       const lines = [
         `FAITH BREACHERS debug          seed ${currentSeed}   ${currentWorld?.topology ?? ''}`,
