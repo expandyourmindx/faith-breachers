@@ -1,0 +1,190 @@
+import GUI from 'lil-gui';
+import { isPlainObject } from './schema.js';
+import { exportSystemJson, isSaveToProjectSupported, saveSystemToProject } from './persist.js';
+
+function injectPanelStyles() {
+  if (document.getElementById('fb-dev-panel-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'fb-dev-panel-styles';
+  style.textContent = `
+    .lil-gui .controller.fb-modified {
+      border-left: 3px solid #f59e0b;
+      background: rgba(245, 158, 11, 0.08);
+    }
+    .lil-gui .controller.fb-modified > .name::after {
+      content: " *";
+      color: #f59e0b;
+      font-weight: bold;
+    }
+    .fb-pending-bar {
+      display: none;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      padding: 6px 8px;
+      background: #2a2112;
+      border-bottom: 1px solid #f59e0b;
+      color: #fde68a;
+      font-size: 11px;
+    }
+    .fb-pending-bar.visible {
+      display: flex;
+    }
+    .fb-pending-badge {
+      font-weight: 600;
+      margin-right: auto;
+    }
+    .fb-pending-btn {
+      background: #f59e0b;
+      color: #111827;
+      border: none;
+      border-radius: 3px;
+      padding: 3px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .fb-pending-btn:hover {
+      background: #fbbf24;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function isEntryNode(node) {
+  return isPlainObject(node) && typeof node.path === 'string' && 'fileValue' in node;
+}
+
+export function createDevPanel(config) {
+  injectPanelStyles();
+
+  const gui = new GUI({ title: 'Config (` to toggle)', width: 340 });
+  gui.hide();
+
+  const pendingBar = document.createElement('div');
+  pendingBar.className = 'fb-pending-bar';
+
+  const pendingBadge = document.createElement('span');
+  pendingBadge.className = 'fb-pending-badge';
+  pendingBadge.textContent = 'Pending changes';
+
+  const regenBtn = document.createElement('button');
+  regenBtn.className = 'fb-pending-btn';
+  regenBtn.textContent = 'Regenerate';
+  regenBtn.addEventListener('click', () => config.triggerApply('regen'));
+
+  const restartBtn = document.createElement('button');
+  restartBtn.className = 'fb-pending-btn';
+  restartBtn.textContent = 'Restart';
+  restartBtn.addEventListener('click', () => config.triggerApply('restart'));
+
+  pendingBar.append(pendingBadge, regenBtn, restartBtn);
+  const childrenEl = gui.domElement.querySelector(':scope > .children');
+  if (childrenEl) {
+    gui.domElement.insertBefore(pendingBar, childrenEl);
+  } else {
+    gui.domElement.appendChild(pendingBar);
+  }
+
+  const controllerRecords = [];
+  const saveSupported = isSaveToProjectSupported();
+
+  function buildFolder(folder, node) {
+    for (const key of Object.keys(node)) {
+      const child = node[key];
+      if (isEntryNode(child)) {
+        const proxy = { [key]: child.value };
+        let ctrl;
+        if (child.type === 'select') {
+          ctrl = folder.add(proxy, key, child.options);
+        } else if (child.type === 'boolean') {
+          ctrl = folder.add(proxy, key);
+        } else {
+          ctrl = folder.add(proxy, key, child.min, child.max, child.step);
+        }
+
+        const tooltip = `${child.description} [apply: ${child.apply}]`;
+        ctrl.domElement.title = tooltip;
+
+        ctrl.onChange((val) => {
+          config.set(child.path, val);
+        });
+
+        controllerRecords.push({ entry: child, proxy, key, ctrl });
+      } else if (isPlainObject(child)) {
+        const subFolder = folder.addFolder(key);
+        buildFolder(subFolder, child);
+      }
+    }
+  }
+
+  for (const [system, tree] of config.getTrees()) {
+    const sysFolder = gui.addFolder(system);
+    sysFolder.close();
+    buildFolder(sysFolder, tree);
+
+    const actions = {
+      resetToFile: () => config.resetSystem(system),
+      exportJson: () => exportSystemJson(system, config.serializeSystem(system)),
+      saveToProject: async () => {
+        try {
+          await saveSystemToProject(system, config.serializeSystem(system));
+          config.markSystemSaved(system);
+        } catch (err) {
+          if (err?.name !== 'AbortError') {
+            console.error(`[config] Save to Project failed for "${system}":`, err);
+            alert(err?.message || `Failed to save ${system}.json`);
+          }
+        }
+      },
+    };
+
+    sysFolder.add(actions, 'resetToFile').name('Reset to file');
+    sysFolder.add(actions, 'exportJson').name('Export');
+    if (saveSupported) {
+      sysFolder.add(actions, 'saveToProject').name('Save to Project');
+    }
+  }
+
+  function syncUI() {
+    for (const rec of controllerRecords) {
+      const current = config.get(rec.entry.path);
+      if (rec.proxy[rec.key] !== current) {
+        rec.proxy[rec.key] = current;
+        rec.ctrl.updateDisplay();
+      }
+      rec.ctrl.domElement.classList.toggle('fb-modified', config.isModified(rec.entry.path));
+    }
+
+    const pending = config.getPendingApplies();
+    const hasRegen = pending.has('regen');
+    const hasRestart = pending.has('restart');
+    pendingBar.classList.toggle('visible', hasRegen || hasRestart);
+    regenBtn.style.display = hasRegen ? '' : 'none';
+    restartBtn.style.display = hasRestart ? '' : 'none';
+  }
+
+  syncUI();
+  config.onStateChange(syncUI);
+
+  let visible = false;
+  function toggle() {
+    visible = !visible;
+    if (visible) {
+      gui.show();
+    } else {
+      gui.hide();
+    }
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Backquote' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      toggle();
+    }
+  });
+
+  return { gui, toggle, syncUI };
+}
