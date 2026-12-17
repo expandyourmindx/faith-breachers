@@ -133,7 +133,7 @@
       "apply": "regen"
     },
     "worldSize": {
-      "value": 800,
+      "value": 1200,
       "min": 400,
       "max": 1600,
       "step": 50,
@@ -468,6 +468,14 @@
         "max": 360,
         "step": 10,
         "description": "Radius of the playable area in units; dramatic backdrop lies beyond.",
+        "apply": "regen"
+      },
+      "backdropStartRadius": {
+        "value": 450,
+        "min": 250,
+        "max": 700,
+        "step": 10,
+        "description": "Radius from world center where dramatic backdrop mountains begin.",
         "apply": "regen"
       },
       "reliefScale": {
@@ -900,6 +908,80 @@
       "value": false,
       "description": "Toggle between smoothly blended vertex colors and chunky per-face PS1 colors.",
       "apply": "live"
+    }
+  },
+  "site": {
+    "firstGasRingRadius": {
+      "value": 300,
+      "min": 180,
+      "max": 420,
+      "step": 10,
+      "description": "Radius of the first gas ring (playable area) centered on the Obelisk.",
+      "apply": "regen"
+    },
+    "candidateCount": {
+      "value": 24,
+      "min": 8,
+      "max": 48,
+      "step": 2,
+      "description": "Number of candidate Obelisk sites evaluated across the world.",
+      "apply": "regen"
+    },
+    "qualityThreshold": {
+      "value": 0.55,
+      "min": 0.2,
+      "max": 0.9,
+      "step": 0.05,
+      "description": "Minimum normalized score for a candidate site to enter the seed pool.",
+      "apply": "regen"
+    },
+    "holdoutRingRadius": {
+      "value": 28,
+      "min": 15,
+      "max": 50,
+      "step": 1,
+      "description": "Radius in units of the defensible holdout ring around the Obelisk.",
+      "apply": "regen"
+    },
+    "exitPortalDistanceMin": {
+      "value": 14,
+      "min": 6,
+      "max": 40,
+      "step": 1,
+      "description": "Minimum distance in units from the Obelisk to the Exit Portal.",
+      "apply": "regen"
+    },
+    "exitPortalDistanceMax": {
+      "value": 26,
+      "min": 10,
+      "max": 60,
+      "step": 1,
+      "description": "Maximum distance in units from the Obelisk to the Exit Portal.",
+      "apply": "regen"
+    },
+    "spawnCandidates": {
+      "value": 16,
+      "min": 4,
+      "max": 32,
+      "step": 2,
+      "description": "Number of spawn and Entry Portal candidates evaluated per seed.",
+      "apply": "regen"
+    },
+    "maxRouteSlopeDeg": {
+      "value": 35,
+      "min": 20,
+      "max": 50,
+      "step": 1,
+      "description": "Maximum slope angle in degrees traversable by A* routes.",
+      "apply": "regen"
+    },
+    "maxRerolls": {
+      "value": 8,
+      "min": 1,
+      "max": 20,
+      "step": 1,
+      "description": "Maximum placement rerolls when a required A* route fails.",
+      "apply": "regen"
     }
   }
 }
