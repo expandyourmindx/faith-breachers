@@ -172,5 +172,165 @@
       "description": "Probability per seed of rolling an extreme terrain or moisture variant.",
       "apply": "regen"
     }
+  },
+  "battle": {
+    "crossRouteChance": {
+      "value": 0.85,
+      "min": 0.5,
+      "max": 1.0,
+      "step": 0.05,
+      "description": "Probability that the front line crosses the spawn-to-Obelisk path.",
+      "apply": "regen"
+    },
+    "craterCount": {
+      "value": 42,
+      "min": 5,
+      "max": 120,
+      "step": 1,
+      "description": "Number of artillery craters scarred along the battlefront.",
+      "apply": "regen"
+    },
+    "trenchCount": {
+      "value": 6,
+      "min": 0,
+      "max": 20,
+      "step": 1,
+      "description": "Number of dug-in trench scars along the battlefront.",
+      "apply": "regen"
+    },
+    "trailWidth": {
+      "value": 3.5,
+      "min": 1.5,
+      "max": 8,
+      "step": 0.5,
+      "description": "Half-width clearance of generated trails in units.",
+      "apply": "regen"
+    }
+  },
+  "pois": {
+    "clearingRadius": {
+      "value": 13,
+      "min": 8,
+      "max": 24,
+      "step": 1,
+      "description": "Radius of the cleared area around each POI Armament Cradle.",
+      "apply": "regen"
+    },
+    "minDistanceFromSpawn": {
+      "value": 85,
+      "min": 50,
+      "max": 150,
+      "step": 5,
+      "description": "Minimum distance in units of POIs from the Entry Portal.",
+      "apply": "regen"
+    },
+    "maxDistanceFromSpawn": {
+      "value": 230,
+      "min": 120,
+      "max": 320,
+      "step": 5,
+      "description": "Maximum distance in units of POIs from the Entry Portal.",
+      "apply": "regen"
+    }
+  },
+  "props": {
+    "scatterCount": {
+      "value": 220,
+      "min": 20,
+      "max": 500,
+      "step": 10,
+      "description": "Total era-layered scatter props placed across the map.",
+      "apply": "regen"
+    },
+    "vignetteCount": {
+      "value": 16,
+      "min": 0,
+      "max": 40,
+      "step": 1,
+      "description": "Number of small story vignette clusters placed in the world.",
+      "apply": "regen"
+    },
+    "ancientMaxTilt": {
+      "value": 0.35,
+      "min": 0,
+      "max": 0.8,
+      "step": 0.05,
+      "description": "Maximum tilt in radians for ancient era props.",
+      "apply": "regen"
+    },
+    "ww1MaxTilt": {
+      "value": 0.18,
+      "min": 0,
+      "max": 0.6,
+      "step": 0.02,
+      "description": "Maximum tilt in radians for WW1 era props.",
+      "apply": "regen"
+    },
+    "arcTechMaxTilt": {
+      "value": 0.08,
+      "min": 0,
+      "max": 0.4,
+      "step": 0.02,
+      "description": "Maximum tilt in radians for arc-tech era props.",
+      "apply": "regen"
+    }
+  },
+  "topologyAtmosphere": {
+    "trenchBadlandsFogDensity": {
+      "value": 0.014,
+      "min": 0,
+      "max": 0.08,
+      "step": 0.001,
+      "description": "Default fog density for Trench Badlands.",
+      "apply": "regen"
+    },
+    "trenchBadlandsFogColor": {
+      "value": "#2a241e",
+      "options": ["#2a241e", "#182028", "#26303d", "#1d2922"],
+      "description": "Default fog color for Trench Badlands.",
+      "apply": "regen"
+    },
+    "impactCalderaFogDensity": {
+      "value": 0.012,
+      "min": 0,
+      "max": 0.08,
+      "step": 0.001,
+      "description": "Default fog density for Impact Caldera.",
+      "apply": "regen"
+    },
+    "impactCalderaFogColor": {
+      "value": "#262024",
+      "options": ["#262024", "#2a241e", "#182028", "#0e1318"],
+      "description": "Default fog color for Impact Caldera.",
+      "apply": "regen"
+    },
+    "floodedArcMireFogDensity": {
+      "value": 0.016,
+      "min": 0,
+      "max": 0.08,
+      "step": 0.001,
+      "description": "Default fog density for Flooded Arc-Mire.",
+      "apply": "regen"
+    },
+    "floodedArcMireFogColor": {
+      "value": "#182524",
+      "options": ["#182524", "#182028", "#1d2922", "#0e1318"],
+      "description": "Default fog color for Flooded Arc-Mire.",
+      "apply": "regen"
+    },
+    "shatteredBasaltSpiresFogDensity": {
+      "value": 0.013,
+      "min": 0,
+      "max": 0.08,
+      "step": 0.001,
+      "description": "Default fog density for Shattered Basalt Spires.",
+      "apply": "regen"
+    },
+    "shatteredBasaltSpiresFogColor": {
+      "value": "#1b222c",
+      "options": ["#1b222c", "#182028", "#26303d", "#0e1318"],
+      "description": "Default fog color for Shattered Basalt Spires.",
+      "apply": "regen"
+    }
   }
 }
