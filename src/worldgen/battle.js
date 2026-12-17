@@ -42,6 +42,7 @@ export function generateBattleAndScars({ config, rng, terrain }) {
   const crossChance = readNum(config, 'world.battle.crossRouteChance', 0.85);
   const craterCount = Math.round(readNum(config, 'world.battle.craterCount', 42));
   const trenchCount = Math.round(readNum(config, 'world.battle.trenchCount', 6));
+  const trenchDepth = readNum(config, 'world.terrain.trenchDepth', 3.0);
 
   const obX = terrain.obelisk.pos.x;
   const obZ = terrain.obelisk.pos.z;
@@ -119,23 +120,24 @@ export function generateBattleAndScars({ config, rng, terrain }) {
     }
   }
 
-  // Stamp dug-in trench scars along the battlefront.
+  // Stamp dug-in trench network along the battlefront.
   const trenches = [];
+  const depthScale = terrain.topology === 'trench_badlands' ? trenchDepth * 1.25 : trenchDepth * 0.75;
   for (let i = 0; i < trenchCount; i++) {
-    const along = stream.range(-0.75, 0.75);
-    const spread = stream.range(-28, 28);
+    const along = stream.range(-0.78, 0.78);
+    const spread = stream.range(-24, 24);
     const tx = cx + dx * along - Math.sin(lineAngle) * spread;
     const tz = cz + dz * along + Math.cos(lineAngle) * spread;
-    const tAng = lineAngle + stream.range(-0.25, 0.25);
-    const tHalf = stream.range(10, 20);
+    const tAng = lineAngle + stream.range(-0.2, 0.2);
+    const tHalf = stream.range(14, 26);
     const ax = tx - Math.cos(tAng) * tHalf;
     const az = tz - Math.sin(tAng) * tHalf;
     const bx = tx + Math.cos(tAng) * tHalf;
     const bz = tz + Math.sin(tAng) * tHalf;
     if (distToSegment2D(0, 0, ax, az, bx, bz) < portalSafe + 6) continue;
 
-    trenches.push({ ax, az, bx, bz });
-    const trenchRadius = 3.2;
+    trenches.push({ ax, az, bx, bz, angle: tAng });
+    const trenchRadius = 3.6;
     const minIx = Math.max(0, Math.floor((Math.min(ax, bx) - trenchRadius * 2 + half) / step));
     const maxIx = Math.min(res, Math.ceil((Math.max(ax, bx) + trenchRadius * 2 + half) / step));
     const minIz = Math.max(0, Math.floor((Math.min(az, bz) - trenchRadius * 2 + half) / step));
@@ -150,9 +152,9 @@ export function generateBattleAndScars({ config, rng, terrain }) {
         const idx = iz * (res + 1) + ix;
         const nd = d / trenchRadius;
         if (nd < 1) {
-          terrain.heights[idx] -= 1.5 * (1 - nd * nd);
+          terrain.heights[idx] -= depthScale * (1 - nd * nd);
         }
-        terrain.layers.warDamage[idx] = Math.min(1, terrain.layers.warDamage[idx] + 0.25);
+        terrain.layers.warDamage[idx] = Math.min(1, terrain.layers.warDamage[idx] + 0.35);
       }
     }
   }
