@@ -144,6 +144,12 @@ class ConfigManager {
       if (!entry.options.includes(val)) return { ok: false, reason: 'value not in options' };
       return { ok: true, value: val };
     }
+    if (entry.type === 'color') {
+      if (typeof val !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(val)) {
+        return { ok: false, reason: 'expected #rrggbb hex color' };
+      }
+      return { ok: true, value: val.toLowerCase() };
+    }
     return { ok: false, reason: 'unknown type' };
   }
 

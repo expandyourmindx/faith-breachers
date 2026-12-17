@@ -116,6 +116,8 @@ export function createDevPanel(config, seedOptions = null) {
         let ctrl;
         if (child.type === 'select') {
           ctrl = folder.add(proxy, key, child.options);
+        } else if (child.type === 'color') {
+          ctrl = folder.addColor(proxy, key);
         } else if (child.type === 'boolean') {
           ctrl = folder.add(proxy, key);
         } else {
