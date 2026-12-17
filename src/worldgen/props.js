@@ -1,5 +1,6 @@
 import { readNum } from './configUtil.js';
 import { isOnTrail } from './battle.js';
+import { PI, TWO_PI, approxCos, approxSin, hypot2 } from './math.js';
 
 function selectByTags(manifest, { era, type, biome }) {
   return manifest.filter((p) => {
@@ -41,10 +42,10 @@ function eraSinkAndTilt(era, stream, config) {
 }
 
 function isExcluded(x, z, { terrain, pois, paths, trailWidth }) {
-  if (Math.hypot(x, z) < terrain.portalFlattenRadius) return true;
-  if (Math.hypot(x - terrain.obelisk.pos.x, z - terrain.obelisk.pos.z) < 9) return true;
+  if (hypot2(x, z) < terrain.portalFlattenRadius) return true;
+  if (hypot2(x - terrain.obelisk.pos.x, z - terrain.obelisk.pos.z) < 9) return true;
   for (const poi of pois) {
-    if (Math.hypot(x - poi.pos.x, z - poi.pos.z) < poi.clearingRadius) return true;
+    if (hypot2(x - poi.pos.x, z - poi.pos.z) < poi.clearingRadius) return true;
   }
   if (isOnTrail(x, z, paths, trailWidth)) return true;
   return false;
@@ -128,7 +129,7 @@ export function generatePropsAndVignettes({ config, rng, terrain, battle, pois, 
     if (!entry) return false;
     const [sMin, sMax] = entry.sizeRange ?? [1, 1];
     const scale = stream.range(sMin, sMax);
-    const yaw = yawOverride ?? stream.range(-Math.PI, Math.PI);
+    const yaw = yawOverride ?? stream.range(-PI, PI);
     const { sink, tiltX, tiltZ } = eraSinkAndTilt(entry.era, stream, config);
     const p = makePlacement(entry, x, z, scale, yaw, sink, tiltX, tiltZ, terrain);
     placements.push(p);
@@ -157,10 +158,10 @@ export function generatePropsAndVignettes({ config, rng, terrain, battle, pois, 
 
   // 1. First view: one LARGE framing prop (5-15u) at 12-18u inside the starting view cone,
   //    plus a large midground silhouette at 48-78u.
-  const fwdX = -Math.sin(terrain.spawn.yaw);
-  const fwdZ = -Math.cos(terrain.spawn.yaw);
-  const rightX = Math.cos(terrain.spawn.yaw);
-  const rightZ = -Math.sin(terrain.spawn.yaw);
+  const fwdX = -approxSin(terrain.spawn.yaw);
+  const fwdZ = -approxCos(terrain.spawn.yaw);
+  const rightX = approxCos(terrain.spawn.yaw);
+  const rightZ = -approxSin(terrain.spawn.yaw);
 
   for (const [dMin, dMax, latMin, latMax, pool] of [
     [13, 18, 4.5, 7.5, largePool.length ? largePool : trenchProps],
@@ -197,10 +198,10 @@ export function generatePropsAndVignettes({ config, rng, terrain, battle, pois, 
     addPlacement(pickFrom(anchorPool, vignetteStream), cx, cz, vignetteStream);
     const companions = vignetteStream.int(2, 3);
     for (let c = 0; c < companions; c++) {
-      const ang = vignetteStream.range(0, Math.PI * 2);
+      const ang = vignetteStream.range(0, TWO_PI);
       const r = vignetteStream.range(1.6, 4.2);
-      const px = cx + Math.cos(ang) * r;
-      const pz = cz + Math.sin(ang) * r;
+      const px = cx + approxCos(ang) * r;
+      const pz = cz + approxSin(ang) * r;
       if (!terrain.isWater(px, pz) && !isExcluded(px, pz, exclusions)) {
         const subPool = c === 0 ? debrisPool : trenchProps;
         addPlacement(pickFrom(subPool.length ? subPool : trenchProps, vignetteStream), px, pz, vignetteStream);
@@ -221,8 +222,8 @@ export function generatePropsAndVignettes({ config, rng, terrain, battle, pois, 
       const bx = tr.ax + (tr.bx - tr.ax) * t;
       const bz = tr.az + (tr.bz - tr.az) * t;
       const side = propStream.next() < 0.5 ? 1 : -1;
-      const px = bx - Math.sin(tr.angle ?? 0) * side * propStream.range(3.8, 5.5);
-      const pz = bz + Math.cos(tr.angle ?? 0) * side * propStream.range(3.8, 5.5);
+      const px = bx - approxSin(tr.angle ?? 0) * side * propStream.range(3.8, 5.5);
+      const pz = bz + approxCos(tr.angle ?? 0) * side * propStream.range(3.8, 5.5);
       if (terrain.isWater(px, pz) || isExcluded(px, pz, exclusions)) continue;
       if (addPlacement(pickFrom(trenchProps, propStream), px, pz, propStream, tr.angle ?? 0)) placed++;
     }
@@ -234,10 +235,10 @@ export function generatePropsAndVignettes({ config, rng, terrain, battle, pois, 
     if (propStream.next() > 0.45) continue;
     const count = propStream.int(2, 4);
     for (let k = 0; k < count && placed < scatterBudget; k++) {
-      const ang = propStream.range(0, Math.PI * 2);
+      const ang = propStream.range(0, TWO_PI);
       const r = cr.radius * propStream.range(0.85, 1.45);
-      const px = cr.x + Math.cos(ang) * r;
-      const pz = cr.z + Math.sin(ang) * r;
+      const px = cr.x + approxCos(ang) * r;
+      const pz = cr.z + approxSin(ang) * r;
       if (terrain.isWater(px, pz) || isExcluded(px, pz, exclusions)) continue;
       const useLarge = k === 0 && largePlaced < largeBudget && propStream.next() < 0.25 && arcLarge.length;
       const entry = useLarge ? pickFrom(arcLarge, propStream) : pickFrom(arcSmall, propStream);
@@ -266,10 +267,10 @@ export function generatePropsAndVignettes({ config, rng, terrain, battle, pois, 
 
     const members = propStream.int(5, 9);
     for (let m = 0; m < members && placed < scatterBudget; m++) {
-      const ang = propStream.range(0, Math.PI * 2);
+      const ang = propStream.range(0, TWO_PI);
       const dist = propStream.range(3.0, 14.0);
-      const px = cx + Math.cos(ang) * dist;
-      const pz = cz + Math.sin(ang) * dist;
+      const px = cx + approxCos(ang) * dist;
+      const pz = cz + approxSin(ang) * dist;
       if (terrain.isWater(px, pz) || isExcluded(px, pz, exclusions)) continue;
       const pool = isRuinCluster ? ancientSmall : [...treePool, ...trenchProps];
       if (addPlacement(pickFrom(pool, propStream), px, pz, propStream)) placed++;

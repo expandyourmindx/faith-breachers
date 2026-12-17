@@ -1,3 +1,5 @@
+import { TWO_PI, approxCos, approxSin } from './math.js';
+
 // Deterministic 2D noise functions seeded from an rng stream.
 // No Math.random, no DOM, no Three.js.
 
@@ -24,9 +26,9 @@ export function createNoise2D(stream) {
   const gradX = new Float32Array(256);
   const gradY = new Float32Array(256);
   for (let i = 0; i < 256; i++) {
-    const a = stream.next() * Math.PI * 2;
-    gradX[i] = Math.cos(a);
-    gradY[i] = Math.sin(a);
+    const a = stream.next() * TWO_PI;
+    gradX[i] = approxCos(a);
+    gradY[i] = approxSin(a);
   }
 
   function grad(ix, iy, dx, dy) {

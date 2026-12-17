@@ -1,3 +1,4 @@
+import { PI, TWO_PI, approxAtan2, approxCos, approxExp, approxSin, hypot2 } from './math.js';
 import { createNoise2D } from './noise.js';
 import { readNum, readRange } from './configUtil.js';
 
@@ -18,16 +19,16 @@ function smoothstep(edge0, edge1, x) {
 }
 
 function wrapAngle(a) {
-  return Math.atan2(Math.sin(a), Math.cos(a));
+  return approxAtan2(approxSin(a), approxCos(a));
 }
 
 function distToSeg(px, pz, ax, az, bx, bz) {
   const vx = bx - ax;
   const vz = bz - az;
   const lenSq = vx * vx + vz * vz;
-  if (lenSq <= 1e-6) return Math.hypot(px - ax, pz - az);
+  if (lenSq <= 1e-6) return hypot2(px - ax, pz - az);
   const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / lenSq));
-  return Math.hypot(px - (ax + t * vx), pz - (az + t * vz));
+  return hypot2(px - (ax + t * vx), pz - (az + t * vz));
 }
 
 export function generateTerrain({ config, rng }) {
@@ -57,9 +58,9 @@ export function generateTerrain({ config, rng }) {
 
   // Independent variation layers.
   const warNoise = createNoise2D(rng.stream('worldgen.layers.warDamage'));
-  const warAngle = rng.stream('worldgen.layers.warDamage').range(0, Math.PI * 2);
-  const warDirX = Math.cos(warAngle);
-  const warDirZ = Math.sin(warAngle);
+  const warAngle = rng.stream('worldgen.layers.warDamage').range(0, TWO_PI);
+  const warDirX = approxCos(warAngle);
+  const warDirZ = approxSin(warAngle);
 
   const moistNoise = createNoise2D(rng.stream('worldgen.layers.moisture'));
   const coldNoise = createNoise2D(rng.stream('worldgen.layers.cold'));
@@ -73,14 +74,14 @@ export function generateTerrain({ config, rng }) {
   const [flatMin, flatMax] = readRange(config, 'world.portalFlattenRadiusMin', 'world.portalFlattenRadiusMax', 6, 8);
 
   const obeliskDist = structStream.range(obMin, obMax);
-  const obeliskAngle = structStream.range(0, Math.PI * 2);
-  const obeliskX = Math.cos(obeliskAngle) * obeliskDist;
-  const obeliskZ = Math.sin(obeliskAngle) * obeliskDist;
+  const obeliskAngle = structStream.range(0, TWO_PI);
+  const obeliskX = approxCos(obeliskAngle) * obeliskDist;
+  const obeliskZ = approxSin(obeliskAngle) * obeliskDist;
 
   const facingOffsetDeg = structStream.range(offMin, offMax);
   const facingSign = structStream.next() < 0.5 ? -1 : 1;
-  const toObeliskYaw = Math.atan2(-obeliskX, -obeliskZ);
-  const spawnYaw = wrapAngle(toObeliskYaw + facingSign * (facingOffsetDeg * Math.PI) / 180);
+  const toObeliskYaw = approxAtan2(-obeliskX, -obeliskZ);
+  const spawnYaw = wrapAngle(toObeliskYaw + facingSign * (facingOffsetDeg * PI) / 180);
   const portalFlattenRadius = structStream.range(flatMin, flatMax);
 
   const half = worldSize * 0.5;
@@ -99,14 +100,14 @@ export function generateTerrain({ config, rng }) {
     for (let c = 0; c < clusterCount; c++) {
       const cx = terrainStream.range(-half * 0.78, half * 0.78);
       const cz = terrainStream.range(-half * 0.78, half * 0.78);
-      if (Math.hypot(cx, cz) < 32 || Math.hypot(cx - obeliskX, cz - obeliskZ) < 28) continue;
+      if (hypot2(cx, cz) < 32 || hypot2(cx - obeliskX, cz - obeliskZ) < 28) continue;
       const cols = terrainStream.int(2, 4);
       for (let k = 0; k < cols; k++) {
-        const ang = terrainStream.range(0, Math.PI * 2);
+        const ang = terrainStream.range(0, TWO_PI);
         const off = terrainStream.range(0, 18);
         basaltColumns.push({
-          x: cx + Math.cos(ang) * off,
-          z: cz + Math.sin(ang) * off,
+          x: cx + approxCos(ang) * off,
+          z: cz + approxSin(ang) * off,
           r: terrainStream.range(9, 22),
           h: terrainStream.range(12, basaltHeight),
         });
@@ -119,10 +120,10 @@ export function generateTerrain({ config, rng }) {
   const calderaZ = obeliskZ * 0.48 + terrainStream.range(-30, 30);
   const calderaRadius = extremeCrater ? terrainStream.range(175, 220) : terrainStream.range(125, 165);
   const rimBreaches = [
-    Math.atan2(-calderaZ, -calderaX), // entry breach facing spawn
-    Math.atan2(obeliskZ - calderaZ, obeliskX - calderaX), // breach toward Obelisk
-    terrainStream.range(0, Math.PI * 2),
-    terrainStream.range(0, Math.PI * 2),
+    approxAtan2(-calderaZ, -calderaX), // entry breach facing spawn
+    approxAtan2(obeliskZ - calderaZ, obeliskX - calderaX), // breach toward Obelisk
+    terrainStream.range(0, TWO_PI),
+    terrainStream.range(0, TWO_PI),
   ];
 
   // Flooded Arc-Mire islands + narrow land bridges.
@@ -132,11 +133,11 @@ export function generateTerrain({ config, rng }) {
     mireIslands.push({ x: 0, z: 0, r: 24, h: mireHeight });
     mireIslands.push({ x: obeliskX, z: obeliskZ, r: 28, h: mireHeight + 1.5 });
     for (let i = 0; i < 10; i++) {
-      const ang = terrainStream.range(0, Math.PI * 2);
+      const ang = terrainStream.range(0, TWO_PI);
       const d = terrainStream.range(45, half * 0.72);
       mireIslands.push({
-        x: Math.cos(ang) * d,
-        z: Math.sin(ang) * d,
+        x: approxCos(ang) * d,
+        z: approxSin(ang) * d,
         r: terrainStream.range(22, 46),
         h: terrainStream.range(mireHeight * 0.65, mireHeight * 1.15),
       });
@@ -163,9 +164,9 @@ export function generateTerrain({ config, rng }) {
   }
 
   // Trench Badlands ridge angle.
-  const ridgeAngle = terrainStream.range(0, Math.PI);
-  const ridgeCos = Math.cos(ridgeAngle);
-  const ridgeSin = Math.sin(ridgeAngle);
+  const ridgeAngle = terrainStream.range(0, PI);
+  const ridgeCos = approxCos(ridgeAngle);
+  const ridgeSin = approxSin(ridgeAngle);
 
   const count = (res + 1) * (res + 1);
   const heights = new Float32Array(count);
@@ -202,30 +203,32 @@ export function generateTerrain({ config, rng }) {
         // Broad eroded ridges and deep gullies.
         const u = x * ridgeCos + z * ridgeSin;
         const v = -x * ridgeSin + z * ridgeCos;
-        const ridge = Math.sin(u * 0.015 + macro * 2.2) * (amp * 0.45);
-        const gully = -Math.exp(-Math.pow(Math.sin(v * 0.012), 2) * 14) * (amp * 0.38);
+        const ridge = approxSin(u * 0.015 + macro * 2.2) * (amp * 0.45);
+        const sv = approxSin(v * 0.012);
+        const gully = -approxExp(-(sv * sv) * 14) * (amp * 0.38);
         h += ridge + gully;
       } else if (topology === 'impact_caldera') {
         // One huge bowl with a raised rim and carved rim breaches.
         const dx = x - calderaX;
         const dz = z - calderaZ;
-        const dist = Math.hypot(dx, dz);
+        const dist = hypot2(dx, dz);
         const nd = dist / calderaRadius;
-        const bowl = -bowlDepth * Math.exp(-nd * nd * 2.6);
-        const ang = Math.atan2(dz, dx);
+        const bowl = -bowlDepth * approxExp(-nd * nd * 2.6);
+        const ang = approxAtan2(dz, dx);
         let breachMask = 1.0;
         for (const ba of rimBreaches) {
           const da = Math.abs(wrapAngle(ang - ba));
           breachMask *= smoothstep(0.12, 0.34, da);
         }
-        const rim = rimHeight * breachMask * Math.exp(-Math.pow((nd - 1.0) / 0.22, 2));
+        const rimT = (nd - 1.0) / 0.22;
+        const rim = rimHeight * breachMask * approxExp(-(rimT * rimT));
         h += bowl + rim;
       } else if (topology === 'flooded_arc_mire') {
         // Low basin below waterLevel with raised islands and narrow land bridges.
         let basin = waterLevel - 2.6 + macro * 1.8 + micro * 0.5;
         let lift = 0;
         for (const isl of mireIslands) {
-          const d = Math.hypot(x - isl.x, z - isl.z);
+          const d = hypot2(x - isl.x, z - isl.z);
           if (d < isl.r * 1.35) {
             const t = 1 - smoothstep(isl.r * 0.55, isl.r * 1.35, d);
             lift = Math.max(lift, t * isl.h);
@@ -243,7 +246,7 @@ export function generateTerrain({ config, rng }) {
         // Flat-topped stepped basalt columns & mesas with walkable passages.
         let mesaLift = 0;
         for (const col of basaltColumns) {
-          const d = Math.hypot(x - col.x, z - col.z);
+          const d = hypot2(x - col.x, z - col.z);
           if (d < col.r * 1.25) {
             const t = 1 - smoothstep(col.r * 0.68, col.r * 1.25, d);
             mesaLift = Math.max(mesaLift, t * col.h);
@@ -286,7 +289,7 @@ export function generateTerrain({ config, rng }) {
     for (let ix = 0; ix <= res; ix++) {
       const x = -half + ix * step;
       if (Math.abs(x) > blendOuter) continue;
-      const d = Math.hypot(x, z);
+      const d = hypot2(x, z);
       if (d >= blendOuter) continue;
       const idx = iz * (res + 1) + ix;
       const t = smoothstep(portalFlattenRadius, blendOuter, d);

@@ -1,4 +1,5 @@
 import { readNum } from './configUtil.js';
+import { PI, approxAtan2, approxCos, approxExp, approxSin, hypot2 } from './math.js';
 
 export function distToSegment2D(px, pz, ax, az, bx, bz) {
   const vx = bx - ax;
@@ -6,9 +7,9 @@ export function distToSegment2D(px, pz, ax, az, bx, bz) {
   const wx = px - ax;
   const wz = pz - az;
   const lenSq = vx * vx + vz * vz;
-  if (lenSq <= 1e-6) return Math.hypot(wx, wz);
+  if (lenSq <= 1e-6) return hypot2(wx, wz);
   const t = Math.max(0, Math.min(1, (wx * vx + wz * vz) / lenSq));
-  return Math.hypot(px - (ax + t * vx), pz - (az + t * vz));
+  return hypot2(px - (ax + t * vx), pz - (az + t * vz));
 }
 
 export function isOnTrail(x, z, paths, trailWidth) {
@@ -46,7 +47,7 @@ export function generateBattleAndScars({ config, rng, terrain }) {
 
   const obX = terrain.obelisk.pos.x;
   const obZ = terrain.obelisk.pos.z;
-  const routeAngle = Math.atan2(obZ, obX);
+  const routeAngle = approxAtan2(obZ, obX);
   const crosses = stream.next() < crossChance;
 
   let cx;
@@ -59,16 +60,16 @@ export function generateBattleAndScars({ config, rng, terrain }) {
     const sign = stream.next() < 0.5 ? -1 : 1;
     lineAngle = routeAngle + sign * stream.range(0.65, 1.45);
   } else {
-    const perp = routeAngle + (stream.next() < 0.5 ? Math.PI * 0.5 : -Math.PI * 0.5);
+    const perp = routeAngle + (stream.next() < 0.5 ? PI * 0.5 : -PI * 0.5);
     const offset = stream.range(85, 150);
-    cx = obX * 0.5 + Math.cos(perp) * offset;
-    cz = obZ * 0.5 + Math.sin(perp) * offset;
+    cx = obX * 0.5 + approxCos(perp) * offset;
+    cz = obZ * 0.5 + approxSin(perp) * offset;
     lineAngle = routeAngle + stream.range(-0.25, 0.25);
   }
 
   const halfLen = stream.range(120, 185);
-  const dx = Math.cos(lineAngle) * halfLen;
-  const dz = Math.sin(lineAngle) * halfLen;
+  const dx = approxCos(lineAngle) * halfLen;
+  const dz = approxSin(lineAngle) * halfLen;
   const frontLine = { x1: cx - dx, z1: cz - dz, x2: cx + dx, z2: cz + dz };
   const crossesRoute = segmentsIntersect2D(
     0,
@@ -92,9 +93,9 @@ export function generateBattleAndScars({ config, rng, terrain }) {
   for (let i = 0; i < craterCount; i++) {
     const along = stream.range(-0.95, 0.95);
     const spread = stream.range(-55, 55);
-    const x = cx + dx * along - Math.sin(lineAngle) * spread;
-    const z = cz + dz * along + Math.cos(lineAngle) * spread;
-    if (Math.hypot(x, z) < portalSafe + 8) continue;
+    const x = cx + dx * along - approxSin(lineAngle) * spread;
+    const z = cz + dz * along + approxCos(lineAngle) * spread;
+    if (hypot2(x, z) < portalSafe + 8) continue;
     const radius = stream.range(3.5, 9.5);
     const depth = stream.range(1.1, 3.0);
     craters.push({ x, z, radius, depth });
@@ -108,12 +109,13 @@ export function generateBattleAndScars({ config, rng, terrain }) {
       const gz = -half + iz * step;
       for (let ix = minIx; ix <= maxIx; ix++) {
         const gx = -half + ix * step;
-        const d = Math.hypot(gx - x, gz - z);
+        const d = hypot2(gx - x, gz - z);
         if (d > radius * 1.4) continue;
         const idx = iz * (res + 1) + ix;
         const nd = d / radius;
         const bowl = nd < 1 ? -depth * (1 - nd * nd) : 0;
-        const rim = Math.exp(-Math.pow((nd - 1.05) / 0.25, 2)) * depth * 0.28;
+        const rimT = (nd - 1.05) / 0.25;
+        const rim = approxExp(-(rimT * rimT)) * depth * 0.28;
         terrain.heights[idx] += bowl + rim;
         terrain.layers.warDamage[idx] = Math.min(1, terrain.layers.warDamage[idx] + 0.35 * (1 - Math.min(1, nd / 1.4)));
       }
@@ -126,14 +128,14 @@ export function generateBattleAndScars({ config, rng, terrain }) {
   for (let i = 0; i < trenchCount; i++) {
     const along = stream.range(-0.78, 0.78);
     const spread = stream.range(-24, 24);
-    const tx = cx + dx * along - Math.sin(lineAngle) * spread;
-    const tz = cz + dz * along + Math.cos(lineAngle) * spread;
+    const tx = cx + dx * along - approxSin(lineAngle) * spread;
+    const tz = cz + dz * along + approxCos(lineAngle) * spread;
     const tAng = lineAngle + stream.range(-0.2, 0.2);
     const tHalf = stream.range(14, 26);
-    const ax = tx - Math.cos(tAng) * tHalf;
-    const az = tz - Math.sin(tAng) * tHalf;
-    const bx = tx + Math.cos(tAng) * tHalf;
-    const bz = tz + Math.sin(tAng) * tHalf;
+    const ax = tx - approxCos(tAng) * tHalf;
+    const az = tz - approxSin(tAng) * tHalf;
+    const bx = tx + approxCos(tAng) * tHalf;
+    const bz = tz + approxSin(tAng) * tHalf;
     if (distToSegment2D(0, 0, ax, az, bx, bz) < portalSafe + 6) continue;
 
     trenches.push({ ax, az, bx, bz, angle: tAng });

@@ -1,4 +1,5 @@
 import { readNum, readRange } from './configUtil.js';
+import { TWO_PI, approxCos, approxSin, hypot2 } from './math.js';
 
 export const POI_TYPES = Object.freeze([
   {
@@ -63,7 +64,7 @@ export function generatePoisAndPaths({ config, rng, terrain }) {
   );
 
   const weapons = shuffle(UNLOCK_WEAPONS, poiStream);
-  const baseAngle = poiStream.range(0, Math.PI * 2);
+  const baseAngle = poiStream.range(0, TWO_PI);
   const pois = [];
 
   for (let i = 0; i < POI_TYPES.length; i++) {
@@ -72,13 +73,13 @@ export function generatePoisAndPaths({ config, rng, terrain }) {
     let bestZ = 0;
 
     for (let attempt = 0; attempt < 16; attempt++) {
-      const ang = baseAngle + (i * Math.PI * 2) / POI_TYPES.length + poiStream.range(-0.35, 0.35);
+      const ang = baseAngle + (i * TWO_PI) / POI_TYPES.length + poiStream.range(-0.35, 0.35);
       const dist = poiStream.range(minDist, maxDist);
-      const x = Math.cos(ang) * dist;
-      const z = Math.sin(ang) * dist;
+      const x = approxCos(ang) * dist;
+      const z = approxSin(ang) * dist;
 
-      const tooCloseOb = Math.hypot(x - terrain.obelisk.pos.x, z - terrain.obelisk.pos.z) < clearingRadius + 24;
-      const tooClosePoi = pois.some((p) => Math.hypot(x - p.pos.x, z - p.pos.z) < clearingRadius * 2 + 28);
+      const tooCloseOb = hypot2(x - terrain.obelisk.pos.x, z - terrain.obelisk.pos.z) < clearingRadius + 24;
+      const tooClosePoi = pois.some((p) => hypot2(x - p.pos.x, z - p.pos.z) < clearingRadius * 2 + 28);
       if (tooCloseOb || tooClosePoi) continue;
 
       bestX = x;
@@ -106,7 +107,7 @@ export function generatePoisAndPaths({ config, rng, terrain }) {
   const obZ = terrain.obelisk.pos.z;
   const routePerpX = -obZ;
   const routePerpZ = obX;
-  const routeLen = Math.hypot(obX, obZ) || 1;
+  const routeLen = hypot2(obX, obZ) || 1;
   const curveOffset = pathStream.range(-26, 26);
   const midX = obX * 0.5 + (routePerpX / routeLen) * curveOffset;
   const midZ = obZ * 0.5 + (routePerpZ / routeLen) * curveOffset;
