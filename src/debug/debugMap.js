@@ -1,4 +1,4 @@
-const MODES = ['off', 'materials', 'topology', 'hardness', 'water', 'erosion', 'deposition', 'wetness'];
+const MODES = ['off', 'materials', 'topology', 'sites', 'routes', 'hardness', 'water', 'erosion', 'deposition', 'wetness'];
 const SIZE = 220;
 
 const MAT_RGB = [
@@ -135,17 +135,74 @@ export function createDebugMap() {
       title.textContent = `map: ${mode} (${world.topology})`;
       ctx.drawImage(offscreen, 0, 0, SIZE, SIZE);
 
-      // Playable boundary ring
+      // Playable boundary ring & gas bands (centered on Obelisk)
       if (world.playableRadius) {
-        const [cx, cz] = toPx(world, 0, 0);
+        const ctr = world.playableCenter ?? world.obelisk?.pos ?? { x: 0, z: 0 };
+        const [cx, cz] = toPx(world, ctr.x, ctr.z);
         const rPx = (world.playableRadius / world.worldSize) * SIZE;
         ctx.save();
-        ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+        ctx.lineWidth = 1.2;
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
         ctx.arc(cx, cz, rPx, 0, Math.PI * 2);
         ctx.stroke();
+
+        if (world.gasBands?.bands?.length) {
+          ctx.strokeStyle = 'rgba(250,204,21,0.45)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 3]);
+          for (const b of world.gasBands.bands) {
+            if (b.rInner > 0) {
+              const bPx = (b.rInner / world.worldSize) * SIZE;
+              ctx.beginPath();
+              ctx.arc(cx, cz, bPx, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          }
+        }
+        ctx.restore();
+      }
+
+      // Candidate Obelisk sites and spawn candidates (in 'sites' mode)
+      if (mode === 'sites') {
+        ctx.save();
+        ctx.font = '8px monospace';
+        for (const c of world.siteCandidates ?? []) {
+          const [sx, sz] = toPx(world, c.x, c.z);
+          ctx.fillStyle = c.chosen ? '#facc15' : c.score >= 0.55 ? '#4ade80' : '#f87171';
+          ctx.beginPath();
+          ctx.arc(sx, sz, c.chosen ? 4 : 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#e5e7eb';
+          ctx.fillText(c.score.toFixed(2).slice(1), sx + 3, sz - 2);
+        }
+        for (const s of world.spawnCandidates ?? []) {
+          const [sx, sz] = toPx(world, s.x, s.z);
+          ctx.fillStyle = s.chosen ? '#38bdf8' : s.obeliskVisible ? '#93c5fd' : '#64748b';
+          ctx.fillRect(sx - 2, sz - 2, 4, 4);
+          if (s.chosen || s.obeliskVisible) {
+            ctx.fillStyle = '#bae6fd';
+            ctx.fillText(s.viewScore.toFixed(2).slice(1), sx + 3, sz + 7);
+          }
+        }
+        ctx.restore();
+      }
+
+      // Chokepoints along main route
+      if (world.routes?.spawnToObelisk?.chokepoints?.length) {
+        ctx.save();
+        ctx.strokeStyle = '#fb7185';
+        ctx.lineWidth = 1.5;
+        for (const cp of world.routes.spawnToObelisk.chokepoints) {
+          const [cx, cz] = toPx(world, cp.x, cp.z);
+          ctx.beginPath();
+          ctx.moveTo(cx - 3, cz - 3);
+          ctx.lineTo(cx + 3, cz + 3);
+          ctx.moveTo(cx + 3, cz - 3);
+          ctx.lineTo(cx - 3, cz + 3);
+          ctx.stroke();
+        }
         ctx.restore();
       }
 
@@ -193,6 +250,15 @@ export function createDebugMap() {
         ctx.fillStyle = '#fde047';
         ctx.beginPath();
         ctx.arc(ox, oz, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Exit Portal marker
+      if (world.portals?.exit) {
+        const [ex, ez] = toPx(world, world.portals.exit.pos.x, world.portals.exit.pos.z);
+        ctx.fillStyle = '#fb923c';
+        ctx.beginPath();
+        ctx.arc(ex, ez, 3.2, 0, Math.PI * 2);
         ctx.fill();
       }
 

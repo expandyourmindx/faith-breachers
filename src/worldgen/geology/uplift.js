@@ -17,9 +17,10 @@ export const TOPOLOGIES = Object.freeze([
 ]);
 
 export function generateUplift({ config, rng }) {
-  const worldSize = readNum(config, 'world.terrain.worldSize', 800);
+  const worldSize = readNum(config, 'world.terrain.worldSize', 1200);
   const res = Math.max(32, Math.round(readNum(config, 'world.terrain.gridResolution', 224)));
   const playableRadius = readNum(config, 'world.geology.uplift.playableRadius', 260);
+  const backdropStartRadius = readNum(config, 'world.geology.uplift.backdropStartRadius', 450);
   const relief = readNum(config, 'world.geology.uplift.reliefScale', 42);
   const backdropHeight = readNum(config, 'world.geology.uplift.backdropHeight', 54);
 
@@ -36,19 +37,19 @@ export function generateUplift({ config, rng }) {
   const rot = stream.range(0, TWO_PI);
   const cosR = approxCos(rot);
   const sinR = approxSin(rot);
-  const ox = stream.range(-38, 38);
-  const oz = stream.range(-38, 38);
+  const ox = stream.range(-85, 85);
+  const oz = stream.range(-85, 85);
   const scaleInv = 1 / stream.range(0.85, 1.18);
 
   // Variant-specific random features drawn deterministically.
   const spires = [];
-  for (let i = 0; i < 12; i++) {
-    const a = (i * TWO_PI) / 12 + stream.range(-0.22, 0.22);
-    const d = stream.range(55, playableRadius * 0.88);
+  for (let i = 0; i < 16; i++) {
+    const a = (i * TWO_PI) / 16 + stream.range(-0.22, 0.22);
+    const d = stream.range(55, backdropStartRadius * 0.85);
     spires.push({
       x: approxCos(a) * d,
       z: approxSin(a) * d,
-      r: stream.range(16, 36),
+      r: stream.range(18, 40),
       h: relief * stream.range(0.55, 1.05),
     });
   }
@@ -60,13 +61,13 @@ export function generateUplift({ config, rng }) {
   ];
 
   const islands = [];
-  for (let i = 0; i < 6; i++) {
-    const a = (i * TWO_PI) / 6 + stream.range(-0.3, 0.3);
-    const d = i === 0 ? stream.range(0, 25) : stream.range(55, playableRadius * 0.78);
+  for (let i = 0; i < 9; i++) {
+    const a = (i * TWO_PI) / 9 + stream.range(-0.3, 0.3);
+    const d = i === 0 ? stream.range(0, 35) : stream.range(55, backdropStartRadius * 0.82);
     islands.push({
       x: approxCos(a) * d,
       z: approxSin(a) * d,
-      r: stream.range(26, 48),
+      r: stream.range(28, 52),
       h: relief * stream.range(0.22, 0.36),
     });
   }
@@ -180,10 +181,10 @@ export function generateUplift({ config, rng }) {
         h = base + islLift;
       }
 
-      // Dramatic backdrop relief outside playableRadius, with 2 drainage outlets
-      // so the playable area doesn't turn into one giant sealed bathtub.
-      if (distW > playableRadius) {
-        const tBack = smoothstep(playableRadius, half * 0.96, distW);
+      // Dramatic backdrop relief outside backdropStartRadius, with 2 drainage outlets
+      // so the interior doesn't turn into one giant sealed bathtub.
+      if (distW > backdropStartRadius) {
+        const tBack = smoothstep(backdropStartRadius, half * 0.96, distW);
         const ridge = 0.65 + 0.35 * approxSin(wx * 0.025 + wz * 0.018);
         let outletMask = 1.0;
         for (let b = 0; b < 2; b++) {
@@ -206,6 +207,7 @@ export function generateUplift({ config, rng }) {
     res,
     cellSize,
     playableRadius,
+    backdropStartRadius,
     heights,
   };
 }

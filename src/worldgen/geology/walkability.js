@@ -4,7 +4,8 @@ import { approxTanDeg, hypot2 } from '../math.js';
 // Stage 8: Ensures 75-85% of the playable area is walkable and selects a
 // low-slope, dry spawn near the center of the playable area.
 export function enforceWalkabilityAndSpawn({ config, uplift, water }) {
-  const { heights, worldSize, res, cellSize, playableRadius } = uplift;
+  const { heights, worldSize, res, cellSize, playableRadius, backdropStartRadius } = uplift;
+  const interiorRadius = backdropStartRadius ?? playableRadius;
   const { lakeMask, riverMask } = water;
   const stride = res + 1;
   const half = worldSize * 0.5;
@@ -27,31 +28,31 @@ export function enforceWalkabilityAndSpawn({ config, uplift, water }) {
     return Math.sqrt(dx * dx + dz * dz);
   }
 
-  const isMire = uplift.topology === 'flooded_arc_mire';
-
   function measurePlayable() {
     let playable = 0;
-    let walkable = 0;
+    let dryCount = 0;
     let dryWalkable = 0;
     let cliffs = 0;
     for (let iz = 1; iz < res; iz++) {
       const wz = -half + iz * cellSize;
       for (let ix = 1; ix < res; ix++) {
         const wx = -half + ix * cellSize;
-        if (hypot2(wx, wz) > playableRadius) continue;
+        if (hypot2(wx, wz) > interiorRadius) continue;
         const idx = iz * stride + ix;
         playable++;
         const s = computeSlope(ix, iz);
         if (s >= cliffTan) cliffs++;
         const isDry = !lakeMask[idx] && !riverMask[idx];
-        const waterOk = isMire ? true : isDry;
-        if (s <= maxWalkTan && waterOk) walkable++;
-        if (s <= maxWalkTan && isDry) dryWalkable++;
+        if (isDry) {
+          dryCount++;
+          if (s <= maxWalkTan) dryWalkable++;
+        }
       }
     }
+    const walkableDryPct = dryCount > 0 ? dryWalkable / dryCount : 1;
     return {
-      walkablePct: playable > 0 ? walkable / playable : 1,
-      dryWalkablePct: playable > 0 ? dryWalkable / playable : 1,
+      walkablePct: walkableDryPct,
+      dryWalkablePct: walkableDryPct,
       cliffPct: playable > 0 ? cliffs / playable : 0,
     };
   }
@@ -65,7 +66,7 @@ export function enforceWalkabilityAndSpawn({ config, uplift, water }) {
       const wz = -half + iz * cellSize;
       for (let ix = 1; ix < res; ix++) {
         const wx = -half + ix * cellSize;
-        if (hypot2(wx, wz) > playableRadius) continue;
+        if (hypot2(wx, wz) > interiorRadius) continue;
         const idx = iz * stride + ix;
         if (lakeMask[idx] || riverMask[idx]) continue;
         const s = computeSlope(ix, iz);

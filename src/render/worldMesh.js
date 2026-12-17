@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { resolveActivePreset } from './atmosphere.js';
+import { createPropObject } from './propFactory.js';
 
 function hash01(i) {
   let x = (i ^ 0x9e3779b9) >>> 0;
@@ -255,7 +256,7 @@ function buildWaterfalls(world) {
   return group;
 }
 
-export async function createWorldGroup(world, _propsManifest, config) {
+export async function createWorldGroup(world, propsManifest, config) {
   const group = new THREE.Group();
   const terrain = buildGeologyTerrainMesh(world, config);
   group.add(terrain.mesh);
@@ -274,6 +275,26 @@ export async function createWorldGroup(world, _propsManifest, config) {
   if (riverMesh) group.add(riverMesh);
   const wfGroup = buildWaterfalls(world);
   if (wfGroup) group.add(wfGroup);
+
+  if (Array.isArray(propsManifest) && propsManifest.length) {
+    const byId = new Map(propsManifest.map((p) => [p.id, p]));
+    if (world.obelisk && byId.has('obelisk')) {
+      const ob = await createPropObject(byId.get('obelisk'));
+      ob.position.set(world.obelisk.pos.x, world.obelisk.pos.y, world.obelisk.pos.z);
+      group.add(ob);
+    }
+    if (world.portals?.entry && byId.has('entry_portal')) {
+      const ep = await createPropObject(byId.get('entry_portal'));
+      ep.position.set(world.portals.entry.pos.x, world.portals.entry.pos.y, world.portals.entry.pos.z);
+      ep.rotation.y = world.spawn?.yaw ?? 0;
+      group.add(ep);
+    }
+    if (world.portals?.exit && byId.has('exit_portal')) {
+      const xp = await createPropObject(byId.get('exit_portal'));
+      xp.position.set(world.portals.exit.pos.x, world.portals.exit.pos.y, world.portals.exit.pos.z);
+      group.add(xp);
+    }
+  }
 
   function dispose() {
     terrain.disposeExtra();

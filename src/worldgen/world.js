@@ -1,6 +1,8 @@
 import { createRng } from '../core/rng.js';
 import { runGeologyPipeline } from './geology/pipeline.js';
+import { selectSiteAndRoutes } from './site.js';
 import { readNum } from './configUtil.js';
+import { hashFloat32Array, hashIntArray } from './math.js';
 
 function resolvePhase1Atmosphere(config) {
   return {
@@ -21,7 +23,47 @@ function resolvePhase1Atmosphere(config) {
 export function generateWorld({ config, seed }) {
   const rng = createRng(seed);
   const geo = runGeologyPipeline({ config, rng });
+  const tSite0 = performance.now();
+  const site = selectSiteAndRoutes({ config, rng, geo });
+  const siteMs = performance.now() - tSite0;
   const atmosphere = resolvePhase1Atmosphere(config);
+
+  let checksum = hashFloat32Array(geo.heights);
+  checksum = hashIntArray(geo.lakeMask, checksum);
+  checksum = hashIntArray(geo.riverMask, checksum);
+  checksum = hashFloat32Array(geo.eroded, checksum);
+  checksum = hashFloat32Array(geo.deposited, checksum);
+  checksum = hashFloat32Array(geo.talus, checksum);
+  checksum = hashFloat32Array(geo.flowAcc, checksum);
+  checksum = hashIntArray(geo.stratumIdx, checksum);
+  const checksumHex = (checksum >>> 0).toString(16).padStart(8, '0');
+
+  const timings = {
+    ...geo.metrics.timings,
+    siteMs,
+    totalMs: geo.metrics.timings.totalMs + siteMs,
+  };
+
+  const metrics = {
+    ...geo.metrics,
+    walkablePct: site.ringStats.walkablePct,
+    dryWalkablePct: site.ringStats.walkablePct,
+    cliffPct: site.ringStats.cliffPct,
+    ringWaterPct: site.ringStats.waterPct,
+    siteScore: site.obelisk.siteScore,
+    siteBreakdown: site.obelisk.siteBreakdown,
+    routeLength: site.routes.spawnToObelisk.length,
+    routeTimeSec: site.routes.spawnToObelisk.travelTimeSec,
+    firstWaveSeconds: site.gasBands.firstWaveSeconds,
+    timingOk: site.gasBands.timingOk,
+    obeliskVisible: site.spawn.obeliskVisible,
+    chokepointCount: site.routes.spawnToObelisk.chokepoints.length,
+    rerollCount: site.rerollCount,
+    rerollReasons: site.rerollReasons,
+    timings,
+    checksum: checksum >>> 0,
+    checksumHex,
+  };
 
   return {
     seed: rng.seed,
@@ -31,7 +73,8 @@ export function generateWorld({ config, seed }) {
     atmosphereVariant: geo.atmosphereVariant,
     worldSize: geo.worldSize,
     gridResolution: geo.gridResolution,
-    playableRadius: geo.playableRadius,
+    playableCenter: site.playableCenter,
+    playableRadius: site.playableRadius,
     heights: geo.heights,
     hardness: geo.hardness,
     eroded: geo.eroded,
@@ -46,19 +89,23 @@ export function generateWorld({ config, seed }) {
     lakes: geo.lakes,
     rivers: geo.rivers,
     waterfalls: geo.waterfalls,
-    spawn: geo.spawn,
-    obelisk: null,
-    portals: { entry: null, exit: null },
+    spawn: site.spawn,
+    obelisk: site.obelisk,
+    portals: site.portals,
+    gasBands: site.gasBands,
+    routes: site.routes,
+    siteCandidates: site.siteCandidates,
+    spawnCandidates: site.spawnCandidates,
     battle: null,
     pois: [],
-    paths: [],
+    paths: site.paths,
     placements: [],
     colliders: [],
     emitters: [],
     atmosphere,
-    checksum: geo.checksum,
-    checksumHex: geo.checksumHex,
-    metrics: geo.metrics,
+    checksum: checksum >>> 0,
+    checksumHex,
+    metrics,
     heightAt: geo.heightAt,
     isWater: geo.isWater,
     materialAt: geo.materialAt,

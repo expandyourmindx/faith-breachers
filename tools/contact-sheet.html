@@ -171,28 +171,106 @@
       }
       ctx.putImageData(img, 0, 0);
 
-      // Playable boundary outline
+      const half = world.worldSize * 0.5;
+      const toPx = (wx, wz) => [
+        ((wx + half) / world.worldSize) * stride,
+        ((wz + half) / world.worldSize) * stride,
+      ];
+
+      // Playable boundary outline & gas bands centered on Obelisk
+      const ctr = world.playableCenter ?? world.obelisk?.pos ?? { x: 0, z: 0 };
+      const [cx, cz] = toPx(ctr.x, ctr.z);
       const rPx = (world.playableRadius / world.worldSize) * stride;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
       ctx.lineWidth = 1.2;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ctx.arc(stride * 0.5, stride * 0.5, rPx, 0, Math.PI * 2);
+      ctx.arc(cx, cz, rPx, 0, Math.PI * 2);
       ctx.stroke();
+
+      if (world.gasBands?.bands?.length) {
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.5)';
+        ctx.lineWidth = 0.9;
+        ctx.setLineDash([2, 3]);
+        for (const b of world.gasBands.bands) {
+          if (b.rInner > 0) {
+            const bPx = (b.rInner / world.worldSize) * stride;
+            ctx.beginPath();
+            ctx.arc(cx, cz, bPx, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      }
       ctx.setLineDash([]);
 
+      // A* Routes
+      const drawRoute = (pts, color, width) => {
+        if (!pts?.length) return;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        pts.forEach((pt, idx) => {
+          const [rx, rz] = toPx(pt.x, pt.z);
+          if (idx === 0) ctx.moveTo(rx, rz);
+          else ctx.lineTo(rx, rz);
+        });
+        ctx.stroke();
+      };
+      drawRoute(world.routes?.spawnToObelisk?.points, '#fbbf24', 1.6);
+      drawRoute(world.routes?.obeliskToExit?.points, '#fb923c', 1.3);
+
+      // Chokepoints on main route (red X)
+      ctx.strokeStyle = '#f43f5e';
+      ctx.lineWidth = 1.4;
+      for (const cp of world.routes?.spawnToObelisk?.chokepoints ?? []) {
+        const [px, pz] = toPx(cp.x, cp.z);
+        ctx.beginPath();
+        ctx.moveTo(px - 3, pz - 3);
+        ctx.lineTo(px + 3, pz + 3);
+        ctx.moveTo(px + 3, pz - 3);
+        ctx.lineTo(px - 3, pz + 3);
+        ctx.stroke();
+      }
+
       // Waterfall markers
-      const half = world.worldSize * 0.5;
       for (const wf of world.waterfalls ?? []) {
-        const wx = ((wf.x + half) / world.worldSize) * stride;
-        const wz = ((wf.z + half) / world.worldSize) * stride;
+        const [wx, wz] = toPx(wf.x, wf.z);
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(wx, wz, 3.2, 0, Math.PI * 2);
+        ctx.arc(wx, wz, 2.8, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#06b6d4';
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.1;
         ctx.stroke();
+      }
+
+      // Obelisk, Exit Portal, Entry Portal + spawn facing
+      if (world.obelisk) {
+        const [ox, oz] = toPx(world.obelisk.pos.x, world.obelisk.pos.z);
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(ox, oz, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (world.portals?.exit) {
+        const [ex, ez] = toPx(world.portals.exit.pos.x, world.portals.exit.pos.z);
+        ctx.fillStyle = '#fb923c';
+        ctx.beginPath();
+        ctx.arc(ex, ez, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (world.spawn) {
+        const [sx, sz] = toPx(world.spawn.pos.x, world.spawn.pos.z);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(sx, sz);
+        ctx.lineTo(sx - Math.sin(world.spawn.yaw) * 11, sz - Math.cos(world.spawn.yaw) * 11);
+        ctx.stroke();
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(sx, sz, 3.0, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
@@ -235,12 +313,11 @@
           meta.className = 'metrics';
           const t = m.timings;
           meta.textContent =
-            `water: ${(m.waterPct * 100).toFixed(1)}% (lakes ${(m.lakePct * 100).toFixed(1)}% | rivers ${(m.riverPct * 100).toFixed(1)}%)\n` +
-            `walkable: ${(m.walkablePct * 100).toFixed(1)}% | cliffs: ${(m.cliffPct * 100).toFixed(1)}%\n` +
-            `relief: ${m.relief.toFixed(1)}u (${m.minHeight.toFixed(1)}..${m.maxHeight.toFixed(1)})\n` +
-            `lakes: ${m.lakeCount} (largest ${m.largestLakeCells} cells) | rivers: ${m.riverCount} (${m.totalRiverLength.toFixed(0)}u) | wf: ${m.waterfallCount}\n` +
-            `time: ${t.totalMs.toFixed(0)}ms [up ${t.upliftMs.toFixed(0)} st ${t.strataMs.toFixed(0)} er ${t.erosionMs.toFixed(0)} wt ${t.waterMs.toFixed(0)} wk ${t.walkabilityMs.toFixed(0)} mt ${(t.materialsMs ?? 0).toFixed(0)}]\n` +
-            `checksum: ${m.checksumHex}`;
+            `water: ${(m.waterPct * 100).toFixed(1)}% (ring ${(m.ringWaterPct * 100).toFixed(1)}%) | walk(dry): ${(m.walkablePct * 100).toFixed(1)}% | cliffs: ${(m.cliffPct * 100).toFixed(1)}%\n` +
+            `site score: ${m.siteScore.toFixed(2)} | route: ${m.routeLength.toFixed(0)}u (${m.routeTimeSec.toFixed(1)}s / ${m.firstWaveSeconds.toFixed(0)}s ${m.timingOk ? 'OK' : 'SLOW'}) | exit: ${world.routes.obeliskToExit.length.toFixed(0)}u\n` +
+            `obelisk visible: ${m.obeliskVisible ? 'YES' : 'NO'} | chokepoints: ${m.chokepointCount} | rerolls: ${m.rerollCount}\n` +
+            `relief: ${m.relief.toFixed(1)}u (${m.minHeight.toFixed(1)}..${m.maxHeight.toFixed(1)}) | wf: ${m.waterfallCount}\n` +
+            `time: ${t.totalMs.toFixed(0)}ms [site ${(t.siteMs ?? 0).toFixed(0)}ms] | chk: ${m.checksumHex}`;
 
           card.append(hdr, canvas, meta);
           gridEl.appendChild(card);
