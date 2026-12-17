@@ -27,6 +27,8 @@ export function generateWorld({ config, seed }) {
     seed: rng.seed,
     topology: geo.topology,
     variant: geo.variant,
+    atmospherePreset: geo.atmospherePreset,
+    atmosphereVariant: geo.atmosphereVariant,
     worldSize: geo.worldSize,
     gridResolution: geo.gridResolution,
     playableRadius: geo.playableRadius,

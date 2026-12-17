@@ -26,6 +26,10 @@ export function runGeologyPipeline({ config, rng }) {
   const materials = computeMaterials({ config, uplift, erosion, water });
   const t6 = performance.now();
 
+  const atmStream = rng.stream('worldgen.atmosphere');
+  const atmospherePreset = uplift.topology;
+  const atmosphereVariant = atmStream.int(0, 1);
+
   const { heights, worldSize, res, playableRadius, topology, variant } = uplift;
   const { hardness, eroded, deposited, talus, stratumIdx } = erosion;
   const half = worldSize * 0.5;
@@ -90,6 +94,8 @@ export function runGeologyPipeline({ config, rng }) {
   const metrics = {
     topology,
     variant,
+    atmospherePreset,
+    atmosphereVariant,
     lakePct: water.lakePct,
     riverPct: water.riverPct,
     waterPct: water.waterPct,
@@ -112,6 +118,8 @@ export function runGeologyPipeline({ config, rng }) {
   return {
     topology,
     variant,
+    atmospherePreset,
+    atmosphereVariant,
     worldSize,
     gridResolution: res,
     playableRadius,
