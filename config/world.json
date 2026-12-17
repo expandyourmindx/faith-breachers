@@ -141,7 +141,7 @@
       "apply": "regen"
     },
     "gridResolution": {
-      "value": 192,
+      "value": 224,
       "min": 64,
       "max": 320,
       "step": 16,
@@ -443,6 +443,299 @@
       "step": 1,
       "description": "Sun elevation angle in degrees for Shattered Basalt Spires.",
       "apply": "regen"
+    }
+  },
+  "placements": {
+    "enabled": {
+      "value": false,
+      "description": "Enable Phase 2 battle, POI, and prop placements (off during Phase 1 geology).",
+      "apply": "regen"
+    }
+  },
+  "geology": {
+    "uplift": {
+      "variant": {
+        "value": -1,
+        "min": -1,
+        "max": 2,
+        "step": 1,
+        "description": "Layout variant index (0-2), or -1 to pick from seed.",
+        "apply": "regen"
+      },
+      "playableRadius": {
+        "value": 260,
+        "min": 150,
+        "max": 360,
+        "step": 10,
+        "description": "Radius of the playable area in units; dramatic backdrop lies beyond.",
+        "apply": "regen"
+      },
+      "reliefScale": {
+        "value": 42,
+        "min": 15,
+        "max": 90,
+        "step": 1,
+        "description": "Base vertical uplift scale in units for macro landforms.",
+        "apply": "regen"
+      },
+      "backdropHeight": {
+        "value": 54,
+        "min": 20,
+        "max": 120,
+        "step": 2,
+        "description": "Extra relief height in units around the outer backdrop ring.",
+        "apply": "regen"
+      }
+    },
+    "strata": {
+      "layerThickness": {
+        "value": 7.5,
+        "min": 2,
+        "max": 20,
+        "step": 0.5,
+        "description": "Average thickness of each rock stratum in units.",
+        "apply": "regen"
+      },
+      "hardnessRatio": {
+        "value": 12,
+        "min": 8,
+        "max": 15,
+        "step": 0.5,
+        "description": "Erosion resistance multiplier between hardest and softest rock layers.",
+        "apply": "regen"
+      },
+      "tiltStrength": {
+        "value": 0.08,
+        "min": 0,
+        "max": 0.25,
+        "step": 0.01,
+        "description": "Maximum tectonic tilt slope of rock strata.",
+        "apply": "regen"
+      },
+      "foldAmplitude": {
+        "value": 6.0,
+        "min": 0,
+        "max": 20,
+        "step": 0.5,
+        "description": "Vertical fold undulation amplitude in rock strata.",
+        "apply": "regen"
+      }
+    },
+    "hydraulic": {
+      "dropletCount": {
+        "value": 32000,
+        "min": 5000,
+        "max": 80000,
+        "step": 2000,
+        "description": "Number of hydraulic erosion water droplets simulated.",
+        "apply": "regen"
+      },
+      "maxSteps": {
+        "value": 48,
+        "min": 16,
+        "max": 96,
+        "step": 4,
+        "description": "Maximum steps per droplet.",
+        "apply": "regen"
+      },
+      "inertia": {
+        "value": 0.18,
+        "min": 0.02,
+        "max": 0.6,
+        "step": 0.02,
+        "description": "Droplet direction inertia.",
+        "apply": "regen"
+      },
+      "sedimentCapacity": {
+        "value": 4.2,
+        "min": 1,
+        "max": 12,
+        "step": 0.2,
+        "description": "Base sediment carrying capacity multiplier.",
+        "apply": "regen"
+      },
+      "erodeSpeed": {
+        "value": 0.38,
+        "min": 0.05,
+        "max": 1.0,
+        "step": 0.02,
+        "description": "Hydraulic erosion rate before rock hardness scaling.",
+        "apply": "regen"
+      },
+      "depositSpeed": {
+        "value": 0.28,
+        "min": 0.05,
+        "max": 1.0,
+        "step": 0.02,
+        "description": "Sediment deposition rate on flat ground.",
+        "apply": "regen"
+      },
+      "evaporateSpeed": {
+        "value": 0.025,
+        "min": 0.005,
+        "max": 0.1,
+        "step": 0.005,
+        "description": "Droplet water evaporation rate per step.",
+        "apply": "regen"
+      },
+      "gravity": {
+        "value": 4.0,
+        "min": 1,
+        "max": 12,
+        "step": 0.5,
+        "description": "Gravity acceleration factor for droplet velocity.",
+        "apply": "regen"
+      }
+    },
+    "thermal": {
+      "iterations": {
+        "value": 28,
+        "min": 4,
+        "max": 60,
+        "step": 2,
+        "description": "Number of thermal talus relaxation passes.",
+        "apply": "regen"
+      },
+      "rate": {
+        "value": 0.42,
+        "min": 0.05,
+        "max": 0.8,
+        "step": 0.02,
+        "description": "Fraction of excess talus moved per thermal pass.",
+        "apply": "regen"
+      },
+      "softTalusDeg": {
+        "value": 33,
+        "min": 20,
+        "max": 45,
+        "step": 1,
+        "description": "Maximum stable slope angle in degrees for soft rock.",
+        "apply": "regen"
+      },
+      "hardTalusDeg": {
+        "value": 80,
+        "min": 70,
+        "max": 86,
+        "step": 1,
+        "description": "Maximum stable slope angle in degrees for hard caprock.",
+        "apply": "regen"
+      }
+    },
+    "water": {
+      "defaultBudgetMin": {
+        "value": 0.03,
+        "min": 0.01,
+        "max": 0.1,
+        "step": 0.005,
+        "description": "Minimum fraction of map covered by water for standard topologies.",
+        "apply": "regen"
+      },
+      "defaultBudgetMax": {
+        "value": 0.08,
+        "min": 0.03,
+        "max": 0.15,
+        "step": 0.005,
+        "description": "Maximum fraction of map covered by water for standard topologies.",
+        "apply": "regen"
+      },
+      "mireBudgetMin": {
+        "value": 0.24,
+        "min": 0.1,
+        "max": 0.4,
+        "step": 0.02,
+        "description": "Minimum water fraction for Flooded Arc-Mire.",
+        "apply": "regen"
+      },
+      "mireBudgetMax": {
+        "value": 0.38,
+        "min": 0.2,
+        "max": 0.55,
+        "step": 0.02,
+        "description": "Maximum water fraction for Flooded Arc-Mire.",
+        "apply": "regen"
+      },
+      "riverFlowThreshold": {
+        "value": 550,
+        "min": 100,
+        "max": 1500,
+        "step": 25,
+        "description": "Minimum drainage accumulation cells required to form a real river.",
+        "apply": "regen"
+      },
+      "minLakeCells": {
+        "value": 36,
+        "min": 10,
+        "max": 150,
+        "step": 2,
+        "description": "Depressions smaller than this are breached instead of forming lakes.",
+        "apply": "regen"
+      },
+      "breachMaxDepth": {
+        "value": 2.4,
+        "min": 0.5,
+        "max": 8,
+        "step": 0.2,
+        "description": "Maximum rim height carved when breaching small depressions.",
+        "apply": "regen"
+      },
+      "waterfallMinDrop": {
+        "value": 1.4,
+        "min": 0.5,
+        "max": 6.0,
+        "step": 0.2,
+        "description": "Minimum elevation drop along a real river to create a waterfall.",
+        "apply": "regen"
+      },
+      "maxWaterfalls": {
+        "value": 3,
+        "min": 1,
+        "max": 5,
+        "step": 1,
+        "description": "Maximum number of merged waterfalls per map.",
+        "apply": "regen"
+      }
+    },
+    "walkability": {
+      "maxWalkableSlopeDeg": {
+        "value": 35,
+        "min": 25,
+        "max": 45,
+        "step": 1,
+        "description": "Slope angle threshold in degrees considered walkable.",
+        "apply": "regen"
+      },
+      "targetWalkableMin": {
+        "value": 0.75,
+        "min": 0.55,
+        "max": 0.85,
+        "step": 0.01,
+        "description": "Minimum walkable fraction of the playable area.",
+        "apply": "regen"
+      },
+      "targetWalkableMax": {
+        "value": 0.85,
+        "min": 0.7,
+        "max": 0.95,
+        "step": 0.01,
+        "description": "Maximum walkable fraction of the playable area.",
+        "apply": "regen"
+      },
+      "cliffSlopeDeg": {
+        "value": 48,
+        "min": 38,
+        "max": 70,
+        "step": 1,
+        "description": "Slope angle in degrees highlighted as cliff faces.",
+        "apply": "regen"
+      },
+      "polishIterations": {
+        "value": 40,
+        "min": 0,
+        "max": 60,
+        "step": 2,
+        "description": "Maximum relaxation passes to bring playable walkability into target.",
+        "apply": "regen"
+      }
     }
   }
 }
