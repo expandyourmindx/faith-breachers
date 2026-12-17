@@ -86,6 +86,16 @@
           "description": "Cloud layer opacity/density.",
           "apply": "live"
         },
+        "cloudMode": {
+          "value": "chunky",
+          "options": [
+            "shader",
+            "chunky",
+            "slabs"
+          ],
+          "description": "Cloud rendering mode: sky dome shader bands, chunky PS1 meshes, or flat slabs.",
+          "apply": "live"
+        },
         "cloudColor": {
           "value": "#5c463a",
           "description": "Cloud layer tint color.",
@@ -424,6 +434,21 @@
           "step": 0.1,
           "description": "Mist drift speed.",
           "apply": "live"
+        },
+        "dustSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for dust.",
+          "apply": "live"
+        },
+        "ashSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for ash.",
+          "apply": "live"
+        },
+        "embersSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for embers.",
+          "apply": "live"
         }
       }
     },
@@ -487,6 +512,16 @@
           "max": 1,
           "step": 0.05,
           "description": "Cloud layer opacity/density.",
+          "apply": "live"
+        },
+        "cloudMode": {
+          "value": "chunky",
+          "options": [
+            "shader",
+            "chunky",
+            "slabs"
+          ],
+          "description": "Cloud rendering mode: sky dome shader bands, chunky PS1 meshes, or flat slabs.",
           "apply": "live"
         },
         "cloudColor": {
@@ -827,6 +862,21 @@
           "step": 0.1,
           "description": "Mist drift speed.",
           "apply": "live"
+        },
+        "dustSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for dust.",
+          "apply": "live"
+        },
+        "ashSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for ash.",
+          "apply": "live"
+        },
+        "embersSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for embers.",
+          "apply": "live"
         }
       }
     }
@@ -892,6 +942,16 @@
           "max": 1,
           "step": 0.05,
           "description": "Cloud layer opacity/density.",
+          "apply": "live"
+        },
+        "cloudMode": {
+          "value": "chunky",
+          "options": [
+            "shader",
+            "chunky",
+            "slabs"
+          ],
+          "description": "Cloud rendering mode: sky dome shader bands, chunky PS1 meshes, or flat slabs.",
           "apply": "live"
         },
         "cloudColor": {
@@ -1232,6 +1292,21 @@
           "step": 0.1,
           "description": "Mist drift speed.",
           "apply": "live"
+        },
+        "dustSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for dust.",
+          "apply": "live"
+        },
+        "ashSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for ash.",
+          "apply": "live"
+        },
+        "embersSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for embers.",
+          "apply": "live"
         }
       }
     },
@@ -1295,6 +1370,16 @@
           "max": 1,
           "step": 0.05,
           "description": "Cloud layer opacity/density.",
+          "apply": "live"
+        },
+        "cloudMode": {
+          "value": "chunky",
+          "options": [
+            "shader",
+            "chunky",
+            "slabs"
+          ],
+          "description": "Cloud rendering mode: sky dome shader bands, chunky PS1 meshes, or flat slabs.",
           "apply": "live"
         },
         "cloudColor": {
@@ -1635,6 +1720,21 @@
           "step": 0.1,
           "description": "Mist drift speed.",
           "apply": "live"
+        },
+        "dustSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for dust.",
+          "apply": "live"
+        },
+        "ashSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for ash.",
+          "apply": "live"
+        },
+        "embersSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for embers.",
+          "apply": "live"
         }
       }
     }
@@ -1700,6 +1800,16 @@
           "max": 1,
           "step": 0.05,
           "description": "Cloud layer opacity/density.",
+          "apply": "live"
+        },
+        "cloudMode": {
+          "value": "chunky",
+          "options": [
+            "shader",
+            "chunky",
+            "slabs"
+          ],
+          "description": "Cloud rendering mode: sky dome shader bands, chunky PS1 meshes, or flat slabs.",
           "apply": "live"
         },
         "cloudColor": {
@@ -2040,6 +2150,21 @@
           "step": 0.1,
           "description": "Mist drift speed.",
           "apply": "live"
+        },
+        "dustSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for dust.",
+          "apply": "live"
+        },
+        "ashSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for ash.",
+          "apply": "live"
+        },
+        "embersSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for embers.",
+          "apply": "live"
         }
       }
     },
@@ -2103,6 +2228,16 @@
           "max": 1,
           "step": 0.05,
           "description": "Cloud layer opacity/density.",
+          "apply": "live"
+        },
+        "cloudMode": {
+          "value": "chunky",
+          "options": [
+            "shader",
+            "chunky",
+            "slabs"
+          ],
+          "description": "Cloud rendering mode: sky dome shader bands, chunky PS1 meshes, or flat slabs.",
           "apply": "live"
         },
         "cloudColor": {
@@ -2443,6 +2578,21 @@
           "step": 0.1,
           "description": "Mist drift speed.",
           "apply": "live"
+        },
+        "dustSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for dust.",
+          "apply": "live"
+        },
+        "ashSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for ash.",
+          "apply": "live"
+        },
+        "embersSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for embers.",
+          "apply": "live"
         }
       }
     }
@@ -2508,6 +2658,16 @@
           "max": 1,
           "step": 0.05,
           "description": "Cloud layer opacity/density.",
+          "apply": "live"
+        },
+        "cloudMode": {
+          "value": "chunky",
+          "options": [
+            "shader",
+            "chunky",
+            "slabs"
+          ],
+          "description": "Cloud rendering mode: sky dome shader bands, chunky PS1 meshes, or flat slabs.",
           "apply": "live"
         },
         "cloudColor": {
@@ -2848,6 +3008,21 @@
           "step": 0.1,
           "description": "Mist drift speed.",
           "apply": "live"
+        },
+        "dustSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for dust.",
+          "apply": "live"
+        },
+        "ashSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for ash.",
+          "apply": "live"
+        },
+        "embersSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for embers.",
+          "apply": "live"
         }
       }
     },
@@ -2911,6 +3086,16 @@
           "max": 1,
           "step": 0.05,
           "description": "Cloud layer opacity/density.",
+          "apply": "live"
+        },
+        "cloudMode": {
+          "value": "chunky",
+          "options": [
+            "shader",
+            "chunky",
+            "slabs"
+          ],
+          "description": "Cloud rendering mode: sky dome shader bands, chunky PS1 meshes, or flat slabs.",
           "apply": "live"
         },
         "cloudColor": {
@@ -3250,6 +3435,21 @@
           "max": 5,
           "step": 0.1,
           "description": "Mist drift speed.",
+          "apply": "live"
+        },
+        "dustSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for dust.",
+          "apply": "live"
+        },
+        "ashSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for ash.",
+          "apply": "live"
+        },
+        "embersSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for embers.",
           "apply": "live"
         }
       }
