@@ -9,9 +9,16 @@ export function getPlayerEntity(sim, playerId) {
 export function addPlayer(sim, playerId) {
   if (sim.state.players[playerId] !== undefined) return;
   const spacing = tuning(sim, 'player.spawnSpacing');
+  const spawn = sim.world?.spawn;
+  const baseX = spawn ? spawn.pos.x : 0;
+  const baseZ = spawn ? spawn.pos.z : 0;
+  const x = baseX + playerId * spacing;
+  const z = baseZ;
+  const y = sim.world ? sim.world.heightAt(x, z) : 0;
   const entity = spawnEntity(sim, 'player', {
     playerId,
-    pos: { x: playerId * spacing, y: 0, z: 0 },
+    pos: { x, y, z },
+    yaw: spawn ? spawn.yaw : 0,
     health: tuning(sim, 'player.maxHealth'),
   });
   sim.state.players[playerId] = entity.id;

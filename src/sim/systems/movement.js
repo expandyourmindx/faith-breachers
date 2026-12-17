@@ -25,5 +25,6 @@ export function movementSystem(sim, dt) {
     entity.vel.z = (-x * sin - z * cos) * speed;
     entity.pos.x += entity.vel.x * dt;
     entity.pos.z += entity.vel.z * dt;
+    entity.pos.y = sim.world ? sim.world.heightAt(entity.pos.x, entity.pos.z) : 0;
   }
 }

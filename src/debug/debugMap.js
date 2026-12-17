@@ -1,0 +1,141 @@
+const MODES = ['off', 'topology', 'warDamage', 'moisture', 'water', 'cold', 'ruins'];
+const SIZE = 220;
+
+function colorFor(mode, world, idx) {
+  const h = world.heights[idx];
+  const isW = h < world.waterLevel;
+  if (mode === 'water') {
+    return isW ? [30, 110, 180] : [45, 55, 50];
+  }
+  if (mode === 'warDamage') {
+    const v = Math.round(world.layers.warDamage[idx] * 255);
+    return [v, Math.round(v * 0.35), 25];
+  }
+  if (mode === 'moisture') {
+    const v = Math.round(world.layers.moisture[idx] * 255);
+    return [25, Math.round(v * 0.7), v];
+  }
+  if (mode === 'cold') {
+    const v = Math.round(world.layers.cold[idx] * 255);
+    return [Math.round(v * 0.75), Math.round(v * 0.88), v];
+  }
+  if (mode === 'ruins') {
+    const v = Math.round(world.layers.ruins[idx] * 255);
+    return [v, v, Math.round(v * 0.85)];
+  }
+  // topology
+  if (isW) return [24, 72, 108];
+  const t = Math.min(1, Math.max(0, (h + 12) / 36));
+  const c = Math.round(50 + t * 175);
+  return [c, Math.round(c * 0.92), Math.round(c * 0.78)];
+}
+
+export function createDebugMap() {
+  const wrap = document.createElement('div');
+  wrap.style.cssText =
+    'position:fixed;bottom:10px;left:10px;z-index:10;display:none;' +
+    'background:rgba(0,0,0,0.72);border:1px solid #4b5563;border-radius:4px;padding:6px;pointer-events:none;';
+
+  const title = document.createElement('div');
+  title.style.cssText = 'font:11px monospace;color:#e5e7eb;margin-bottom:4px;';
+  const canvas = document.createElement('canvas');
+  canvas.width = SIZE;
+  canvas.height = SIZE;
+  canvas.style.display = 'block';
+  wrap.append(title, canvas);
+  document.body.appendChild(wrap);
+
+  const ctx = canvas.getContext('2d');
+  let modeIdx = 0;
+  let cachedWorld = null;
+  let cachedMode = null;
+  let offscreen = null;
+
+  function renderBackground(world, mode) {
+    const res = world.gridResolution;
+    if (!offscreen) {
+      offscreen = document.createElement('canvas');
+    }
+    offscreen.width = res + 1;
+    offscreen.height = res + 1;
+    const octx = offscreen.getContext('2d');
+    const img = octx.createImageData(res + 1, res + 1);
+    for (let iz = 0; iz <= res; iz++) {
+      for (let ix = 0; ix <= res; ix++) {
+        const idx = iz * (res + 1) + ix;
+        const [r, g, b] = colorFor(mode, world, idx);
+        const p = idx * 4;
+        img.data[p] = r;
+        img.data[p + 1] = g;
+        img.data[p + 2] = b;
+        img.data[p + 3] = 255;
+      }
+    }
+    octx.putImageData(img, 0, 0);
+    cachedWorld = world;
+    cachedMode = mode;
+  }
+
+  function toPx(world, x, z) {
+    const half = world.worldSize * 0.5;
+    return [((x + half) / world.worldSize) * SIZE, ((z + half) / world.worldSize) * SIZE];
+  }
+
+  return {
+    get mode() {
+      return MODES[modeIdx];
+    },
+    cycleMode() {
+      modeIdx = (modeIdx + 1) % MODES.length;
+      wrap.style.display = MODES[modeIdx] === 'off' ? 'none' : 'block';
+      return MODES[modeIdx];
+    },
+    draw(world, playerPos) {
+      const mode = MODES[modeIdx];
+      if (mode === 'off' || !world) return;
+      if (cachedWorld !== world || cachedMode !== mode) {
+        renderBackground(world, mode);
+      }
+
+      title.textContent = `map: ${mode} (${world.topology})`;
+      ctx.drawImage(offscreen, 0, 0, SIZE, SIZE);
+
+      // Obelisk marker
+      if (world.obelisk) {
+        const [ox, oz] = toPx(world, world.obelisk.pos.x, world.obelisk.pos.z);
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(ox, oz, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Entry Portal & spawn facing arrow
+      if (world.spawn) {
+        const [sx, sz] = toPx(world, world.spawn.pos.x, world.spawn.pos.z);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(sx, sz);
+        ctx.lineTo(
+          sx - Math.sin(world.spawn.yaw) * 14,
+          sz - Math.cos(world.spawn.yaw) * 14
+        );
+        ctx.stroke();
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(sx, sz, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Player marker
+      if (playerPos) {
+        const [px, pz] = toPx(world, playerPos.x, playerPos.z);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(px, pz, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+  };
+}

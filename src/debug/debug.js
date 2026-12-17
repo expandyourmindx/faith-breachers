@@ -1,11 +1,15 @@
 import { CommandType } from '../core/protocol.js';
 import { createFakeGuest } from './fakeGuest.js';
+import { createFreeFly } from './freeFly.js';
+import { createDebugMap } from './debugMap.js';
 import { findPlayer } from '../render/renderState.js';
 
 // Debug keys are function keys with no default browser action in Chrome/Edge.
 export const DEBUG_KEYS = Object.freeze({
   overlay: 'F2',
   spawnDummy: 'F4',
+  freeFly: 'F6',
+  debugMap: 'F7',
   fakeGuest: 'F8',
   snapshots: 'F9',
 });
@@ -28,7 +32,7 @@ function describeEvent(ev) {
   return parts.join(' ');
 }
 
-export function createDebugTools({ client, session, transport, config, seed }) {
+export function createDebugTools({ client, session, transport, config, seed, element, input, renderer }) {
   const el = document.createElement('pre');
   el.style.cssText =
     'position:fixed;top:8px;left:8px;margin:0;padding:8px 10px;z-index:10;pointer-events:none;' +
@@ -36,10 +40,15 @@ export function createDebugTools({ client, session, transport, config, seed }) {
   document.body.appendChild(el);
 
   const fakeGuest = createFakeGuest({ transport, session, config, playerId: FAKE_GUEST_PLAYER_ID });
+  const freeFly = createFreeFly({ element, config });
+  const debugMap = createDebugMap();
   const eventLog = [];
   const speeds = [];
   let overlayVisible = true;
   let renderFromSnapshots = false;
+  let currentSeed = seed;
+  let currentWorld = null;
+  let lastLocal = null;
   let fps = 0;
   let fpsFrames = 0;
   let fpsTime = 0;
@@ -62,6 +71,25 @@ export function createDebugTools({ client, session, transport, config, seed }) {
       case DEBUG_KEYS.spawnDummy:
         client.sendCommand(CommandType.DEBUG_SPAWN);
         break;
+      case DEBUG_KEYS.freeFly: {
+        const next = !freeFly.active;
+        const view = input.getView();
+        const initial = lastLocal
+          ? {
+              x: lastLocal.x,
+              y: lastLocal.y + (config.get('player.eyeHeight') ?? 1.6),
+              z: lastLocal.z,
+              yaw: view.yaw,
+              pitch: view.pitch,
+            }
+          : null;
+        freeFly.setActive(next, initial);
+        input.setDisabled(next);
+        break;
+      }
+      case DEBUG_KEYS.debugMap:
+        debugMap.cycleMode();
+        break;
       case DEBUG_KEYS.fakeGuest:
         if (fakeGuest.active) fakeGuest.stop();
         else fakeGuest.start();
@@ -80,8 +108,14 @@ export function createDebugTools({ client, session, transport, config, seed }) {
       return renderFromSnapshots;
     },
 
+    setWorld(world, newSeed) {
+      currentWorld = world;
+      if (newSeed !== undefined) currentSeed = newSeed;
+    },
+
     update(dtSec) {
       fakeGuest.update(dtSec);
+      return freeFly.update(dtSec);
     },
 
     draw(renderState, dtSec, frameMs) {
@@ -96,11 +130,14 @@ export function createDebugTools({ client, session, transport, config, seed }) {
       // Rendered speed of the local player, frame to frame. Stair-stepping
       // (un-interpolated snapshots) shows up as a wide min/max spread.
       const local = findPlayer(renderState, client.playerId);
+      lastLocal = local;
       if (local && lastLocalPos && dtSec > 0) {
         speeds.push(Math.hypot(local.x - lastLocalPos.x, local.z - lastLocalPos.z) / dtSec);
         if (speeds.length > SPEED_WINDOW) speeds.shift();
       }
       lastLocalPos = local ? { x: local.x, z: local.z } : null;
+
+      debugMap.draw(currentWorld, local ? { x: local.x, z: local.z } : null);
 
       if (!overlayVisible) return;
 
@@ -109,17 +146,19 @@ export function createDebugTools({ client, session, transport, config, seed }) {
         avg > MOVING_THRESHOLD
           ? `${fmt(Math.min(...speeds))} / ${fmt(avg)} / ${fmt(Math.max(...speeds))}`
           : 'idle';
+      const info = renderer.getInfo();
+      const inWater = local && currentWorld ? currentWorld.isWater(local.x, local.z) : false;
       const lines = [
-        `FAITH BREACHERS debug          seed ${seed}`,
+        `FAITH BREACHERS debug          seed ${currentSeed}   ${currentWorld?.topology ?? ''}`,
         `tick ${client.serverTick}   render tick ${fmt(renderState.tick, 1)}   entities ${renderState.entities.size}`,
-        `fps ${fmt(fps, 0)}   frame cpu ${fmt(frameMs)} ms`,
-        `render: ${renderFromSnapshots ? 'SNAPSHOTS 15/s interpolated' : 'live sim'}   guests: [${session.guests.join(', ')}]`,
+        `fps ${fmt(fps, 0)}   frame cpu ${fmt(frameMs)} ms   calls ${info.calls}   tris ${info.triangles}`,
+        `render: ${renderFromSnapshots ? 'SNAPSHOTS 15/s interpolated' : 'live sim'}   freeFly [${freeFly.active ? 'on' : 'off'}]   map [${debugMap.mode}]   guests: [${session.guests.join(', ')}]`,
         local
-          ? `you (id ${local.id}): x ${fmt(local.x)} z ${fmt(local.z)} yaw ${fmt((local.yaw * 180) / Math.PI, 1)}deg speed ${fmt(Math.hypot(local.vx, local.vz))}`
+          ? `you (id ${local.id}): x ${fmt(local.x)} y ${fmt(local.y)} z ${fmt(local.z)} yaw ${fmt((local.yaw * 180) / Math.PI, 1)}deg speed ${fmt(Math.hypot(local.vx, local.vz))}${inWater ? ' [WATER]' : ''}`
           : 'you: (not spawned)',
         `rendered speed min/avg/max (${SPEED_WINDOW}f): ${speedLine}`,
         '',
-        `${DEBUG_KEYS.overlay} overlay  ${DEBUG_KEYS.spawnDummy} spawn dummy  ${DEBUG_KEYS.fakeGuest} fake guest [${fakeGuest.active ? 'on' : 'off'}]  ${DEBUG_KEYS.snapshots} snapshots [${renderFromSnapshots ? 'on' : 'off'}]`,
+        `${DEBUG_KEYS.overlay} overlay  ${DEBUG_KEYS.spawnDummy} dummy  ${DEBUG_KEYS.freeFly} freeFly  ${DEBUG_KEYS.debugMap} map  ${DEBUG_KEYS.fakeGuest} guest [${fakeGuest.active ? 'on' : 'off'}]  ${DEBUG_KEYS.snapshots} snap [${renderFromSnapshots ? 'on' : 'off'}]`,
         '',
         'last events:',
         ...(eventLog.length ? eventLog.map((s) => `  ${s}`) : ['  (none)']),

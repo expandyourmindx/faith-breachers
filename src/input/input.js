@@ -14,11 +14,12 @@ function wrapAngle(a) {
 // Turns keyboard and mouse into commands sent through a transport client.
 // Never touches sim state or the camera. It keeps its own view angles only
 // to build absolute look commands; the renderer may read them via getView().
-export function createInput({ element, client, config }) {
+export function createInput({ element, client, config, initialYaw = 0 }) {
   const keys = new Set();
-  const view = { yaw: 0, pitch: 0 };
+  const view = { yaw: initialYaw, pitch: 0 };
   let move = { x: 0, z: 0 };
   let lookDirty = false;
+  let disabled = false;
 
   function updateMove() {
     const x = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
@@ -29,7 +30,7 @@ export function createInput({ element, client, config }) {
   }
 
   function onKeyDown(e) {
-    if (isTyping()) return;
+    if (disabled || isTyping()) return;
     if (MOVE_KEYS.has(e.code)) {
       keys.add(e.code);
       updateMove();
@@ -60,7 +61,7 @@ export function createInput({ element, client, config }) {
   }
 
   function onMouseMove(e) {
-    if (document.pointerLockElement !== element) return;
+    if (disabled || document.pointerLockElement !== element) return;
     const sensitivity = config.get('player.lookSensitivity');
     const limit = (config.get('player.pitchLimit') * Math.PI) / 180;
     view.yaw = wrapAngle(view.yaw - e.movementX * sensitivity);
@@ -83,6 +84,18 @@ export function createInput({ element, client, config }) {
     },
     getView() {
       return { yaw: view.yaw, pitch: view.pitch };
+    },
+    setView(yaw, pitch = 0) {
+      view.yaw = wrapAngle(yaw);
+      view.pitch = pitch;
+      lookDirty = false;
+    },
+    setDisabled(flag) {
+      disabled = Boolean(flag);
+      if (disabled) {
+        keys.clear();
+        updateMove();
+      }
     },
   };
 }

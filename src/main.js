@@ -6,23 +6,33 @@ import { createHostSession, HOST_PLAYER_ID } from './net/session.js';
 import { createSnapshotBuffer, interpolateSnapshots } from './net/snapshots.js';
 import { createRenderer } from './render/renderer.js';
 import { createRenderState, applySnapshot } from './render/renderState.js';
+import { loadPropsManifest } from './render/propFactory.js';
 import { createInput } from './input/input.js';
 import { createDebugTools } from './debug/debug.js';
+import { attachPropViewer } from './debug/propViewer.js';
+import { generateWorld } from './worldgen/world.js';
+import { CommandType } from './core/protocol.js';
 
 const MAX_FRAME_DT = 0.25;
+
+function randomSeed() {
+  return crypto.getRandomValues(new Uint32Array(1))[0];
+}
 
 function resolveSeed() {
   const param = new URLSearchParams(window.location.search).get('seed');
   if (param) return /^\d+$/.test(param) ? Number(param) : param;
-  return crypto.getRandomValues(new Uint32Array(1))[0];
+  return randomSeed();
 }
 
 async function init() {
   await config.load();
-  createDevPanel(config);
+  const propsManifest = await loadPropsManifest();
+  let currentSeed = resolveSeed();
+  let world = generateWorld({ config, seed: currentSeed });
 
   // Host side. Single player = a host session with zero guests.
-  const sim = createSim({ config, seed: resolveSeed() });
+  const sim = createSim({ config, seed: currentSeed, world });
   const transport = createLocalTransport();
   const session = createHostSession({ sim, transport });
 
@@ -30,10 +40,47 @@ async function init() {
   // (commands out, events/snapshots in) or reads copied frames.
   const client = transport.connect(HOST_PLAYER_ID);
   const renderer = createRenderer({ config, container: document.body });
-  const input = createInput({ element: renderer.domElement, client, config });
+  await renderer.setWorld(world, propsManifest);
+
+  const input = createInput({
+    element: renderer.domElement,
+    client,
+    config,
+    initialYaw: world.spawn.yaw,
+  });
   const snapshots = createSnapshotBuffer();
   const renderState = createRenderState();
-  const debug = createDebugTools({ client, session, transport, config, seed: sim.state.seed });
+  const debug = createDebugTools({
+    client,
+    session,
+    transport,
+    config,
+    seed: currentSeed,
+    element: renderer.domElement,
+    input,
+    renderer,
+  });
+  debug.setWorld(world, currentSeed);
+
+  async function rebuildWorld(newSeed = currentSeed) {
+    currentSeed = newSeed;
+    world = generateWorld({ config, seed: currentSeed });
+    sim.setWorld(world);
+    input.setView(world.spawn.yaw, 0);
+    client.sendCommand(CommandType.LOOK, { yaw: world.spawn.yaw, pitch: 0 });
+    await renderer.setWorld(world, propsManifest);
+    debug.setWorld(world, currentSeed);
+    panel.setSeed(currentSeed);
+  }
+
+  const panel = createDevPanel(config, {
+    seed: currentSeed,
+    onSeedChange: (s) => rebuildWorld(s),
+    onNewSeed: () => rebuildWorld(randomSeed()),
+  });
+  attachPropViewer({ gui: panel.gui, manifest: propsManifest, renderer });
+
+  config.onApply('regen', () => rebuildWorld(currentSeed));
 
   client.onSnapshot((snapshot) => snapshots.push(snapshot));
   client.onEvents((tick, events) => renderer.handleEvents(events, client.playerId));
@@ -46,7 +93,7 @@ async function init() {
     const start = performance.now();
 
     input.update();
-    debug.update(dt);
+    const cameraOverride = debug.update(dt);
     session.update(dt);
 
     const sampled = snapshots.sample(dt);
@@ -59,7 +106,11 @@ async function init() {
     }
     if (view) applySnapshot(renderState, view);
 
-    renderer.render(renderState, { localPlayerId: client.playerId, view: input.getView() });
+    renderer.render(renderState, {
+      localPlayerId: client.playerId,
+      view: input.getView(),
+      cameraOverride,
+    });
     debug.draw(renderState, dt, performance.now() - start);
   }
   requestAnimationFrame(frame);

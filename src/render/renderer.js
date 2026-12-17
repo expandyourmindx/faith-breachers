@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EventType } from '../core/protocol.js';
 import { findPlayer } from './renderState.js';
+import { createWorldGroup } from './worldMesh.js';
 
 const PLAYER_COLORS = [0x4f9dde, 0x6fcf6f, 0xe0c341, 0xc77dde];
 const DUMMY_COLOR = 0xb33a3a;
@@ -27,23 +28,8 @@ export function createRenderer({ config, container }) {
   sun.position.set(12, 20, 10);
   scene.add(sun);
 
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(200, 200),
-    new THREE.MeshStandardMaterial({ color: 0x3b444b, roughness: 0.9 })
-  );
-  ground.rotation.x = -Math.PI / 2;
-  scene.add(ground);
-
-  const grid = new THREE.GridHelper(200, 100, 0x56616b, 0x4a545c);
-  grid.position.y = 0.01;
-  scene.add(grid);
-
-  const cube = new THREE.Mesh(
-    new THREE.BoxGeometry(2, 2, 2),
-    new THREE.MeshStandardMaterial({ color: 0xc26d3a, roughness: 0.6 })
-  );
-  cube.position.set(0, 1, -10);
-  scene.add(cube);
+  let worldHandle = null;
+  let soloPropGroup = null;
 
   const crosshair = document.createElement('div');
   crosshair.style.cssText =
@@ -109,6 +95,38 @@ export function createRenderer({ config, container }) {
   return {
     domElement: renderer.domElement,
 
+    async setWorld(world, propsManifest) {
+      if (worldHandle) {
+        scene.remove(worldHandle.group);
+        worldHandle.dispose();
+        worldHandle = null;
+      }
+      worldHandle = await createWorldGroup(world, propsManifest);
+      worldHandle.group.visible = soloPropGroup === null;
+      scene.add(worldHandle.group);
+    },
+
+    setSoloProp(obj) {
+      if (soloPropGroup) {
+        scene.remove(soloPropGroup);
+        disposeObject(soloPropGroup);
+        soloPropGroup = null;
+      }
+      if (obj) {
+        soloPropGroup = obj;
+        scene.add(soloPropGroup);
+      }
+      if (worldHandle) worldHandle.group.visible = soloPropGroup === null;
+      for (const m of meshes.values()) m.visible = soloPropGroup === null;
+    },
+
+    getInfo() {
+      return {
+        calls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+      };
+    },
+
     handleEvents(events, localPlayerId) {
       for (const ev of events) {
         if (ev.type === EventType.FIRED && ev.playerId === localPlayerId) {
@@ -119,7 +137,20 @@ export function createRenderer({ config, container }) {
 
     // view: the local client's own look angles, used for the camera so mouse
     // look has no network/interpolation delay. Position comes from state.
-    render(renderState, { localPlayerId, view }) {
+    render(renderState, { localPlayerId, view, cameraOverride = null }) {
+      if (soloPropGroup) {
+        const box = new THREE.Box3().setFromObject(soloPropGroup);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        const dist = Math.max(4, Math.max(size.x, size.y, size.z) * 1.8);
+        camera.position.set(center.x + dist * 0.7, center.y + dist * 0.4, center.z + dist * 0.7);
+        camera.lookAt(center);
+        crosshair.style.display = 'none';
+        renderer.render(scene, camera);
+        return;
+      }
+
+      crosshair.style.display = '';
       for (const [id, r] of renderState.entities) {
         let obj = meshes.get(id);
         if (!obj) {
@@ -139,10 +170,15 @@ export function createRenderer({ config, container }) {
         }
       }
 
-      const local = findPlayer(renderState, localPlayerId);
-      if (local) {
-        camera.position.set(local.x, local.y + config.get('player.eyeHeight'), local.z);
-        camera.rotation.set(view.pitch, view.yaw, 0);
+      if (cameraOverride) {
+        camera.position.set(cameraOverride.x, cameraOverride.y, cameraOverride.z);
+        camera.rotation.set(cameraOverride.pitch, cameraOverride.yaw, 0);
+      } else {
+        const local = findPlayer(renderState, localPlayerId);
+        if (local) {
+          camera.position.set(local.x, local.y + config.get('player.eyeHeight'), local.z);
+          camera.rotation.set(view.pitch, view.yaw, 0);
+        }
       }
 
       crosshair.style.background =

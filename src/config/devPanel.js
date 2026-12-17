@@ -55,11 +55,30 @@ function isEntryNode(node) {
   return isPlainObject(node) && typeof node.path === 'string' && 'fileValue' in node;
 }
 
-export function createDevPanel(config) {
+export function createDevPanel(config, seedOptions = null) {
   injectPanelStyles();
 
   const gui = new GUI({ title: 'Config (` to toggle)', width: 340 });
   gui.hide();
+
+  let seedCtrl = null;
+  const seedState = {
+    seed: seedOptions ? String(seedOptions.seed ?? '') : '',
+    regenerate: () => config.triggerApply('regen'),
+    newSeed: () => seedOptions?.onNewSeed?.(),
+  };
+
+  if (seedOptions) {
+    const seedFolder = gui.addFolder('World Seed');
+    seedCtrl = seedFolder.add(seedState, 'seed').name('seed').onFinishChange((val) => {
+      const trimmed = String(val).trim();
+      if (!trimmed) return;
+      const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : trimmed;
+      seedOptions.onSeedChange?.(parsed);
+    });
+    seedFolder.add(seedState, 'regenerate').name('Regenerate');
+    seedFolder.add(seedState, 'newSeed').name('New Seed');
+  }
 
   const pendingBar = document.createElement('div');
   pendingBar.className = 'fb-pending-bar';
@@ -186,5 +205,13 @@ export function createDevPanel(config) {
     }
   });
 
-  return { gui, toggle, syncUI };
+  return {
+    gui,
+    toggle,
+    syncUI,
+    setSeed(val) {
+      seedState.seed = String(val);
+      seedCtrl?.updateDisplay();
+    },
+  };
 }
