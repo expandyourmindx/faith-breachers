@@ -1,0 +1,19 @@
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Blender backups
+*.blend1
+*.blend2
+
+# Editor folders
+.vscode/
+.idea/
+
+# Temporary and log files
+*.tmp
+*.log
+
+# Uncompressed WAV masters
+/audio/_masters/
