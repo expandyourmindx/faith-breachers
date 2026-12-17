@@ -22,5 +22,53 @@
     "step": 5,
     "description": "Health restored by a Field Repair Canister.",
     "apply": "live"
+  },
+  "moveSpeed": {
+    "value": 6,
+    "min": 1,
+    "max": 20,
+    "step": 0.5,
+    "description": "Player ground movement speed in units per second.",
+    "apply": "live"
+  },
+  "lookSensitivity": {
+    "value": 0.0025,
+    "min": 0.0005,
+    "max": 0.01,
+    "step": 0.0001,
+    "description": "Mouse look radians per pixel of mouse movement.",
+    "apply": "live"
+  },
+  "pitchLimit": {
+    "value": 85,
+    "min": 45,
+    "max": 89,
+    "step": 1,
+    "description": "Maximum look up/down angle in degrees.",
+    "apply": "live"
+  },
+  "eyeHeight": {
+    "value": 1.6,
+    "min": 0.5,
+    "max": 3,
+    "step": 0.05,
+    "description": "Camera height above the player's feet in units.",
+    "apply": "live"
+  },
+  "maxHealth": {
+    "value": 100,
+    "min": 1,
+    "max": 500,
+    "step": 1,
+    "description": "Starting health for newly spawned players.",
+    "apply": "live"
+  },
+  "spawnSpacing": {
+    "value": 2,
+    "min": 0,
+    "max": 10,
+    "step": 0.5,
+    "description": "Sideways spacing in units between player spawn points.",
+    "apply": "live"
   }
 }
