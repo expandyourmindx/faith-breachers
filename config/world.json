@@ -109,6 +109,68 @@
       "step": 0.5,
       "description": "Seconds for the fake guest to walk one full circle.",
       "apply": "live"
+    },
+    "freeFlySpeed": {
+      "value": 35,
+      "min": 5,
+      "max": 150,
+      "step": 5,
+      "description": "Free-fly debug camera movement speed in units per second.",
+      "apply": "live"
+    }
+  },
+  "terrain": {
+    "topology": {
+      "value": "auto",
+      "options": [
+        "auto",
+        "trench_badlands",
+        "impact_caldera",
+        "flooded_arc_mire",
+        "shattered_basalt_spires"
+      ],
+      "description": "Macro topology override, or auto to pick from the seed.",
+      "apply": "regen"
+    },
+    "worldSize": {
+      "value": 800,
+      "min": 400,
+      "max": 1600,
+      "step": 50,
+      "description": "Width and depth of the generated terrain in units.",
+      "apply": "regen"
+    },
+    "gridResolution": {
+      "value": 192,
+      "min": 64,
+      "max": 320,
+      "step": 16,
+      "description": "Terrain heightmap grid subdivisions per axis.",
+      "apply": "regen"
+    },
+    "baseHeightScale": {
+      "value": 18,
+      "min": 4,
+      "max": 50,
+      "step": 1,
+      "description": "Vertical amplitude multiplier for macro terrain features.",
+      "apply": "regen"
+    },
+    "waterLevel": {
+      "value": -1.5,
+      "min": -15,
+      "max": 10,
+      "step": 0.5,
+      "description": "Elevation below which terrain is submerged in water.",
+      "apply": "regen"
+    },
+    "extremeRollChance": {
+      "value": 0.15,
+      "min": 0,
+      "max": 0.5,
+      "step": 0.05,
+      "description": "Probability per seed of rolling an extreme terrain or moisture variant.",
+      "apply": "regen"
     }
   }
 }
