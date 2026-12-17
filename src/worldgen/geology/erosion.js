@@ -20,6 +20,9 @@ export function runErosion({ config, rng, uplift, strata }) {
   const hardnessRatio = Math.max(1, readNum(config, 'world.geology.strata.hardnessRatio', 12));
 
   const minSedimentCap = 0.01;
+  const eroded = new Float32Array(heights.length);
+  const deposited = new Float32Array(heights.length);
+  const talusDeposit = new Float32Array(heights.length);
 
   for (let d = 0; d < dropletCount; d++) {
     let px = hStream.range(2, res - 3);
@@ -76,10 +79,18 @@ export function runErosion({ config, rng, uplift, strata }) {
       if (sediment > cap || deltaH > 0) {
         const dep = deltaH > 0 ? Math.min(deltaH, sediment) : (sediment - cap) * depositSpeed;
         sediment -= dep;
-        heights[idx] += dep * (1 - fx) * (1 - fz);
-        heights[idx + 1] += dep * fx * (1 - fz);
-        heights[idx + stride] += dep * (1 - fx) * fz;
-        heights[idx + stride + 1] += dep * fx * fz;
+        const w00 = (1 - fx) * (1 - fz);
+        const w10 = fx * (1 - fz);
+        const w01 = (1 - fx) * fz;
+        const w11 = fx * fz;
+        heights[idx] += dep * w00;
+        heights[idx + 1] += dep * w10;
+        heights[idx + stride] += dep * w01;
+        heights[idx + stride + 1] += dep * w11;
+        deposited[idx] += dep * w00;
+        deposited[idx + 1] += dep * w10;
+        deposited[idx + stride] += dep * w01;
+        deposited[idx + stride + 1] += dep * w11;
       } else {
         const wx = -half + px * cellSize;
         const wz = -half + pz * cellSize;
@@ -87,10 +98,18 @@ export function runErosion({ config, rng, uplift, strata }) {
         const resist = 1 / (1 + hard * (hardnessRatio - 1));
         const erode = Math.min((cap - sediment) * erodeSpeed * resist, -deltaH);
         sediment += erode;
-        heights[idx] -= erode * (1 - fx) * (1 - fz);
-        heights[idx + 1] -= erode * fx * (1 - fz);
-        heights[idx + stride] -= erode * (1 - fx) * fz;
-        heights[idx + stride + 1] -= erode * fx * fz;
+        const w00 = (1 - fx) * (1 - fz);
+        const w10 = fx * (1 - fz);
+        const w01 = (1 - fx) * fz;
+        const w11 = fx * fz;
+        heights[idx] -= erode * w00;
+        heights[idx + 1] -= erode * w10;
+        heights[idx + stride] -= erode * w01;
+        heights[idx + stride + 1] -= erode * w11;
+        eroded[idx] += erode * w00;
+        eroded[idx + 1] += erode * w10;
+        eroded[idx + stride] += erode * w01;
+        eroded[idx + stride + 1] += erode * w11;
       }
 
       const sq = speed * speed - deltaH * gravity;
@@ -140,6 +159,7 @@ export function runErosion({ config, rng, uplift, strata }) {
           const move = maxExcess * 0.5 * thermalRate;
           delta[idx] -= move;
           delta[maxN] += move;
+          talusDeposit[maxN] += move;
         }
       }
     }
@@ -148,15 +168,18 @@ export function runErosion({ config, rng, uplift, strata }) {
     }
   }
 
-  // Sample final surface rock hardness at each grid cell.
+  // Sample final surface rock hardness and exposed stratum index at each grid cell.
   const hardness = new Float32Array(heights.length);
+  const stratumIdx = new Uint8Array(heights.length);
   for (let iz = 0; iz <= res; iz++) {
     const wz = -half + iz * cellSize;
     for (let ix = 0; ix <= res; ix++) {
       const idx = iz * stride + ix;
-      hardness[idx] = clamp01(strata.hardnessAt(-half + ix * cellSize, heights[idx], wz));
+      const wx = -half + ix * cellSize;
+      hardness[idx] = clamp01(strata.hardnessAt(wx, heights[idx], wz));
+      stratumIdx[idx] = strata.stratumAt(wx, heights[idx], wz);
     }
   }
 
-  return { hardness };
+  return { hardness, eroded, deposited, talus: talusDeposit, stratumIdx };
 }

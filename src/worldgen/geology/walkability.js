@@ -32,6 +32,7 @@ export function enforceWalkabilityAndSpawn({ config, uplift, water }) {
   function measurePlayable() {
     let playable = 0;
     let walkable = 0;
+    let dryWalkable = 0;
     let cliffs = 0;
     for (let iz = 1; iz < res; iz++) {
       const wz = -half + iz * cellSize;
@@ -42,14 +43,15 @@ export function enforceWalkabilityAndSpawn({ config, uplift, water }) {
         playable++;
         const s = computeSlope(ix, iz);
         if (s >= cliffTan) cliffs++;
-        // In Flooded Arc-Mire, shallow mire water is wadeable (50% speed per design doc);
-        // in other topologies, lakes/rivers are excluded from walkable dry ground.
-        const waterOk = isMire ? true : !lakeMask[idx] && !riverMask[idx];
+        const isDry = !lakeMask[idx] && !riverMask[idx];
+        const waterOk = isMire ? true : isDry;
         if (s <= maxWalkTan && waterOk) walkable++;
+        if (s <= maxWalkTan && isDry) dryWalkable++;
       }
     }
     return {
       walkablePct: playable > 0 ? walkable / playable : 1,
+      dryWalkablePct: playable > 0 ? dryWalkable / playable : 1,
       cliffPct: playable > 0 ? cliffs / playable : 0,
     };
   }
@@ -107,6 +109,7 @@ export function enforceWalkabilityAndSpawn({ config, uplift, water }) {
 
   return {
     walkablePct: stats.walkablePct,
+    dryWalkablePct: stats.dryWalkablePct,
     cliffPct: stats.cliffPct,
     spawn: {
       pos: { x: spawnX, y: heights[bestIdx], z: spawnZ },

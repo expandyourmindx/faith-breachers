@@ -12,14 +12,22 @@ self.onmessage = (e) => {
   const transfer = [
     world.heights.buffer,
     world.hardness.buffer,
+    world.eroded.buffer,
+    world.deposited.buffer,
+    world.talus.buffer,
+    world.stratumIdx.buffer,
+    world.flowAcc.buffer,
+    world.materialWeights.buffer,
+    world.slopes.buffer,
     world.lakeMask.buffer,
     world.riverMask.buffer,
   ];
-  // Functions cannot be structured-cloned; the main thread re-attaches heightAt/isWater.
+  // Functions cannot be structured-cloned; the main thread re-attaches queries.
   const payload = {
     ...world,
     heightAt: undefined,
     isWater: undefined,
+    materialAt: undefined,
   };
   self.postMessage({ id, world: payload }, transfer);
 };

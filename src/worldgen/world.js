@@ -32,6 +32,13 @@ export function generateWorld({ config, seed }) {
     playableRadius: geo.playableRadius,
     heights: geo.heights,
     hardness: geo.hardness,
+    eroded: geo.eroded,
+    deposited: geo.deposited,
+    talus: geo.talus,
+    stratumIdx: geo.stratumIdx,
+    flowAcc: geo.flowAcc,
+    materialWeights: geo.materialWeights,
+    slopes: geo.slopes,
     lakeMask: geo.lakeMask,
     riverMask: geo.riverMask,
     lakes: geo.lakes,
@@ -52,5 +59,6 @@ export function generateWorld({ config, seed }) {
     metrics: geo.metrics,
     heightAt: geo.heightAt,
     isWater: geo.isWater,
+    materialAt: geo.materialAt,
   };
 }

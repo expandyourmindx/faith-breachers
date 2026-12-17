@@ -487,6 +487,7 @@ export function solveDrainageAndWater({ config, uplift }) {
   return {
     lakeMask,
     riverMask,
+    flowAcc,
     lakes,
     rivers,
     waterfalls,

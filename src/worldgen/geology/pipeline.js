@@ -4,6 +4,7 @@ import { createStrata } from './strata.js';
 import { runErosion } from './erosion.js';
 import { solveDrainageAndWater } from './water.js';
 import { enforceWalkabilityAndSpawn } from './walkability.js';
+import { computeMaterials, sampleMaterialAt } from './materials.js';
 
 export function runGeologyPipeline({ config, rng }) {
   const t0 = performance.now();
@@ -13,7 +14,7 @@ export function runGeologyPipeline({ config, rng }) {
   const strata = createStrata({ config, rng, topology: uplift.topology });
   const t2 = performance.now();
 
-  const { hardness } = runErosion({ config, rng, uplift, strata });
+  const erosion = runErosion({ config, rng, uplift, strata });
   const t3 = performance.now();
 
   const water = solveDrainageAndWater({ config, uplift });
@@ -22,7 +23,11 @@ export function runGeologyPipeline({ config, rng }) {
   const walk = enforceWalkabilityAndSpawn({ config, uplift, water });
   const t5 = performance.now();
 
+  const materials = computeMaterials({ config, uplift, erosion, water });
+  const t6 = performance.now();
+
   const { heights, worldSize, res, playableRadius, topology, variant } = uplift;
+  const { hardness, eroded, deposited, talus, stratumIdx } = erosion;
   const half = worldSize * 0.5;
   const stride = res + 1;
 
@@ -36,6 +41,11 @@ export function runGeologyPipeline({ config, rng }) {
   let checksum = hashFloat32Array(heights);
   checksum = hashIntArray(water.lakeMask, checksum);
   checksum = hashIntArray(water.riverMask, checksum);
+  checksum = hashFloat32Array(eroded, checksum);
+  checksum = hashFloat32Array(deposited, checksum);
+  checksum = hashFloat32Array(talus, checksum);
+  checksum = hashFloat32Array(water.flowAcc, checksum);
+  checksum = hashIntArray(stratumIdx, checksum);
   const checksumHex = (checksum >>> 0).toString(16).padStart(8, '0');
 
   let largestLakeCells = 0;
@@ -73,7 +83,8 @@ export function runGeologyPipeline({ config, rng }) {
     erosionMs: t3 - t2,
     waterMs: t4 - t3,
     walkabilityMs: t5 - t4,
-    totalMs: t5 - t0,
+    materialsMs: t6 - t5,
+    totalMs: t6 - t0,
   };
 
   const metrics = {
@@ -83,6 +94,7 @@ export function runGeologyPipeline({ config, rng }) {
     riverPct: water.riverPct,
     waterPct: water.waterPct,
     walkablePct: walk.walkablePct,
+    dryWalkablePct: walk.dryWalkablePct,
     cliffPct: walk.cliffPct,
     minHeight: minH,
     maxHeight: maxH,
@@ -105,6 +117,13 @@ export function runGeologyPipeline({ config, rng }) {
     playableRadius,
     heights,
     hardness,
+    eroded,
+    deposited,
+    talus,
+    stratumIdx,
+    flowAcc: water.flowAcc,
+    materialWeights: materials.weights,
+    slopes: materials.slopes,
     lakeMask: water.lakeMask,
     riverMask: water.riverMask,
     lakes: water.lakes,
@@ -116,5 +135,8 @@ export function runGeologyPipeline({ config, rng }) {
     metrics,
     heightAt,
     isWater,
+    materialAt(x, z) {
+      return sampleMaterialAt(this, x, z);
+    },
   };
 }

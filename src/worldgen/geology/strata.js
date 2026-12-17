@@ -18,9 +18,18 @@ export function createStrata({ config, rng, topology }) {
   const foldFreq = stream.range(0.008, 0.018);
   const phase = stream.range(0, TWO_PI);
 
-  function hardnessAt(x, y, z) {
+  function strataPosAt(x, y, z) {
     const fold = foldAmp * approxSin((x * foldDirX + z * foldDirZ) * foldFreq + phase);
-    const strataPos = (y + tiltX * x + tiltZ * z + fold) / layerThickness;
+    return (y + tiltX * x + tiltZ * z + fold) / layerThickness;
+  }
+
+  function stratumAt(x, y, z) {
+    const s = Math.floor(strataPosAt(x, y, z));
+    return ((s % 6) + 6) % 6;
+  }
+
+  function hardnessAt(x, y, z) {
+    const strataPos = strataPosAt(x, y, z);
     const wave = 0.5 + 0.5 * approxSin(strataPos * TWO_PI);
 
     if (topology === 'shattered_basalt_spires') {
@@ -38,5 +47,5 @@ export function createStrata({ config, rng, topology }) {
     return y > 1.5 ? clamp01(0.45 + wave * 0.38) : clamp01(0.12 + wave * 0.24);
   }
 
-  return { hardnessAt };
+  return { hardnessAt, stratumAt };
 }

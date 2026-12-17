@@ -1,5 +1,6 @@
 import { clamp01 } from './math.js';
 import { generateWorld } from './world.js';
+import { sampleMaterialAt } from './geology/materials.js';
 
 let worker = null;
 let reqId = 0;
@@ -30,6 +31,7 @@ function attachQueries(world) {
     const idx = iz * stride + ix;
     return lakeMask[idx] === 1 || riverMask[idx] === 1;
   };
+  world.materialAt = (x, z) => sampleMaterialAt(world, x, z);
   return world;
 }
 
