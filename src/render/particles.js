@@ -5,19 +5,70 @@ const MAX_PER_TYPE = 250;
 const BOX_XZ = 72;
 const BOX_Y = 24;
 const MIST_XZ = 110;
-const MIST_Y = 5;
+const MIST_Y = 4;
+
+function makeParticleShaderMaterial({ isMist }) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uColor: { value: new THREE.Color('#ffffff') },
+      uSize: { value: 0.15 },
+      uOpacity: { value: isMist ? 0.16 : 0.72 },
+      uSoft: { value: 1.0 },
+      uMaxPx: { value: isMist ? 64.0 : 12.0 },
+      uFadeNear: { value: isMist ? 3.5 : 1.5 },
+      uFadeFar: { value: isMist ? 11.0 : 5.5 },
+    },
+    vertexShader: `
+      uniform float uSize;
+      uniform float uMaxPx;
+      uniform float uFadeNear;
+      uniform float uFadeFar;
+      attribute float aScale;
+      varying float vAlpha;
+
+      void main() {
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        float dist = -mvPos.z;
+        vAlpha = smoothstep(uFadeNear, uFadeFar, dist) * step(0.01, aScale);
+        float rawPx = (uSize * aScale * 360.0) / max(1.0, dist);
+        gl_PointSize = min(uMaxPx, rawPx);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uSoft;
+      varying float vAlpha;
+
+      void main() {
+        if (vAlpha <= 0.005) discard;
+        float alpha = uOpacity * vAlpha;
+        if (uSoft > 0.5) {
+          vec2 d = gl_PointCoord - vec2(0.5);
+          float r2 = dot(d, d) * 4.0;
+          if (r2 > 1.0) discard;
+          alpha *= exp(-r2 * 2.8) * (1.0 - r2);
+        }
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `,
+  });
+}
 
 function makeTypePool({ isMist = false }) {
-  const geom = isMist ? new THREE.BoxGeometry(1, 0.35, 1) : new THREE.BoxGeometry(1, 1, 1);
-  const mat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: isMist ? 0.22 : 0.72,
-    depthWrite: false,
-  });
-  const mesh = new THREE.InstancedMesh(geom, mat, MAX_PER_TYPE);
-  mesh.frustumCulled = false;
-  mesh.count = 0;
+  const geom = new THREE.BufferGeometry();
+  const positions = new Float32Array(MAX_PER_TYPE * 3);
+  const scales = new Float32Array(MAX_PER_TYPE);
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setAttribute('aScale', new THREE.BufferAttribute(scales, 1));
+  geom.setDrawRange(0, 0);
+
+  const mat = makeParticleShaderMaterial({ isMist });
+  const points = new THREE.Points(geom, mat);
+  points.frustumCulled = false;
 
   const ox = new Float32Array(MAX_PER_TYPE);
   const oy = new Float32Array(MAX_PER_TYPE);
@@ -38,7 +89,11 @@ function makeTypePool({ isMist = false }) {
   }
 
   return {
-    mesh,
+    points,
+    geom,
+    mat,
+    positions,
+    scales,
     ox,
     oy,
     oz,
@@ -46,7 +101,6 @@ function makeTypePool({ isMist = false }) {
     isMist,
     enabled: false,
     count: 0,
-    size: 0.15,
     speed: 2.0,
     driftX: 1,
     driftY: 0,
@@ -63,20 +117,15 @@ export function createParticleSystem({ scene, config }) {
   };
 
   for (const p of Object.values(pools)) {
-    scene.add(p.mesh);
+    scene.add(p.points);
   }
 
-  const dummy = new THREE.Object3D();
   let currentWorld = null;
   let waterRefHeight = 0;
 
   function apply(world) {
     currentWorld = world;
-    if (world?.lakes?.length) {
-      waterRefHeight = world.lakes[0].waterLevel;
-    } else {
-      waterRefHeight = 0;
-    }
+    waterRefHeight = world?.lakes?.length ? world.lakes[0].waterLevel : 0;
 
     const { prefix } = resolveActivePreset(config, world);
     const g = (sub, fb) => config.get(`${prefix}.${sub}`) ?? fb;
@@ -92,27 +141,27 @@ export function createParticleSystem({ scene, config }) {
       const p = pools[name];
       p.enabled = Boolean(g(`particles.${key}Enabled`, false));
       p.count = p.enabled ? Math.min(MAX_PER_TYPE, Math.max(0, Math.round(g(`particles.${key}Count`, 80)))) : 0;
-      p.size = g(`particles.${key}Size`, 0.15);
+      p.mat.uniforms.uSize.value = g(`particles.${key}Size`, 0.15);
+      p.mat.uniforms.uColor.value.set(g(`particles.${key}Color`, '#ffffff'));
+      p.mat.uniforms.uSoft.value = p.isMist ? 1.0 : g(`particles.${key}Soft`, true) ? 1.0 : 0.0;
       p.speed = g(`particles.${key}Speed`, 2.0);
-      p.mesh.material.color.set(g(`particles.${key}Color`, '#ffffff'));
       p.driftX = dx;
       p.driftY = dy;
       p.driftZ = dz;
-      p.mesh.visible = p.enabled && p.count > 0;
-      p.mesh.count = p.count;
+      p.points.visible = p.enabled && p.count > 0;
+      p.geom.setDrawRange(0, p.count);
     }
   }
 
   function wrap(v, half) {
     const span = half * 2;
-    let r = ((v + half) % span + span) % span - half;
-    return r;
+    return (((v + half) % span) + span) % span - half;
   }
 
   function update(dtSec, cameraPos, timeSec) {
     for (const name of Object.keys(pools)) {
       const p = pools[name];
-      if (!p.mesh.visible || p.count === 0) continue;
+      if (!p.points.visible || p.count === 0) continue;
 
       const halfXZ = (p.isMist ? MIST_XZ : BOX_XZ) * 0.5;
       const halfY = (p.isMist ? MIST_Y : BOX_Y) * 0.5;
@@ -125,26 +174,27 @@ export function createParticleSystem({ scene, config }) {
         const wx = cameraPos.x + p.ox[i];
         const wz = cameraPos.z + p.oz[i];
         let wy = cameraPos.y + p.oy[i];
-        let scale = p.size;
+        let scale = 1.0;
 
         if (p.isMist && currentWorld) {
           const isW = currentWorld.isWater(wx, wz);
           const gh = currentWorld.heightAt(wx, wz);
-          if (!isW && gh > waterRefHeight + 2.2) {
-            scale = 0;
+          if (!isW && gh > waterRefHeight + 2.0) {
+            scale = 0.0;
           } else {
-            wy = Math.max(gh, waterRefHeight) + 0.55 + Math.sin(timeSec * 0.8 + p.phase[i]) * 0.25;
+            wy = Math.max(gh, waterRefHeight) + 0.6 + Math.sin(timeSec * 0.7 + p.phase[i]) * 0.2;
           }
         } else {
           wy += Math.sin(timeSec * 1.4 + p.phase[i]) * 0.25;
         }
 
-        dummy.position.set(wx, wy, wz);
-        dummy.scale.setScalar(scale);
-        dummy.updateMatrix();
-        p.mesh.setMatrixAt(i, dummy.matrix);
+        p.positions[i * 3] = wx;
+        p.positions[i * 3 + 1] = wy;
+        p.positions[i * 3 + 2] = wz;
+        p.scales[i] = scale;
       }
-      p.mesh.instanceMatrix.needsUpdate = true;
+      p.geom.attributes.position.needsUpdate = true;
+      p.geom.attributes.aScale.needsUpdate = true;
     }
   }
 
