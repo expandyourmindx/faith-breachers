@@ -49,6 +49,11 @@ const rules = [
     pattern: /(\bfrom\s*|\bimport\s*\(?\s*)['"][^'"]*\/sim\/[^'"]*['"]/,
     message: 'input/render/debug must not import src/sim (use the transport client or snapshots)',
   },
+  {
+    dirs: ['src/worldgen'],
+    pattern: /\bMath\.(sin|cos|tan|atan|atan2|exp|log|pow|hypot|random)\b/,
+    message: 'src/worldgen may only use + - * / Math.sqrt, floor, abs, min, max, and bitwise ops (no trig/exp/log/pow/hypot/random)',
+  },
 ];
 
 const failures = [];

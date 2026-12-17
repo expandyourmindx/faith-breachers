@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Faith Breachers — Geology Contact Sheet</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 18px;
+      background: #11161d;
+      color: #e2e8f0;
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 16px;
+      color: #f8fafc;
+    }
+    #status {
+      margin-bottom: 14px;
+      color: #94a3b8;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: #1a212b;
+      border: 1px solid #2d3748;
+      border-radius: 6px;
+      padding: 10px;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 6px;
+      font-weight: 700;
+      color: #f1f5f9;
+    }
+    canvas {
+      width: 100%;
+      aspect-ratio: 1;
+      display: block;
+      background: #0b0f14;
+      border-radius: 4px;
+      margin-bottom: 8px;
+    }
+    .metrics {
+      font-size: 11px;
+      color: #cbd5e1;
+      white-space: pre-line;
+    }
+    .warn { color: #fbbf24; }
+  </style>
+</head>
+<body>
+  <h1>Faith Breachers — Geology Contact Sheet (12 Seeds, 3 per Topology)</h1>
+  <div id="status">Loading config...</div>
+  <div id="grid" class="grid"></div>
+
+  <script type="module">
+    import { config } from '/src/config/config.js';
+    import { generateWorldAsync } from '/src/worldgen/worldAsync.js';
+    import { TOPOLOGIES } from '/src/worldgen/geology/uplift.js';
+    import { approxTanDeg } from '/src/worldgen/math.js';
+
+    const SEEDS_PER_TOPO = [1001, 1002, 1003];
+    const gridEl = document.getElementById('grid');
+    const statusEl = document.getElementById('status');
+
+    function renderHillshade(canvas, world, cliffTan) {
+      const res = world.gridResolution;
+      const stride = res + 1;
+      const cellSize = world.worldSize / res;
+      canvas.width = stride;
+      canvas.height = stride;
+      const ctx = canvas.getContext('2d');
+      const img = ctx.createImageData(stride, stride);
+      const { heights, lakeMask, riverMask } = world;
+      const { minHeight, maxHeight } = world.metrics;
+      const span = Math.max(1, maxHeight - minHeight);
+
+      // Sun vector from NW (normalized)
+      const sx = -0.6;
+      const sy = 0.55;
+      const sz = -0.58;
+
+      for (let iz = 0; iz <= res; iz++) {
+        for (let ix = 0; ix <= res; ix++) {
+          const i = iz * stride + ix;
+          const p = i * 4;
+          const xL = Math.max(0, ix - 1);
+          const xR = Math.min(res, ix + 1);
+          const zD = Math.max(0, iz - 1);
+          const zU = Math.min(res, iz + 1);
+          const dx = (heights[iz * stride + xR] - heights[iz * stride + xL]) / ((xR - xL) * cellSize);
+          const dz = (heights[zU * stride + ix] - heights[zD * stride + ix]) / ((zU - zD) * cellSize);
+          const slope = Math.sqrt(dx * dx + dz * dz);
+
+          const invLen = 1 / Math.sqrt(dx * dx + 1 + dz * dz);
+          const nx = -dx * invLen;
+          const ny = invLen;
+          const nz = -dz * invLen;
+          const shade = Math.max(0.22, Math.min(1.15, 0.32 + (nx * sx + ny * sy + nz * sz) * 0.85));
+
+          let r, g, b;
+          if (lakeMask[i] === 1) {
+            r = 26; g = 98; b = 178;
+          } else if (riverMask[i] === 1) {
+            r = 68; g = 190; b = 242;
+          } else if (slope >= cliffTan) {
+            r = Math.round(215 * shade);
+            g = Math.round(115 * shade);
+            b = Math.round(45 * shade);
+          } else {
+            const elev = (heights[i] - minHeight) / span;
+            const base = 75 + elev * 135;
+            r = Math.round(base * shade);
+            g = Math.round((base - 2) * shade);
+            b = Math.round((base - 6) * shade);
+          }
+          img.data[p] = Math.min(255, Math.max(0, r));
+          img.data[p + 1] = Math.min(255, Math.max(0, g));
+          img.data[p + 2] = Math.min(255, Math.max(0, b));
+          img.data[p + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+
+      // Playable boundary outline
+      const rPx = (world.playableRadius / world.worldSize) * stride;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(stride * 0.5, stride * 0.5, rPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Waterfall markers
+      const half = world.worldSize * 0.5;
+      for (const wf of world.waterfalls ?? []) {
+        const wx = ((wf.x + half) / world.worldSize) * stride;
+        const wz = ((wf.z + half) / world.worldSize) * stride;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(wx, wz, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#06b6d4';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+    }
+
+    async function run() {
+      await config.load();
+      const cliffTan = approxTanDeg(config.get('world.geology.walkability.cliffSlopeDeg') ?? 48);
+      let done = 0;
+      const total = TOPOLOGIES.length * SEEDS_PER_TOPO.length;
+
+      for (const topo of TOPOLOGIES) {
+        for (const seed of SEEDS_PER_TOPO) {
+          statusEl.textContent = `Generating ${topo} seed ${seed} (${done + 1}/${total})...`;
+          const scopedConfig = {
+            get: (path) => (path === 'world.terrain.topology' ? topo : config.get(path)),
+            getTrees: () => config.getTrees(),
+          };
+          const world = await generateWorldAsync({ config: scopedConfig, seed });
+          const m = world.metrics;
+
+          const card = document.createElement('div');
+          card.className = 'card';
+          const hdr = document.createElement('div');
+          hdr.className = 'card-header';
+          hdr.innerHTML = `<span>${m.topology} (v${m.variant})</span><span>seed ${seed}</span>`;
+
+          const canvas = document.createElement('canvas');
+          renderHillshade(canvas, world, cliffTan);
+
+          const meta = document.createElement('div');
+          meta.className = 'metrics';
+          const t = m.timings;
+          meta.textContent =
+            `water: ${(m.waterPct * 100).toFixed(1)}% (lakes ${(m.lakePct * 100).toFixed(1)}% | rivers ${(m.riverPct * 100).toFixed(1)}%)\n` +
+            `walkable: ${(m.walkablePct * 100).toFixed(1)}% | cliffs: ${(m.cliffPct * 100).toFixed(1)}%\n` +
+            `relief: ${m.relief.toFixed(1)}u (${m.minHeight.toFixed(1)}..${m.maxHeight.toFixed(1)})\n` +
+            `lakes: ${m.lakeCount} (largest ${m.largestLakeCells} cells) | rivers: ${m.riverCount} (${m.totalRiverLength.toFixed(0)}u) | wf: ${m.waterfallCount}\n` +
+            `time: ${t.totalMs.toFixed(0)}ms [up ${t.upliftMs.toFixed(0)} st ${t.strataMs.toFixed(0)} er ${t.erosionMs.toFixed(0)} wt ${t.waterMs.toFixed(0)} wk ${t.walkabilityMs.toFixed(0)}]\n` +
+            `checksum: ${m.checksumHex}`;
+
+          card.append(hdr, canvas, meta);
+          gridEl.appendChild(card);
+          done++;
+        }
+      }
+      statusEl.textContent = `Done: ${total} seeds generated (${gridEl.children.length} maps).`;
+    }
+
+    run();
+  </script>
+</body>
+</html>
