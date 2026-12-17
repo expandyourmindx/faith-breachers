@@ -737,5 +737,169 @@
         "apply": "regen"
       }
     }
+  },
+  "materials": {
+    "thresholds": {
+      "bedrockSlopeMin": {
+        "value": 0.58,
+        "min": 0.25,
+        "max": 1.4,
+        "step": 0.02,
+        "description": "Slope tangent above which exposed bedrock dominates.",
+        "apply": "regen"
+      },
+      "bedrockErosionMin": {
+        "value": 0.45,
+        "min": 0.05,
+        "max": 2.0,
+        "step": 0.05,
+        "description": "Cumulative hydraulic erosion above which bedrock is exposed.",
+        "apply": "regen"
+      },
+      "screeTalusMin": {
+        "value": 0.14,
+        "min": 0.02,
+        "max": 1.0,
+        "step": 0.02,
+        "description": "Thermal talus deposit threshold for scree material.",
+        "apply": "regen"
+      },
+      "sedimentDepositMin": {
+        "value": 0.10,
+        "min": 0.02,
+        "max": 1.0,
+        "step": 0.02,
+        "description": "Hydraulic deposition threshold for valley/fan sediment.",
+        "apply": "regen"
+      },
+      "gravelFlowMin": {
+        "value": 160,
+        "min": 20,
+        "max": 800,
+        "step": 10,
+        "description": "Flow accumulation threshold for riverbed and channel gravel.",
+        "apply": "regen"
+      },
+      "sandDistMax": {
+        "value": 14,
+        "min": 3,
+        "max": 40,
+        "step": 1,
+        "description": "Maximum distance in units from water for shoreline sand.",
+        "apply": "regen"
+      },
+      "sandHeightMax": {
+        "value": 3.2,
+        "min": 0.5,
+        "max": 10,
+        "step": 0.2,
+        "description": "Maximum height above water for shoreline sand.",
+        "apply": "regen"
+      },
+      "mudWetDistMax": {
+        "value": 24,
+        "min": 4,
+        "max": 60,
+        "step": 2,
+        "description": "Distance from water where flat, low ground turns to mud.",
+        "apply": "regen"
+      },
+      "mudHeightMax": {
+        "value": 2.4,
+        "min": 0.4,
+        "max": 8,
+        "step": 0.2,
+        "description": "Maximum height above water for wet flat mud.",
+        "apply": "regen"
+      },
+      "mudFlowMin": {
+        "value": 22,
+        "min": 4,
+        "max": 120,
+        "step": 2,
+        "description": "Flow accumulation threshold contributing to wet mud.",
+        "apply": "regen"
+      }
+    },
+    "colors": {
+      "bedrock": {
+        "value": "#6c6258",
+        "description": "Base bedrock color (blended with exposed stratum colors).",
+        "apply": "live"
+      },
+      "scree": {
+        "value": "#5d554d",
+        "description": "Thermal talus scree color at the base of cliffs.",
+        "apply": "live"
+      },
+      "sediment": {
+        "value": "#7d6045",
+        "description": "Deposited alluvial sediment color.",
+        "apply": "live"
+      },
+      "gravel": {
+        "value": "#767168",
+        "description": "High-flow riverbed gravel color.",
+        "apply": "live"
+      },
+      "sand": {
+        "value": "#cbb07a",
+        "description": "Warm shoreline sand color.",
+        "apply": "live"
+      },
+      "mud": {
+        "value": "#3b3126",
+        "description": "Dark wet mud color.",
+        "apply": "live"
+      },
+      "soil": {
+        "value": "#606443",
+        "description": "Stable gentle ground soil color.",
+        "apply": "live"
+      },
+      "stratum0": {
+        "value": "#8a7660",
+        "description": "Exposed rock stratum 0 color.",
+        "apply": "live"
+      },
+      "stratum1": {
+        "value": "#524a45",
+        "description": "Exposed rock stratum 1 color.",
+        "apply": "live"
+      },
+      "stratum2": {
+        "value": "#9c856b",
+        "description": "Exposed rock stratum 2 color.",
+        "apply": "live"
+      },
+      "stratum3": {
+        "value": "#433f46",
+        "description": "Exposed rock stratum 3 color.",
+        "apply": "live"
+      },
+      "stratum4": {
+        "value": "#7a614b",
+        "description": "Exposed rock stratum 4 color.",
+        "apply": "live"
+      },
+      "stratum5": {
+        "value": "#5c5752",
+        "description": "Exposed rock stratum 5 color.",
+        "apply": "live"
+      }
+    },
+    "colorVariation": {
+      "value": 0.06,
+      "min": 0,
+      "max": 0.25,
+      "step": 0.01,
+      "description": "Per-vertex deterministic hash color variation amplitude.",
+      "apply": "live"
+    },
+    "perFaceColor": {
+      "value": false,
+      "description": "Toggle between smoothly blended vertex colors and chunky per-face PS1 colors.",
+      "apply": "live"
+    }
   }
 }
