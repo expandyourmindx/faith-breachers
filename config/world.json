@@ -149,15 +149,63 @@
       "apply": "regen"
     },
     "baseHeightScale": {
-      "value": 18,
+      "value": 22,
       "min": 4,
       "max": 50,
       "step": 1,
       "description": "Vertical amplitude multiplier for macro terrain features.",
       "apply": "regen"
     },
+    "detailAmplitude": {
+      "value": 0.35,
+      "min": 0,
+      "max": 3,
+      "step": 0.05,
+      "description": "High-frequency surface noise amplitude (kept low so macro landforms read).",
+      "apply": "regen"
+    },
+    "basaltMesaHeight": {
+      "value": 32,
+      "min": 10,
+      "max": 50,
+      "step": 1,
+      "description": "Maximum height in units for Shattered Basalt Spires columns and mesas.",
+      "apply": "regen"
+    },
+    "calderaBowlDepth": {
+      "value": 22,
+      "min": 8,
+      "max": 45,
+      "step": 1,
+      "description": "Depth in units of the Impact Caldera central bowl.",
+      "apply": "regen"
+    },
+    "calderaRimHeight": {
+      "value": 20,
+      "min": 6,
+      "max": 40,
+      "step": 1,
+      "description": "Height in units of the Impact Caldera raised rim.",
+      "apply": "regen"
+    },
+    "trenchDepth": {
+      "value": 3.0,
+      "min": 1,
+      "max": 8,
+      "step": 0.2,
+      "description": "Depth in units of battlefront trench cuts in Trench Badlands.",
+      "apply": "regen"
+    },
+    "mireIslandHeight": {
+      "value": 7.5,
+      "min": 3,
+      "max": 18,
+      "step": 0.5,
+      "description": "Height in units of raised islands above the Flooded Arc-Mire basin.",
+      "apply": "regen"
+    },
     "waterLevel": {
-      "value": -1.5,
+      "value": -2.0,
       "min": -15,
       "max": 10,
       "step": 0.5,
@@ -235,11 +283,19 @@
   },
   "props": {
     "scatterCount": {
-      "value": 220,
+      "value": 200,
       "min": 20,
       "max": 500,
       "step": 10,
-      "description": "Total era-layered scatter props placed across the map.",
+      "description": "Total clustered scatter props placed across the map.",
+      "apply": "regen"
+    },
+    "largePropCount": {
+      "value": 14,
+      "min": 2,
+      "max": 36,
+      "step": 1,
+      "description": "Number of large 5-15 unit landmark props placed across clusters.",
       "apply": "regen"
     },
     "vignetteCount": {
@@ -277,59 +333,115 @@
   },
   "topologyAtmosphere": {
     "trenchBadlandsFogDensity": {
-      "value": 0.014,
+      "value": 0.0085,
       "min": 0,
       "max": 0.08,
-      "step": 0.001,
+      "step": 0.0005,
       "description": "Default fog density for Trench Badlands.",
       "apply": "regen"
     },
     "trenchBadlandsFogColor": {
-      "value": "#2a241e",
-      "options": ["#2a241e", "#182028", "#26303d", "#1d2922"],
+      "value": "#3a2e24",
+      "options": ["#3a2e24", "#2a241e", "#182028", "#26303d"],
       "description": "Default fog color for Trench Badlands.",
       "apply": "regen"
     },
+    "trenchBadlandsSkyTop": {
+      "value": "#1c222b",
+      "options": ["#1c222b", "#2a241e", "#182028"],
+      "description": "Sky dome zenith color for Trench Badlands.",
+      "apply": "regen"
+    },
+    "trenchBadlandsSunElevation": {
+      "value": 18,
+      "min": 5,
+      "max": 75,
+      "step": 1,
+      "description": "Sun elevation angle in degrees for Trench Badlands.",
+      "apply": "regen"
+    },
     "impactCalderaFogDensity": {
-      "value": 0.012,
+      "value": 0.0075,
       "min": 0,
       "max": 0.08,
-      "step": 0.001,
+      "step": 0.0005,
       "description": "Default fog density for Impact Caldera.",
       "apply": "regen"
     },
     "impactCalderaFogColor": {
-      "value": "#262024",
-      "options": ["#262024", "#2a241e", "#182028", "#0e1318"],
+      "value": "#36282b",
+      "options": ["#36282b", "#262024", "#2a241e", "#182028"],
       "description": "Default fog color for Impact Caldera.",
       "apply": "regen"
     },
+    "impactCalderaSkyTop": {
+      "value": "#191522",
+      "options": ["#191522", "#1c222b", "#0e1318"],
+      "description": "Sky dome zenith color for Impact Caldera.",
+      "apply": "regen"
+    },
+    "impactCalderaSunElevation": {
+      "value": 16,
+      "min": 5,
+      "max": 75,
+      "step": 1,
+      "description": "Sun elevation angle in degrees for Impact Caldera.",
+      "apply": "regen"
+    },
     "floodedArcMireFogDensity": {
-      "value": 0.016,
+      "value": 0.01,
       "min": 0,
       "max": 0.08,
-      "step": 0.001,
+      "step": 0.0005,
       "description": "Default fog density for Flooded Arc-Mire.",
       "apply": "regen"
     },
     "floodedArcMireFogColor": {
-      "value": "#182524",
-      "options": ["#182524", "#182028", "#1d2922", "#0e1318"],
+      "value": "#1d3130",
+      "options": ["#1d3130", "#182524", "#182028", "#1d2922"],
       "description": "Default fog color for Flooded Arc-Mire.",
       "apply": "regen"
     },
+    "floodedArcMireSkyTop": {
+      "value": "#101c24",
+      "options": ["#101c24", "#182028", "#0e1318"],
+      "description": "Sky dome zenith color for Flooded Arc-Mire.",
+      "apply": "regen"
+    },
+    "floodedArcMireSunElevation": {
+      "value": 20,
+      "min": 5,
+      "max": 75,
+      "step": 1,
+      "description": "Sun elevation angle in degrees for Flooded Arc-Mire.",
+      "apply": "regen"
+    },
     "shatteredBasaltSpiresFogDensity": {
-      "value": 0.013,
+      "value": 0.008,
       "min": 0,
       "max": 0.08,
-      "step": 0.001,
+      "step": 0.0005,
       "description": "Default fog density for Shattered Basalt Spires.",
       "apply": "regen"
     },
     "shatteredBasaltSpiresFogColor": {
-      "value": "#1b222c",
-      "options": ["#1b222c", "#182028", "#26303d", "#0e1318"],
+      "value": "#242e3d",
+      "options": ["#242e3d", "#1b222c", "#182028", "#26303d"],
       "description": "Default fog color for Shattered Basalt Spires.",
+      "apply": "regen"
+    },
+    "shatteredBasaltSpiresSkyTop": {
+      "value": "#0f1520",
+      "options": ["#0f1520", "#182028", "#0e1318"],
+      "description": "Sky dome zenith color for Shattered Basalt Spires.",
+      "apply": "regen"
+    },
+    "shatteredBasaltSpiresSunElevation": {
+      "value": 15,
+      "min": 5,
+      "max": 75,
+      "step": 1,
+      "description": "Sun elevation angle in degrees for Shattered Basalt Spires.",
       "apply": "regen"
     }
   }
