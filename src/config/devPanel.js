@@ -7,11 +7,11 @@ function injectPanelStyles() {
   const style = document.createElement('style');
   style.id = 'fb-dev-panel-styles';
   style.textContent = `
-    .lil-gui .controller.fb-modified {
+    .lil-gui .lil-controller.fb-modified {
       border-left: 3px solid #f59e0b;
       background: rgba(245, 158, 11, 0.08);
     }
-    .lil-gui .controller.fb-modified > .name::after {
+    .lil-gui .lil-controller.fb-modified > .lil-name::after {
       content: " *";
       color: #f59e0b;
       font-weight: bold;
