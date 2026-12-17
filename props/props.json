@@ -1,0 +1,206 @@
+{
+  "props": [
+    {
+      "id": "obelisk",
+      "file": null,
+      "era": "ancient",
+      "type": "landmark",
+      "biome": "all",
+      "sizeRange": [1.0, 1.0],
+      "collisionShape": { "kind": "cylinder", "radius": 3.5, "height": 34 },
+      "emitterType": "obelisk_hum",
+      "placeholder": {
+        "shape": "tapered_monolith",
+        "dimensions": [6, 34, 6],
+        "color": "#3d4652",
+        "emissive": "#4fd1ff",
+        "skyBeam": true
+      }
+    },
+    {
+      "id": "entry_portal",
+      "file": null,
+      "era": "arc-tech",
+      "type": "portal",
+      "biome": "all",
+      "sizeRange": [1.0, 1.0],
+      "collisionShape": { "kind": "none" },
+      "emitterType": "portal_idle",
+      "placeholder": {
+        "shape": "torus_arch",
+        "dimensions": [3.2, 4.2, 0.5],
+        "color": "#586878",
+        "emissive": "#52e5ff"
+      }
+    },
+    {
+      "id": "exit_portal",
+      "file": null,
+      "era": "arc-tech",
+      "type": "portal",
+      "biome": "all",
+      "sizeRange": [1.0, 1.0],
+      "collisionShape": { "kind": "none" },
+      "emitterType": "portal_exit",
+      "placeholder": {
+        "shape": "torus_arch",
+        "dimensions": [3.2, 4.2, 0.5],
+        "color": "#6b5a45",
+        "emissive": "#ffaa33"
+      }
+    },
+    {
+      "id": "armament_cradle",
+      "file": null,
+      "era": "arc-tech",
+      "type": "cradle",
+      "biome": "all",
+      "sizeRange": [1.0, 1.0],
+      "collisionShape": { "kind": "cylinder", "radius": 1.1, "height": 2.2 },
+      "emitterType": "cradle_hum",
+      "placeholder": {
+        "shape": "cylinder",
+        "dimensions": [1.1, 2.2, 1.1],
+        "color": "#7b5e3b",
+        "emissive": "#66d9ff"
+      }
+    },
+    {
+      "id": "trench_wall",
+      "file": null,
+      "era": "WW1",
+      "type": "fortification",
+      "biome": "all",
+      "sizeRange": [0.9, 1.25],
+      "collisionShape": { "kind": "box", "width": 4.0, "height": 1.8, "depth": 0.6 },
+      "emitterType": "none",
+      "placeholder": {
+        "shape": "box",
+        "dimensions": [4.0, 1.8, 0.6],
+        "color": "#524638"
+      }
+    },
+    {
+      "id": "sandbags",
+      "file": null,
+      "era": "WW1",
+      "type": "cover",
+      "biome": "all",
+      "sizeRange": [0.85, 1.2],
+      "collisionShape": { "kind": "box", "width": 2.2, "height": 0.9, "depth": 0.8 },
+      "emitterType": "none",
+      "placeholder": {
+        "shape": "box",
+        "dimensions": [2.2, 0.9, 0.8],
+        "color": "#857458"
+      }
+    },
+    {
+      "id": "barbed_wire",
+      "file": null,
+      "era": "WW1",
+      "type": "obstacle",
+      "biome": "all",
+      "sizeRange": [0.8, 1.3],
+      "collisionShape": { "kind": "none" },
+      "emitterType": "none",
+      "placeholder": {
+        "shape": "cylinder",
+        "dimensions": [0.55, 2.6, 0.55],
+        "color": "#4f5459"
+      }
+    },
+    {
+      "id": "shell_casings",
+      "file": null,
+      "era": "WW1",
+      "type": "debris",
+      "biome": "all",
+      "sizeRange": [0.8, 1.4],
+      "collisionShape": { "kind": "none" },
+      "emitterType": "none",
+      "placeholder": {
+        "shape": "cylinder",
+        "dimensions": [0.18, 0.55, 0.18],
+        "color": "#9a7c3e"
+      }
+    },
+    {
+      "id": "ancient_stone_block",
+      "file": null,
+      "era": "ancient",
+      "type": "ruin",
+      "biome": "all",
+      "sizeRange": [0.8, 1.5],
+      "collisionShape": { "kind": "box", "width": 2.4, "height": 1.6, "depth": 1.8 },
+      "emitterType": "none",
+      "placeholder": {
+        "shape": "box",
+        "dimensions": [2.4, 1.6, 1.8],
+        "color": "#64696e"
+      }
+    },
+    {
+      "id": "ancient_pillar",
+      "file": null,
+      "era": "ancient",
+      "type": "ruin",
+      "biome": "all",
+      "sizeRange": [0.85, 1.4],
+      "collisionShape": { "kind": "cylinder", "radius": 0.75, "height": 5.5 },
+      "emitterType": "none",
+      "placeholder": {
+        "shape": "cylinder",
+        "dimensions": [0.75, 5.5, 0.75],
+        "color": "#5b6168"
+      }
+    },
+    {
+      "id": "arc_coil",
+      "file": null,
+      "era": "arc-tech",
+      "type": "wreckage",
+      "biome": "all",
+      "sizeRange": [0.8, 1.3],
+      "collisionShape": { "kind": "cylinder", "radius": 0.7, "height": 3.2 },
+      "emitterType": "arc_spark",
+      "placeholder": {
+        "shape": "cylinder",
+        "dimensions": [0.7, 3.2, 0.7],
+        "color": "#9e5c34",
+        "emissive": "#4fd1ff"
+      }
+    },
+    {
+      "id": "arc_tube",
+      "file": null,
+      "era": "arc-tech",
+      "type": "wreckage",
+      "biome": "all",
+      "sizeRange": [0.85, 1.25],
+      "collisionShape": { "kind": "cylinder", "radius": 0.5, "height": 2.0 },
+      "emitterType": "arc_hum",
+      "placeholder": {
+        "shape": "cylinder",
+        "dimensions": [0.5, 2.0, 0.5],
+        "color": "#48525c",
+        "emissive": "#7ef9ff"
+      }
+    },
+    {
+      "id": "burned_tree",
+      "file": null,
+      "era": "WW1",
+      "type": "foliage",
+      "biome": "all",
+      "sizeRange": [0.8, 1.4],
+      "collisionShape": { "kind": "cylinder", "radius": 0.45, "height": 7.5 },
+      "emitterType": "none",
+      "placeholder": {
+        "shape": "cone",
+        "dimensions": [1.1, 7.5, 1.1],
+        "color": "#2f2a26"
+      }
+    }
+  ]
+}
