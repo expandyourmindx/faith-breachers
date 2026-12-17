@@ -23,10 +23,43 @@ export function createRenderer({ config, container }) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   container.appendChild(renderer.domElement);
 
-  scene.add(new THREE.AmbientLight(0xffffff, 0.45));
-  const sun = new THREE.DirectionalLight(0xfff4e0, 1.2);
-  sun.position.set(12, 20, 10);
+  const hemi = new THREE.HemisphereLight(0x7d8fa3, 0x3d3024, 0.55);
+  scene.add(hemi);
+
+  const sun = new THREE.DirectionalLight(0xffe0b5, 1.55);
+  sun.position.set(80, 28, 55);
   scene.add(sun);
+
+  // Sky gradient dome (horizon = fogColor, zenith = skyTopColor, 1 draw call).
+  const skyGeom = new THREE.SphereGeometry(1200, 24, 14);
+  const skyColors = new Float32Array(skyGeom.attributes.position.count * 3);
+  skyGeom.setAttribute('color', new THREE.BufferAttribute(skyColors, 3));
+  const skyDome = new THREE.Mesh(
+    skyGeom,
+    new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,
+    })
+  );
+  scene.add(skyDome);
+
+  function updateSkyGradient(horizonHex, topHex) {
+    const bot = new THREE.Color(horizonHex);
+    const top = new THREE.Color(topHex);
+    const pos = skyGeom.attributes.position;
+    const col = skyGeom.attributes.color;
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const t = Math.max(0, Math.min(1, pos.getY(i) / 1200));
+      c.copy(bot).lerp(top, Math.pow(t, 0.65));
+      col.setXYZ(i, c.r, c.g, c.b);
+    }
+    col.needsUpdate = true;
+  }
+  let currentSkyTop = '#141a24';
+  updateSkyGradient(fogColor, currentSkyTop);
 
   let worldHandle = null;
   let soloPropGroup = null;
@@ -44,6 +77,7 @@ export function createRenderer({ config, container }) {
   config.onChange('world.atmosphere.fogColor', (color) => {
     scene.fog.color.set(color);
     scene.background.set(color);
+    updateSkyGradient(color, currentSkyTop);
   });
 
   const geometries = {
@@ -102,11 +136,26 @@ export function createRenderer({ config, container }) {
         worldHandle = null;
       }
       if (world.atmosphere) {
-        scene.fog.density = world.atmosphere.fogDensity;
-        scene.fog.color.set(world.atmosphere.fogColor);
-        scene.background.set(world.atmosphere.fogColor);
-        sun.color.set(world.atmosphere.sunColor);
-        sun.intensity = world.atmosphere.sunIntensity;
+        const atm = world.atmosphere;
+        scene.fog.density = atm.fogDensity;
+        scene.fog.color.set(atm.fogColor);
+        scene.background.set(atm.fogColor);
+        currentSkyTop = atm.skyTopColor ?? currentSkyTop;
+        updateSkyGradient(atm.fogColor, currentSkyTop);
+
+        const elevRad = ((atm.sunElevationDeg ?? 18) * Math.PI) / 180;
+        const dist = 120;
+        sun.position.set(
+          Math.cos(elevRad) * dist * 0.8,
+          Math.sin(elevRad) * dist,
+          Math.cos(elevRad) * dist * 0.6
+        );
+        sun.color.set(atm.sunColor);
+        sun.intensity = atm.sunIntensity;
+
+        if (atm.hemiSkyColor) hemi.color.set(atm.hemiSkyColor);
+        if (atm.hemiGroundColor) hemi.groundColor.set(atm.hemiGroundColor);
+        if (atm.hemiIntensity !== undefined) hemi.intensity = atm.hemiIntensity;
       }
       worldHandle = await createWorldGroup(world, propsManifest);
       worldHandle.group.visible = soloPropGroup === null;

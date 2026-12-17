@@ -3,10 +3,10 @@ import { createPropObject } from './propFactory.js';
 import { isOnTrail } from '../worldgen/battle.js';
 
 const TOPOLOGY_PALETTES = {
-  trench_badlands: { low: [0.24, 0.21, 0.17], high: [0.44, 0.39, 0.32] },
-  impact_caldera: { low: [0.19, 0.18, 0.19], high: [0.42, 0.35, 0.28] },
-  flooded_arc_mire: { low: [0.16, 0.22, 0.19], high: [0.34, 0.36, 0.29] },
-  shattered_basalt_spires: { low: [0.17, 0.19, 0.22], high: [0.37, 0.40, 0.45] },
+  trench_badlands: { low: [0.34, 0.29, 0.22], high: [0.56, 0.49, 0.38] },
+  impact_caldera: { low: [0.28, 0.24, 0.24], high: [0.52, 0.43, 0.36] },
+  flooded_arc_mire: { low: [0.22, 0.28, 0.24], high: [0.44, 0.46, 0.36] },
+  shattered_basalt_spires: { low: [0.24, 0.26, 0.30], high: [0.46, 0.50, 0.56] },
 };
 
 function lerp3(a, b, t) {
@@ -35,36 +35,57 @@ function buildTerrainMesh(world) {
       const h = world.heights[i];
       pos.setY(i, h);
 
-      const elevT = Math.min(1, Math.max(0, (h + 12) / 36));
+      const elevT = Math.min(1, Math.max(0, (h + 14) / 42));
       let [r, g, b] = lerp3(pal.low, pal.high, elevT);
+
+      // Finite-difference slope for cliff/rock shading.
+      const iL = iz * (res + 1) + Math.max(0, ix - 1);
+      const iR = iz * (res + 1) + Math.min(res, ix + 1);
+      const iD = Math.max(0, iz - 1) * (res + 1) + ix;
+      const iU = Math.min(res, iz + 1) * (res + 1) + ix;
+      const dx = (world.heights[iR] - world.heights[iL]) / (2 * step);
+      const dz = (world.heights[iU] - world.heights[iD]) / (2 * step);
+      const slope = Math.min(1, Math.hypot(dx, dz) * 1.15);
 
       const war = warDamage[i];
       const moist = moisture[i];
       const cld = cold[i];
       const rui = ruins[i];
 
-      r = r * (1 - war * 0.45) + 0.16 * war * 0.45;
-      g = g * (1 - war * 0.45) + 0.12 * war * 0.45;
-      b = b * (1 - war * 0.45) + 0.10 * war * 0.45;
+      // War damage: scorches toward dark brown/black.
+      const scorch = war * 0.65;
+      r = r * (1 - scorch) + 0.09 * scorch;
+      g = g * (1 - scorch) + 0.07 * scorch;
+      b = b * (1 - scorch) + 0.05 * scorch;
 
-      r *= 1 - moist * 0.22;
-      g = g * (1 - moist * 0.12) + 0.05 * moist;
-      b *= 1 - moist * 0.18;
+      // Moisture: darkens ground.
+      const wet = moist * 0.42;
+      r *= 1 - wet;
+      g *= 1 - wet * 0.85;
+      b *= 1 - wet * 0.9;
 
-      const frost = cld * 0.28;
-      r = r * (1 - frost) + 0.62 * frost;
-      g = g * (1 - frost) + 0.68 * frost;
-      b = b * (1 - frost) + 0.74 * frost;
+      // Cold: lightens toward pale frost.
+      const frost = cld * 0.36;
+      r = r * (1 - frost) + 0.78 * frost;
+      g = g * (1 - frost) + 0.83 * frost;
+      b = b * (1 - frost) + 0.88 * frost;
 
-      const stone = rui * 0.18;
-      r = r * (1 - stone) + 0.42 * stone;
-      g = g * (1 - stone) + 0.43 * stone;
-      b = b * (1 - stone) + 0.45 * stone;
+      // Ruins: slate stone tint.
+      const stone = rui * 0.22;
+      r = r * (1 - stone) + 0.44 * stone;
+      g = g * (1 - stone) + 0.45 * stone;
+      b = b * (1 - stone) + 0.48 * stone;
+
+      // Steep slopes & cliff faces get a darker rock tone for landform contrast.
+      const cliff = Math.max(0, (slope - 0.28) / 0.72);
+      r = r * (1 - cliff * 0.7) + 0.13 * cliff * 0.7;
+      g = g * (1 - cliff * 0.7) + 0.13 * cliff * 0.7;
+      b = b * (1 - cliff * 0.7) + 0.15 * cliff * 0.7;
 
       if (paths.length && isOnTrail(x, z, paths, 2.4)) {
-        r = r * 0.55 + 0.34 * 0.45;
-        g = g * 0.55 + 0.29 * 0.45;
-        b = b * 0.55 + 0.22 * 0.45;
+        r = r * 0.5 + 0.42 * 0.5;
+        g = g * 0.5 + 0.36 * 0.5;
+        b = b * 0.5 + 0.28 * 0.5;
       }
 
       colors[i * 3] = r;
@@ -219,8 +240,8 @@ function buildPoiLandmark(poi) {
     group.add(mast, dish, tip);
   }
 
-  const light = new THREE.PointLight(poi.lightColor, 8, 48, 1.5);
-  light.position.set(0, Math.min(12, poi.tallHeight * 0.5), 0);
+  const light = new THREE.PointLight(poi.lightColor, 6, 28, 2);
+  light.position.set(0, Math.min(10, poi.tallHeight * 0.45), 0);
   group.add(light);
   return group;
 }
