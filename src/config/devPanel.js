@@ -47,6 +47,32 @@ function injectPanelStyles() {
     .fb-pending-btn:hover {
       background: #fbbf24;
     }
+    .fb-panel-toolbar {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      padding: 6px 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .fb-panel-search {
+      flex: 1;
+      min-width: 0;
+      padding: 3px 6px;
+      font-size: 11px;
+    }
+    .lil-gui .fb-collapse-btn {
+      flex-shrink: 0;
+      width: auto;
+      height: var(--widget-height);
+      padding: 0 8px;
+      border-radius: var(--widget-border-radius);
+      background: var(--widget-color);
+      color: var(--text-color);
+      font-size: 11px;
+    }
+    .lil-gui .fb-collapse-btn:hover {
+      background: var(--hover-color);
+    }
   `;
   document.head.appendChild(style);
 }
@@ -58,7 +84,8 @@ function isEntryNode(node) {
 export function createDevPanel(config, seedOptions = null) {
   injectPanelStyles();
 
-  const gui = new GUI({ title: 'Config (` to toggle)', width: 340 });
+  const gui = new GUI({ title: 'Config (` to toggle)', width: 340, closeFolders: true });
+  gui.close();
   gui.hide();
 
   let seedCtrl = null;
@@ -98,14 +125,36 @@ export function createDevPanel(config, seedOptions = null) {
   restartBtn.addEventListener('click', () => config.triggerApply('restart'));
 
   pendingBar.append(pendingBadge, regenBtn, restartBtn);
-  const childrenEl = gui.domElement.querySelector(':scope > .children');
+  const childrenEl = gui.domElement.querySelector(':scope > .lil-children');
   if (childrenEl) {
     gui.domElement.insertBefore(pendingBar, childrenEl);
   } else {
     gui.domElement.appendChild(pendingBar);
   }
 
+  const toolbar = document.createElement('div');
+  toolbar.className = 'fb-panel-toolbar';
+
+  const searchInput = document.createElement('input');
+  searchInput.type = 'search';
+  searchInput.className = 'fb-panel-search';
+  searchInput.placeholder = 'Search config...';
+  searchInput.setAttribute('aria-label', 'Search config');
+
+  const collapseAllBtn = document.createElement('button');
+  collapseAllBtn.type = 'button';
+  collapseAllBtn.className = 'fb-collapse-btn';
+  collapseAllBtn.textContent = 'Collapse all';
+
+  toolbar.append(searchInput, collapseAllBtn);
+  if (childrenEl) {
+    childrenEl.insertBefore(toolbar, childrenEl.firstChild);
+  } else {
+    gui.domElement.appendChild(toolbar);
+  }
+
   const controllerRecords = [];
+  const controllerMeta = new Map();
   const saveSupported = isSaveToProjectSupported();
 
   function buildFolder(folder, node) {
@@ -132,6 +181,7 @@ export function createDevPanel(config, seedOptions = null) {
         });
 
         controllerRecords.push({ entry: child, proxy, key, ctrl });
+        controllerMeta.set(ctrl, child);
       } else if (isPlainObject(child)) {
         const subFolder = folder.addFolder(key);
         buildFolder(subFolder, child);
@@ -141,7 +191,6 @@ export function createDevPanel(config, seedOptions = null) {
 
   for (const [system, tree] of config.getTrees()) {
     const sysFolder = gui.addFolder(system);
-    sysFolder.close();
     buildFolder(sysFolder, tree);
 
     const actions = {
@@ -218,6 +267,63 @@ export function createDevPanel(config, seedOptions = null) {
     regenBtn.style.display = hasRegen ? '' : 'none';
     restartBtn.style.display = hasRestart ? '' : 'none';
   }
+
+  function collapseAllFolders() {
+    for (const folder of gui.foldersRecursive()) {
+      folder.close();
+    }
+  }
+
+  function filterFolder(folder, query) {
+    let hasMatch = false;
+
+    for (const ctrl of folder.controllers) {
+      const meta = controllerMeta.get(ctrl);
+      const name = (ctrl._name ?? '').toLowerCase();
+      const desc = (meta?.description ?? '').toLowerCase();
+      const path = (meta?.path ?? '').toLowerCase();
+      const matches = !query || name.includes(query) || desc.includes(query) || path.includes(query);
+      ctrl.show(matches);
+      if (matches) hasMatch = true;
+    }
+
+    for (const sub of folder.folders) {
+      if (filterFolder(sub, query)) {
+        hasMatch = true;
+      }
+    }
+
+    if (!query) {
+      folder.show(true);
+      folder.close();
+    } else {
+      folder.show(hasMatch);
+      if (hasMatch) {
+        folder.open();
+      } else {
+        folder.close();
+      }
+    }
+
+    return hasMatch;
+  }
+
+  function applySearch() {
+    const query = searchInput.value.trim().toLowerCase();
+    for (const folder of gui.folders) {
+      filterFolder(folder, query);
+    }
+  }
+
+  collapseAllBtn.addEventListener('click', collapseAllFolders);
+  searchInput.addEventListener('input', applySearch);
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && searchInput.value) {
+      e.stopPropagation();
+      searchInput.value = '';
+      applySearch();
+    }
+  });
 
   syncUI();
   config.onStateChange(syncUI);
