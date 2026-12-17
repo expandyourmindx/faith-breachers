@@ -80,6 +80,27 @@ export function createRenderer({ config, container }) {
     updateSkyGradient(color, currentSkyTop);
   });
 
+  const liveColorKeys = [
+    'world.materials.colors.bedrock',
+    'world.materials.colors.scree',
+    'world.materials.colors.sediment',
+    'world.materials.colors.gravel',
+    'world.materials.colors.sand',
+    'world.materials.colors.mud',
+    'world.materials.colors.soil',
+    'world.materials.colors.stratum0',
+    'world.materials.colors.stratum1',
+    'world.materials.colors.stratum2',
+    'world.materials.colors.stratum3',
+    'world.materials.colors.stratum4',
+    'world.materials.colors.stratum5',
+    'world.materials.colorVariation',
+    'world.materials.perFaceColor',
+  ];
+  for (const key of liveColorKeys) {
+    config.onChange(key, () => worldHandle?.updateMaterialColors?.());
+  }
+
   const geometries = {
     body: new THREE.BoxGeometry(0.8, 1.8, 0.8),
     nose: new THREE.BoxGeometry(0.2, 0.2, 0.5),
@@ -157,7 +178,7 @@ export function createRenderer({ config, container }) {
         if (atm.hemiGroundColor) hemi.groundColor.set(atm.hemiGroundColor);
         if (atm.hemiIntensity !== undefined) hemi.intensity = atm.hemiIntensity;
       }
-      worldHandle = await createWorldGroup(world, propsManifest);
+      worldHandle = await createWorldGroup(world, propsManifest, config);
       worldHandle.group.visible = soloPropGroup === null;
       scene.add(worldHandle.group);
     },

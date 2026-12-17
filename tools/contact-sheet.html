@@ -57,7 +57,10 @@
 </head>
 <body>
   <h1>Faith Breachers — Geology Contact Sheet (12 Seeds, 3 per Topology)</h1>
-  <div id="status">Loading config...</div>
+  <div id="controls" style="margin-bottom:10px;display:flex;gap:10px;align-items:center;">
+    <button id="toggleView" style="background:#334155;color:#f8fafc;border:1px solid #475569;border-radius:4px;padding:4px 10px;cursor:pointer;">View: Materials</button>
+    <span id="status" style="margin:0;">Loading config...</span>
+  </div>
   <div id="grid" class="grid"></div>
 
   <script type="module">
@@ -69,8 +72,16 @@
     const SEEDS_PER_TOPO = [1001, 1002, 1003];
     const gridEl = document.getElementById('grid');
     const statusEl = document.getElementById('status');
+    const toggleBtn = document.getElementById('toggleView');
+    let viewMode = 'materials';
+    const renderedCards = [];
 
-    function renderHillshade(canvas, world, cliffTan) {
+    function hexToRgb(hex) {
+      const n = parseInt(hex.slice(1), 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+
+    function renderMap(canvas, world, cliffTan, mode) {
       const res = world.gridResolution;
       const stride = res + 1;
       const cellSize = world.worldSize / res;
@@ -78,9 +89,22 @@
       canvas.height = stride;
       const ctx = canvas.getContext('2d');
       const img = ctx.createImageData(stride, stride);
-      const { heights, lakeMask, riverMask } = world;
+      const { heights, lakeMask, riverMask, materialWeights, stratumIdx } = world;
       const { minHeight, maxHeight } = world.metrics;
       const span = Math.max(1, maxHeight - minHeight);
+
+      const matRgb = [
+        hexToRgb(config.get('world.materials.colors.bedrock') ?? '#6c6258'),
+        hexToRgb(config.get('world.materials.colors.scree') ?? '#5d554d'),
+        hexToRgb(config.get('world.materials.colors.sediment') ?? '#7d6045'),
+        hexToRgb(config.get('world.materials.colors.gravel') ?? '#767168'),
+        hexToRgb(config.get('world.materials.colors.sand') ?? '#cbb07a'),
+        hexToRgb(config.get('world.materials.colors.mud') ?? '#3b3126'),
+        hexToRgb(config.get('world.materials.colors.soil') ?? '#606443'),
+      ];
+      const strataRgb = [0, 1, 2, 3, 4, 5].map((s) =>
+        hexToRgb(config.get(`world.materials.colors.stratum${s}`) ?? '#6c6258')
+      );
 
       // Sun vector from NW (normalized)
       const sx = -0.6;
@@ -103,13 +127,31 @@
           const nx = -dx * invLen;
           const ny = invLen;
           const nz = -dz * invLen;
-          const shade = Math.max(0.22, Math.min(1.15, 0.32 + (nx * sx + ny * sy + nz * sz) * 0.85));
+          const shade = Math.max(0.32, Math.min(1.18, 0.42 + (nx * sx + ny * sy + nz * sz) * 0.8));
 
           let r, g, b;
           if (lakeMask[i] === 1) {
             r = 26; g = 98; b = 178;
           } else if (riverMask[i] === 1) {
             r = 68; g = 190; b = 242;
+          } else if (mode === 'materials' && materialWeights) {
+            const base = i * 7;
+            const st = strataRgb[(stratumIdx ? stratumIdx[i] : 0) % 6];
+            const bedR = matRgb[0][0] * 0.3 + st[0] * 0.7;
+            const bedG = matRgb[0][1] * 0.3 + st[1] * 0.7;
+            const bedB = matRgb[0][2] * 0.3 + st[2] * 0.7;
+            r = bedR * materialWeights[base];
+            g = bedG * materialWeights[base];
+            b = bedB * materialWeights[base];
+            for (let m = 1; m < 7; m++) {
+              const w = materialWeights[base + m];
+              r += matRgb[m][0] * w;
+              g += matRgb[m][1] * w;
+              b += matRgb[m][2] * w;
+            }
+            r = Math.round(r * shade);
+            g = Math.round(g * shade);
+            b = Math.round(b * shade);
           } else if (slope >= cliffTan) {
             r = Math.round(215 * shade);
             g = Math.round(115 * shade);
@@ -154,6 +196,15 @@
       }
     }
 
+    toggleBtn.addEventListener('click', () => {
+      viewMode = viewMode === 'materials' ? 'hillshade' : 'materials';
+      toggleBtn.textContent = `View: ${viewMode === 'materials' ? 'Materials' : 'Hillshade'}`;
+      const cliffTan = approxTanDeg(config.get('world.geology.walkability.cliffSlopeDeg') ?? 48);
+      for (const item of renderedCards) {
+        renderMap(item.canvas, item.world, cliffTan, viewMode);
+      }
+    });
+
     async function run() {
       await config.load();
       const cliffTan = approxTanDeg(config.get('world.geology.walkability.cliffSlopeDeg') ?? 48);
@@ -177,7 +228,8 @@
           hdr.innerHTML = `<span>${m.topology} (v${m.variant})</span><span>seed ${seed}</span>`;
 
           const canvas = document.createElement('canvas');
-          renderHillshade(canvas, world, cliffTan);
+          renderMap(canvas, world, cliffTan, viewMode);
+          renderedCards.push({ canvas, world });
 
           const meta = document.createElement('div');
           meta.className = 'metrics';
@@ -187,7 +239,7 @@
             `walkable: ${(m.walkablePct * 100).toFixed(1)}% | cliffs: ${(m.cliffPct * 100).toFixed(1)}%\n` +
             `relief: ${m.relief.toFixed(1)}u (${m.minHeight.toFixed(1)}..${m.maxHeight.toFixed(1)})\n` +
             `lakes: ${m.lakeCount} (largest ${m.largestLakeCells} cells) | rivers: ${m.riverCount} (${m.totalRiverLength.toFixed(0)}u) | wf: ${m.waterfallCount}\n` +
-            `time: ${t.totalMs.toFixed(0)}ms [up ${t.upliftMs.toFixed(0)} st ${t.strataMs.toFixed(0)} er ${t.erosionMs.toFixed(0)} wt ${t.waterMs.toFixed(0)} wk ${t.walkabilityMs.toFixed(0)}]\n` +
+            `time: ${t.totalMs.toFixed(0)}ms [up ${t.upliftMs.toFixed(0)} st ${t.strataMs.toFixed(0)} er ${t.erosionMs.toFixed(0)} wt ${t.waterMs.toFixed(0)} wk ${t.walkabilityMs.toFixed(0)} mt ${(t.materialsMs ?? 0).toFixed(0)}]\n` +
             `checksum: ${m.checksumHex}`;
 
           card.append(hdr, canvas, meta);

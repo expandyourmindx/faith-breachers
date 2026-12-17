@@ -1,10 +1,53 @@
-const MODES = ['off', 'topology', 'hardness', 'water'];
+const MODES = ['off', 'materials', 'topology', 'hardness', 'water', 'erosion', 'deposition', 'wetness'];
 const SIZE = 220;
+
+const MAT_RGB = [
+  [124, 110, 96],  // bedrock
+  [93, 85, 77],    // scree
+  [125, 96, 69],   // sediment
+  [118, 113, 104], // gravel
+  [203, 176, 122], // sand
+  [59, 49, 38],    // mud
+  [96, 100, 67],   // soil
+];
 
 function colorFor(mode, world, idx) {
   const h = world.heights[idx];
   const isLake = world.lakeMask?.[idx] === 1;
   const isRiver = world.riverMask?.[idx] === 1;
+
+  if (mode === 'materials') {
+    if (isLake) return [24, 92, 168];
+    if (isRiver) return [56, 178, 224];
+    const mw = world.materialWeights;
+    if (!mw) return [96, 100, 67];
+    const base = idx * 7;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    for (let m = 0; m < 7; m++) {
+      const w = mw[base + m];
+      r += MAT_RGB[m][0] * w;
+      g += MAT_RGB[m][1] * w;
+      b += MAT_RGB[m][2] * w;
+    }
+    return [Math.round(r), Math.round(g), Math.round(b)];
+  }
+  if (mode === 'erosion') {
+    const v = Math.min(255, Math.round((world.eroded?.[idx] ?? 0) * 260));
+    return [v, Math.round(v * 0.35), 25];
+  }
+  if (mode === 'deposition') {
+    const d = (world.deposited?.[idx] ?? 0) + (world.talus?.[idx] ?? 0) * 0.5;
+    const v = Math.min(255, Math.round(d * 280));
+    return [Math.round(v * 0.9), Math.round(v * 0.72), 30];
+  }
+  if (mode === 'wetness') {
+    if (isLake || isRiver) return [32, 140, 220];
+    const f = Math.min(1, Math.sqrt((world.flowAcc?.[idx] ?? 1) / 220));
+    const v = Math.round(f * 255);
+    return [25, Math.round(v * 0.75), v];
+  }
   if (mode === 'water') {
     if (isLake) return [24, 96, 175];
     if (isRiver) return [56, 178, 224];

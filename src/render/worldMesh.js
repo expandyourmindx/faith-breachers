@@ -1,74 +1,164 @@
 import * as THREE from 'three';
 
-function buildGeologyTerrainMesh(world) {
+function hash01(i) {
+  let x = (i ^ 0x9e3779b9) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0;
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35) >>> 0;
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296 - 0.5;
+}
+
+function readColorArray(config, path, fallback) {
+  const c = new THREE.Color(config?.get(path) ?? fallback);
+  return [c.r, c.g, c.b];
+}
+
+function computeTerrainVertexColors(world, config) {
+  const { heights, materialWeights, stratumIdx } = world;
+  const count = heights.length;
+  const colors = new Float32Array(count * 3);
+
+  const cBed = readColorArray(config, 'world.materials.colors.bedrock', '#6c6258');
+  const cScree = readColorArray(config, 'world.materials.colors.scree', '#5d554d');
+  const cSed = readColorArray(config, 'world.materials.colors.sediment', '#7d6045');
+  const cGrav = readColorArray(config, 'world.materials.colors.gravel', '#767168');
+  const cSand = readColorArray(config, 'world.materials.colors.sand', '#cbb07a');
+  const cMud = readColorArray(config, 'world.materials.colors.mud', '#3b3126');
+  const cSoil = readColorArray(config, 'world.materials.colors.soil', '#606443');
+
+  const strataColors = [
+    readColorArray(config, 'world.materials.colors.stratum0', '#8a7660'),
+    readColorArray(config, 'world.materials.colors.stratum1', '#524a45'),
+    readColorArray(config, 'world.materials.colors.stratum2', '#9c856b'),
+    readColorArray(config, 'world.materials.colors.stratum3', '#433f46'),
+    readColorArray(config, 'world.materials.colors.stratum4', '#7a614b'),
+    readColorArray(config, 'world.materials.colors.stratum5', '#5c5752'),
+  ];
+
+  const variation = config?.get('world.materials.colorVariation') ?? 0.06;
+
+  for (let i = 0; i < count; i++) {
+    const base = i * 7;
+    const wBed = materialWeights ? materialWeights[base] : 0;
+    const wScree = materialWeights ? materialWeights[base + 1] : 0;
+    const wSed = materialWeights ? materialWeights[base + 2] : 0;
+    const wGrav = materialWeights ? materialWeights[base + 3] : 0;
+    const wSand = materialWeights ? materialWeights[base + 4] : 0;
+    const wMud = materialWeights ? materialWeights[base + 5] : 0;
+    const wSoil = materialWeights ? materialWeights[base + 6] : 1;
+
+    const st = strataColors[(stratumIdx ? stratumIdx[i] : 0) % 6];
+    const bedR = cBed[0] * 0.3 + st[0] * 0.7;
+    const bedG = cBed[1] * 0.3 + st[1] * 0.7;
+    const bedB = cBed[2] * 0.3 + st[2] * 0.7;
+
+    let r =
+      bedR * wBed +
+      cScree[0] * wScree +
+      cSed[0] * wSed +
+      cGrav[0] * wGrav +
+      cSand[0] * wSand +
+      cMud[0] * wMud +
+      cSoil[0] * wSoil;
+    let g =
+      bedG * wBed +
+      cScree[1] * wScree +
+      cSed[1] * wSed +
+      cGrav[1] * wGrav +
+      cSand[1] * wSand +
+      cMud[1] * wMud +
+      cSoil[1] * wSoil;
+    let b =
+      bedB * wBed +
+      cScree[2] * wScree +
+      cSed[2] * wSed +
+      cGrav[2] * wGrav +
+      cSand[2] * wSand +
+      cMud[2] * wMud +
+      cSoil[2] * wSoil;
+
+    const v = hash01(i) * variation;
+    colors[i * 3] = Math.min(1, Math.max(0, r + v));
+    colors[i * 3 + 1] = Math.min(1, Math.max(0, g + v));
+    colors[i * 3 + 2] = Math.min(1, Math.max(0, b + v));
+  }
+
+  return colors;
+}
+
+function buildGeologyTerrainMesh(world, config) {
   const res = world.gridResolution;
   const size = world.worldSize;
-  const step = size / res;
-  const stride = res + 1;
+  const smoothGeom = new THREE.PlaneGeometry(size, size, res, res);
+  smoothGeom.rotateX(-Math.PI / 2);
 
-  const geom = new THREE.PlaneGeometry(size, size, res, res);
-  geom.rotateX(-Math.PI / 2);
-
-  const pos = geom.attributes.position;
-  const colors = new Float32Array(pos.count * 3);
-  const { heights, hardness } = world;
-
-  let minH = heights[0];
-  let maxH = heights[0];
-  for (let i = 1; i < heights.length; i++) {
-    if (heights[i] < minH) minH = heights[i];
-    if (heights[i] > maxH) maxH = heights[i];
+  const pos = smoothGeom.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    pos.setY(i, world.heights[i]);
   }
-  const span = Math.max(1, maxH - minH);
+  const initialColors = computeTerrainVertexColors(world, config);
+  smoothGeom.setAttribute('color', new THREE.BufferAttribute(initialColors, 3));
+  smoothGeom.computeVertexNormals();
 
-  for (let iz = 0; iz <= res; iz++) {
-    for (let ix = 0; ix <= res; ix++) {
-      const i = iz * stride + ix;
-      const h = heights[i];
-      pos.setY(i, h);
-
-      // Neutral debug coloring: elevation + slope + rock hardness blended smoothly.
-      const elevT = Math.min(1, Math.max(0, (h - minH) / span));
-      const hard = hardness ? hardness[i] : 0.5;
-
-      const iL = iz * stride + Math.max(0, ix - 1);
-      const iR = iz * stride + Math.min(res, ix + 1);
-      const iD = Math.max(0, iz - 1) * stride + ix;
-      const iU = Math.min(res, iz + 1) * stride + ix;
-      const dx = (heights[iR] - heights[iL]) / (2 * step);
-      const dz = (heights[iU] - heights[iD]) / (2 * step);
-      const slope = Math.min(1, Math.hypot(dx, dz) * 0.9);
-
-      // Base neutral value from elevation (0.28..0.68)
-      const base = 0.28 + elevT * 0.40;
-      // Hardness tint: hard strata slightly cooler slate, soft strata slightly warmer clay
-      let r = base + (0.5 - hard) * 0.08;
-      let g = base + (0.5 - hard) * 0.03;
-      let b = base + (hard - 0.5) * 0.10;
-
-      // Steep slopes / cliffs darken toward dark charcoal rock
-      const cliff = Math.max(0, (slope - 0.30) / 0.70);
-      r = r * (1 - cliff * 0.65) + 0.14 * cliff * 0.65;
-      g = g * (1 - cliff * 0.65) + 0.14 * cliff * 0.65;
-      b = b * (1 - cliff * 0.65) + 0.16 * cliff * 0.65;
-
-      colors[i * 3] = Math.min(1, Math.max(0, r));
-      colors[i * 3 + 1] = Math.min(1, Math.max(0, g));
-      colors[i * 3 + 2] = Math.min(1, Math.max(0, b));
+  let faceGeom = null;
+  function getFaceGeom() {
+    if (!faceGeom) {
+      faceGeom = smoothGeom.toNonIndexed();
+      faceGeom.computeVertexNormals();
     }
+    return faceGeom;
   }
 
-  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geom.computeVertexNormals();
+  function applyFaceColorsFromSmooth(smoothColors) {
+    const fg = getFaceGeom();
+    const idx = smoothGeom.getIndex();
+    const fCol = fg.attributes.color;
+    const triCount = idx.count / 3;
+    for (let t = 0; t < triCount; t++) {
+      const i0 = idx.getX(t * 3) * 3;
+      const r = smoothColors[i0];
+      const g = smoothColors[i0 + 1];
+      const b = smoothColors[i0 + 2];
+      const o = t * 3;
+      fCol.setXYZ(o, r, g, b);
+      fCol.setXYZ(o + 1, r, g, b);
+      fCol.setXYZ(o + 2, r, g, b);
+    }
+    fCol.needsUpdate = true;
+  }
 
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.9,
-    metalness: 0.05,
+    metalness: 0.04,
     flatShading: true,
   });
 
-  return new THREE.Mesh(geom, mat);
+  const mesh = new THREE.Mesh(smoothGeom, mat);
+  if (config?.get('world.materials.perFaceColor')) {
+    applyFaceColorsFromSmooth(initialColors);
+    mesh.geometry = faceGeom;
+  }
+
+  function updateColors() {
+    const next = computeTerrainVertexColors(world, config);
+    const attr = smoothGeom.attributes.color;
+    attr.array.set(next);
+    attr.needsUpdate = true;
+    const perFace = Boolean(config?.get('world.materials.perFaceColor'));
+    if (perFace) {
+      applyFaceColorsFromSmooth(next);
+      mesh.geometry = faceGeom;
+    } else {
+      mesh.geometry = smoothGeom;
+    }
+  }
+
+  function disposeExtra() {
+    smoothGeom.dispose();
+    if (faceGeom) faceGeom.dispose();
+  }
+
+  return { mesh, updateColors, disposeExtra };
 }
 
 function buildSmoothLakes(world, waterMat) {
@@ -152,9 +242,10 @@ function buildWaterfalls(world) {
   return group;
 }
 
-export async function createWorldGroup(world) {
+export async function createWorldGroup(world, _propsManifest, config) {
   const group = new THREE.Group();
-  group.add(buildGeologyTerrainMesh(world));
+  const terrain = buildGeologyTerrainMesh(world, config);
+  group.add(terrain.mesh);
 
   const waterMat = new THREE.MeshStandardMaterial({
     color: 0x226888,
@@ -172,6 +263,7 @@ export async function createWorldGroup(world) {
   if (wfGroup) group.add(wfGroup);
 
   function dispose() {
+    terrain.disposeExtra();
     group.traverse((child) => {
       if (child.geometry) child.geometry.dispose();
       if (child.material) {
@@ -181,5 +273,5 @@ export async function createWorldGroup(world) {
     });
   }
 
-  return { group, dispose };
+  return { group, updateMaterialColors: terrain.updateColors, dispose };
 }
