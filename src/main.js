@@ -1,81 +1,68 @@
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { config } from './config/config.js';
 import { createDevPanel } from './config/devPanel.js';
+import { createSim } from './sim/sim.js';
+import { createLocalTransport } from './net/localTransport.js';
+import { createHostSession, HOST_PLAYER_ID } from './net/session.js';
+import { createSnapshotBuffer, interpolateSnapshots } from './net/snapshots.js';
+import { createRenderer } from './render/renderer.js';
+import { createRenderState, applySnapshot } from './render/renderState.js';
+import { createInput } from './input/input.js';
+import { createDebugTools } from './debug/debug.js';
+
+const MAX_FRAME_DT = 0.25;
+
+function resolveSeed() {
+  const param = new URLSearchParams(window.location.search).get('seed');
+  if (param) return /^\d+$/.test(param) ? Number(param) : param;
+  return crypto.getRandomValues(new Uint32Array(1))[0];
+}
 
 async function init() {
   await config.load();
   createDevPanel(config);
 
-  const fogColor = config.get('world.atmosphere.fogColor') ?? '#182028';
-  const fogDensity = config.get('world.atmosphere.fogDensity') ?? 0.015;
+  // Host side. Single player = a host session with zero guests.
+  const sim = createSim({ config, seed: resolveSeed() });
+  const transport = createLocalTransport();
+  const session = createHostSession({ sim, transport });
 
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(fogColor);
-  scene.fog = new THREE.FogExp2(fogColor, fogDensity);
+  // Client side. Everything below talks to the sim only through `client`
+  // (commands out, events/snapshots in) or reads copied frames.
+  const client = transport.connect(HOST_PLAYER_ID);
+  const renderer = createRenderer({ config, container: document.body });
+  const input = createInput({ element: renderer.domElement, client, config });
+  const snapshots = createSnapshotBuffer();
+  const renderState = createRenderState();
+  const debug = createDebugTools({ client, session, transport, config, seed: sim.state.seed });
 
-  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 500);
-  camera.position.set(8, 6, 12);
+  client.onSnapshot((snapshot) => snapshots.push(snapshot));
+  client.onEvents((tick, events) => renderer.handleEvents(events, client.playerId));
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  document.body.appendChild(renderer.domElement);
+  let last = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min((now - last) / 1000, MAX_FRAME_DT);
+    last = now;
+    const start = performance.now();
 
-  const controls = new OrbitControls(camera, renderer.domElement);
-  controls.target.set(0, 1, 0);
-  controls.update();
+    input.update();
+    debug.update(dt);
+    session.update(dt);
 
-  const ambient = new THREE.AmbientLight(0xffffff, 0.45);
-  scene.add(ambient);
+    const sampled = snapshots.sample(dt);
+    let view;
+    if (debug.renderFromSnapshots) {
+      view = sampled;
+    } else {
+      const [prev, cur] = session.liveFrames;
+      view = interpolateSnapshots(prev, cur, session.alpha);
+    }
+    if (view) applySnapshot(renderState, view);
 
-  const sun = new THREE.DirectionalLight(0xfff4e0, 1.2);
-  sun.position.set(12, 20, 10);
-  scene.add(sun);
-
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(200, 200),
-    new THREE.MeshStandardMaterial({ color: 0x3b444b, roughness: 0.9 })
-  );
-  ground.rotation.x = -Math.PI / 2;
-  scene.add(ground);
-
-  const cube = new THREE.Mesh(
-    new THREE.BoxGeometry(2, 2, 2),
-    new THREE.MeshStandardMaterial({ color: 0xc26d3a, roughness: 0.6 })
-  );
-  cube.position.set(0, 1, 0);
-  scene.add(cube);
-
-  config.onChange('world.atmosphere.fogDensity', (density) => {
-    scene.fog.density = density;
-  });
-
-  config.onChange('world.atmosphere.fogColor', (color) => {
-    scene.fog.color.set(color);
-    scene.background.set(color);
-  });
-
-  config.onApply('regen', () => {
-    console.info('[config] Apply "regen" triggered.');
-  });
-
-  config.onApply('restart', () => {
-    console.info('[config] Apply "restart" triggered.');
-  });
-
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-  });
-
-  function animate() {
-    requestAnimationFrame(animate);
-    controls.update();
-    renderer.render(scene, camera);
+    renderer.render(renderState, { localPlayerId: client.playerId, view: input.getView() });
+    debug.draw(renderState, dt, performance.now() - start);
   }
-  animate();
+  requestAnimationFrame(frame);
 }
 
 init();

@@ -1,0 +1,153 @@
+import * as THREE from 'three';
+import { EventType } from '../core/protocol.js';
+import { findPlayer } from './renderState.js';
+
+const PLAYER_COLORS = [0x4f9dde, 0x6fcf6f, 0xe0c341, 0xc77dde];
+const DUMMY_COLOR = 0xb33a3a;
+const FIRE_FLASH_MS = 80;
+
+// Draws render state. Reads state and reacts to events; never writes sim state.
+export function createRenderer({ config, container }) {
+  const fogColor = config.get('world.atmosphere.fogColor');
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(fogColor);
+  scene.fog = new THREE.FogExp2(fogColor, config.get('world.atmosphere.fogDensity'));
+
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 500);
+  camera.rotation.order = 'YXZ';
+  camera.position.set(0, 1.6, 6);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  container.appendChild(renderer.domElement);
+
+  scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+  const sun = new THREE.DirectionalLight(0xfff4e0, 1.2);
+  sun.position.set(12, 20, 10);
+  scene.add(sun);
+
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(200, 200),
+    new THREE.MeshStandardMaterial({ color: 0x3b444b, roughness: 0.9 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  scene.add(ground);
+
+  const grid = new THREE.GridHelper(200, 100, 0x56616b, 0x4a545c);
+  grid.position.y = 0.01;
+  scene.add(grid);
+
+  const cube = new THREE.Mesh(
+    new THREE.BoxGeometry(2, 2, 2),
+    new THREE.MeshStandardMaterial({ color: 0xc26d3a, roughness: 0.6 })
+  );
+  cube.position.set(0, 1, -10);
+  scene.add(cube);
+
+  const crosshair = document.createElement('div');
+  crosshair.style.cssText =
+    'position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;' +
+    'border-radius:50%;background:rgba(255,255,255,0.8);pointer-events:none;z-index:5;';
+  document.body.appendChild(crosshair);
+  let flashUntil = 0;
+
+  config.onChange('world.atmosphere.fogDensity', (density) => {
+    scene.fog.density = density;
+  });
+  config.onChange('world.atmosphere.fogColor', (color) => {
+    scene.fog.color.set(color);
+    scene.background.set(color);
+  });
+
+  const geometries = {
+    body: new THREE.BoxGeometry(0.8, 1.8, 0.8),
+    nose: new THREE.BoxGeometry(0.2, 0.2, 0.5),
+    dummy: new THREE.CylinderGeometry(0.5, 0.5, 1.6, 16),
+    other: new THREE.BoxGeometry(0.5, 0.5, 0.5),
+  };
+  const meshes = new Map();
+
+  function createEntityObject(r) {
+    const group = new THREE.Group();
+    if (r.type === 'player') {
+      const color = PLAYER_COLORS[(r.playerId ?? 0) % PLAYER_COLORS.length];
+      const material = new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
+      const body = new THREE.Mesh(geometries.body, material);
+      body.position.y = 0.9;
+      const nose = new THREE.Mesh(geometries.nose, material);
+      nose.position.set(0, 1.5, -0.55);
+      group.add(body, nose);
+    } else if (r.type === 'dummy') {
+      const body = new THREE.Mesh(geometries.dummy, new THREE.MeshStandardMaterial({ color: DUMMY_COLOR }));
+      body.position.y = 0.8;
+      group.add(body);
+    } else {
+      const body = new THREE.Mesh(geometries.other, new THREE.MeshStandardMaterial({ color: 0xffffff }));
+      body.position.y = 0.25;
+      group.add(body);
+    }
+    return group;
+  }
+
+  function disposeObject(obj) {
+    const seen = new Set();
+    obj.traverse((child) => {
+      if (child.material && !seen.has(child.material)) {
+        seen.add(child.material);
+        child.material.dispose();
+      }
+    });
+  }
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  return {
+    domElement: renderer.domElement,
+
+    handleEvents(events, localPlayerId) {
+      for (const ev of events) {
+        if (ev.type === EventType.FIRED && ev.playerId === localPlayerId) {
+          flashUntil = performance.now() + FIRE_FLASH_MS;
+        }
+      }
+    },
+
+    // view: the local client's own look angles, used for the camera so mouse
+    // look has no network/interpolation delay. Position comes from state.
+    render(renderState, { localPlayerId, view }) {
+      for (const [id, r] of renderState.entities) {
+        let obj = meshes.get(id);
+        if (!obj) {
+          obj = createEntityObject(r);
+          meshes.set(id, obj);
+          scene.add(obj);
+        }
+        obj.position.set(r.x, r.y, r.z);
+        obj.rotation.y = r.yaw;
+        obj.visible = !(r.type === 'player' && r.playerId === localPlayerId);
+      }
+      for (const [id, obj] of meshes) {
+        if (!renderState.entities.has(id)) {
+          scene.remove(obj);
+          disposeObject(obj);
+          meshes.delete(id);
+        }
+      }
+
+      const local = findPlayer(renderState, localPlayerId);
+      if (local) {
+        camera.position.set(local.x, local.y + config.get('player.eyeHeight'), local.z);
+        camera.rotation.set(view.pitch, view.yaw, 0);
+      }
+
+      crosshair.style.background =
+        performance.now() < flashUntil ? 'rgba(255,200,80,1)' : 'rgba(255,255,255,0.8)';
+      renderer.render(scene, camera);
+    },
+  };
+}
