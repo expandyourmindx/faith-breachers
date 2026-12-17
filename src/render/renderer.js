@@ -101,6 +101,13 @@ export function createRenderer({ config, container }) {
         worldHandle.dispose();
         worldHandle = null;
       }
+      if (world.atmosphere) {
+        scene.fog.density = world.atmosphere.fogDensity;
+        scene.fog.color.set(world.atmosphere.fogColor);
+        scene.background.set(world.atmosphere.fogColor);
+        sun.color.set(world.atmosphere.sunColor);
+        sun.intensity = world.atmosphere.sunIntensity;
+      }
       worldHandle = await createWorldGroup(world, propsManifest);
       worldHandle.group.visible = soloPropGroup === null;
       scene.add(worldHandle.group);

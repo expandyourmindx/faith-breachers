@@ -100,6 +100,44 @@ export function createDebugMap() {
       title.textContent = `map: ${mode} (${world.topology})`;
       ctx.drawImage(offscreen, 0, 0, SIZE, SIZE);
 
+      // Paths (tan)
+      if (world.paths?.length) {
+        ctx.strokeStyle = '#d6b37c';
+        ctx.lineWidth = 1.5;
+        for (const path of world.paths) {
+          ctx.beginPath();
+          path.forEach((pt, idx) => {
+            const [px, pz] = toPx(world, pt.x, pt.z);
+            if (idx === 0) ctx.moveTo(px, pz);
+            else ctx.lineTo(px, pz);
+          });
+          ctx.stroke();
+        }
+      }
+
+      // Battlefront line (dashed red)
+      if (world.battle?.frontLine) {
+        const fl = world.battle.frontLine;
+        const [x1, z1] = toPx(world, fl.x1, fl.z1);
+        const [x2, z2] = toPx(world, fl.x2, fl.z2);
+        ctx.save();
+        ctx.strokeStyle = '#f87171';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x1, z1);
+        ctx.lineTo(x2, z2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // POIs (magenta)
+      for (const poi of world.pois ?? []) {
+        const [px, pz] = toPx(world, poi.pos.x, poi.pos.z);
+        ctx.fillStyle = '#e879f9';
+        ctx.fillRect(px - 3, pz - 3, 6, 6);
+      }
+
       // Obelisk marker
       if (world.obelisk) {
         const [ox, oz] = toPx(world, world.obelisk.pos.x, world.obelisk.pos.z);
