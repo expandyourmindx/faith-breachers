@@ -1,0 +1,84 @@
+{
+  "gracePeriod": {
+    "value": 7,
+    "min": 0,
+    "max": 30,
+    "step": 0.5,
+    "description": "Initial grace period in seconds before enemy spawns begin.",
+    "apply": "restart"
+  },
+  "maxSwarmersLevel1": {
+    "value": 3,
+    "min": 1,
+    "max": 20,
+    "step": 1,
+    "description": "Maximum active Swarmers at threat level 1.",
+    "apply": "restart"
+  },
+  "spawnInterval": {
+    "value": 5.0,
+    "min": 0.5,
+    "max": 20,
+    "step": 0.25,
+    "description": "Seconds between enemy spawn waves.",
+    "apply": "live"
+  },
+  "maxEnemiesPerLevel": {
+    "value": 3,
+    "min": 1,
+    "max": 15,
+    "step": 1,
+    "description": "Additional max enemies added per threat level.",
+    "apply": "live"
+  },
+  "spawnArcDegrees": {
+    "value": 210,
+    "min": 30,
+    "max": 360,
+    "step": 5,
+    "description": "Angular arc in degrees for enemy spawn placement.",
+    "apply": "live"
+  },
+  "meleeWindup": {
+    "value": 0.25,
+    "min": 0.05,
+    "max": 1.5,
+    "step": 0.05,
+    "description": "Melee attack windup duration in seconds.",
+    "apply": "live"
+  },
+  "coopScaling": {
+    "players1": {
+      "value": 1.0,
+      "min": 0.5,
+      "max": 3.0,
+      "step": 0.1,
+      "description": "Enemy scaling multiplier for 1 living player.",
+      "apply": "live"
+    },
+    "players2": {
+      "value": 1.6,
+      "min": 0.5,
+      "max": 4.0,
+      "step": 0.1,
+      "description": "Enemy scaling multiplier for 2 living players.",
+      "apply": "live"
+    },
+    "players3": {
+      "value": 2.2,
+      "min": 0.5,
+      "max": 5.0,
+      "step": 0.1,
+      "description": "Enemy scaling multiplier for 3 living players.",
+      "apply": "live"
+    },
+    "players4": {
+      "value": 2.7,
+      "min": 0.5,
+      "max": 6.0,
+      "step": 0.1,
+      "description": "Enemy scaling multiplier for 4 living players.",
+      "apply": "live"
+    }
+  }
+}

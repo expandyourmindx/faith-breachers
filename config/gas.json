@@ -1,0 +1,42 @@
+{
+  "waveCount": {
+    "value": 3,
+    "min": 1,
+    "max": 10,
+    "step": 1,
+    "description": "Total number of gas ring contraction waves.",
+    "apply": "restart"
+  },
+  "holdDuration": {
+    "value": 90,
+    "min": 10,
+    "max": 300,
+    "step": 5,
+    "description": "Seconds the gas ring holds before advancing.",
+    "apply": "live"
+  },
+  "advanceDuration": {
+    "value": 45,
+    "min": 5,
+    "max": 180,
+    "step": 5,
+    "description": "Seconds the gas ring takes to contract to the next stage.",
+    "apply": "live"
+  },
+  "damagePerSecond": {
+    "value": 10,
+    "min": 1,
+    "max": 50,
+    "step": 1,
+    "description": "Gas damage per second, tuned to kill in about 10s.",
+    "apply": "live"
+  },
+  "outOfRingDecayMultiplier": {
+    "value": 0.5,
+    "min": 0,
+    "max": 2.0,
+    "step": 0.05,
+    "description": "Progress decay multiplier when outside the safe ring.",
+    "apply": "live"
+  }
+}
