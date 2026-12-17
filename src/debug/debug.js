@@ -148,8 +148,13 @@ export function createDebugTools({ client, session, transport, config, seed, ele
           : 'idle';
       const info = renderer.getInfo();
       const inWater = local && currentWorld ? currentWorld.isWater(local.x, local.z) : false;
+      const m = currentWorld?.metrics;
+      const geoLine = m
+        ? `geo: v${m.variant} chk ${m.checksumHex} | water ${(m.waterPct * 100).toFixed(1)}% (L:${m.lakeCount} R:${m.riverCount} WF:${m.waterfallCount}) | walk ${(m.walkablePct * 100).toFixed(1)}% | gen ${m.timings.totalMs.toFixed(0)}ms`
+        : '';
       const lines = [
         `FAITH BREACHERS debug          seed ${currentSeed}   ${currentWorld?.topology ?? ''}`,
+        geoLine,
         `tick ${client.serverTick}   render tick ${fmt(renderState.tick, 1)}   entities ${renderState.entities.size}`,
         `fps ${fmt(fps, 0)}   frame cpu ${fmt(frameMs)} ms   calls ${info.calls}   tris ${info.triangles}`,
         `render: ${renderFromSnapshots ? 'SNAPSHOTS 15/s interpolated' : 'live sim'}   freeFly [${freeFly.active ? 'on' : 'off'}]   map [${debugMap.mode}]   guests: [${session.guests.join(', ')}]`,

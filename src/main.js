@@ -10,7 +10,7 @@ import { loadPropsManifest } from './render/propFactory.js';
 import { createInput } from './input/input.js';
 import { createDebugTools } from './debug/debug.js';
 import { attachPropViewer } from './debug/propViewer.js';
-import { generateWorld } from './worldgen/world.js';
+import { generateWorldAsync } from './worldgen/worldAsync.js';
 import { CommandType } from './core/protocol.js';
 
 const MAX_FRAME_DT = 0.25;
@@ -29,7 +29,7 @@ async function init() {
   await config.load();
   const propsManifest = await loadPropsManifest();
   let currentSeed = resolveSeed();
-  let world = generateWorld({ config, seed: currentSeed, manifest: propsManifest });
+  let world = await generateWorldAsync({ config, seed: currentSeed });
 
   // Host side. Single player = a host session with zero guests.
   const sim = createSim({ config, seed: currentSeed, world });
@@ -64,7 +64,7 @@ async function init() {
 
   async function rebuildWorld(newSeed = currentSeed) {
     currentSeed = newSeed;
-    world = generateWorld({ config, seed: currentSeed, manifest: propsManifest });
+    world = await generateWorldAsync({ config, seed: currentSeed });
     sim.setWorld(world);
     input.setView(world.spawn.yaw, 0);
     client.sendCommand(CommandType.LOOK, { yaw: world.spawn.yaw, pitch: 0 });

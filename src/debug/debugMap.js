@@ -1,33 +1,25 @@
-const MODES = ['off', 'topology', 'warDamage', 'moisture', 'water', 'cold', 'ruins'];
+const MODES = ['off', 'topology', 'hardness', 'water'];
 const SIZE = 220;
 
 function colorFor(mode, world, idx) {
   const h = world.heights[idx];
-  const isW = h < world.waterLevel;
+  const isLake = world.lakeMask?.[idx] === 1;
+  const isRiver = world.riverMask?.[idx] === 1;
   if (mode === 'water') {
-    return isW ? [30, 110, 180] : [45, 55, 50];
+    if (isLake) return [24, 96, 175];
+    if (isRiver) return [56, 178, 224];
+    return [45, 52, 48];
   }
-  if (mode === 'warDamage') {
-    const v = Math.round(world.layers.warDamage[idx] * 255);
-    return [v, Math.round(v * 0.35), 25];
-  }
-  if (mode === 'moisture') {
-    const v = Math.round(world.layers.moisture[idx] * 255);
-    return [25, Math.round(v * 0.7), v];
-  }
-  if (mode === 'cold') {
-    const v = Math.round(world.layers.cold[idx] * 255);
-    return [Math.round(v * 0.75), Math.round(v * 0.88), v];
-  }
-  if (mode === 'ruins') {
-    const v = Math.round(world.layers.ruins[idx] * 255);
-    return [v, v, Math.round(v * 0.85)];
+  if (mode === 'hardness') {
+    const v = Math.round((world.hardness?.[idx] ?? 0.5) * 255);
+    return [Math.round(v * 0.85), Math.round(v * 0.85), v];
   }
   // topology
-  if (isW) return [24, 72, 108];
-  const t = Math.min(1, Math.max(0, (h + 12) / 36));
-  const c = Math.round(50 + t * 175);
-  return [c, Math.round(c * 0.92), Math.round(c * 0.78)];
+  if (isLake) return [24, 88, 148];
+  if (isRiver) return [52, 160, 210];
+  const t = Math.min(1, Math.max(0, (h + 20) / 80));
+  const c = Math.round(45 + t * 185);
+  return [c, Math.round(c * 0.94), Math.round(c * 0.84)];
 }
 
 export function createDebugMap() {
@@ -99,6 +91,20 @@ export function createDebugMap() {
 
       title.textContent = `map: ${mode} (${world.topology})`;
       ctx.drawImage(offscreen, 0, 0, SIZE, SIZE);
+
+      // Playable boundary ring
+      if (world.playableRadius) {
+        const [cx, cz] = toPx(world, 0, 0);
+        const rPx = (world.playableRadius / world.worldSize) * SIZE;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(cx, cz, rPx, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // Paths (tan)
       if (world.paths?.length) {
