@@ -1,0 +1,412 @@
+import * as THREE from 'three';
+import { WorldSampler } from './biomes';
+import { hash2D } from './noise';
+import { SharedPropAssets } from './props';
+import { WorldParams } from './types';
+
+export const CHUNK_SIZE = 64;
+const CHUNK_SEGMENTS = 48;
+const CHUNK_MIN = -3; // -192m..+192m (384m x 384m total, 6x6 = 36 chunks)
+const CHUNK_MAX = 2;
+const LANDMARK_CELL = 135;
+
+const COLOR_TUNDRA = new THREE.Color('#5c1814');
+const COLOR_BURNED = new THREE.Color('#3b3938');
+const COLOR_SPIKES = new THREE.Color('#2d3036');
+const COLOR_TRENCHES = new THREE.Color('#29221d');
+const COLOR_MUD_WET = new THREE.Color('#141110');
+const COLOR_ASH_CHAR = new THREE.Color('#181717');
+const COLOR_PATH = new THREE.Color('#5a4e46');
+
+interface ChunkData {
+  key: string;
+  cx: number;
+  cz: number;
+  group: THREE.Group;
+  terrainGeo: THREE.BufferGeometry;
+  waterGeo?: THREE.BufferGeometry;
+}
+
+export class ChunkManager {
+  private scene: THREE.Scene;
+  private sampler: WorldSampler;
+  private assets: SharedPropAssets;
+  private waterMaterial: THREE.MeshStandardMaterial;
+  private terrainMaterial: THREE.MeshStandardMaterial;
+  private chunks = new Map<string, ChunkData>();
+  private landmarks = new Map<string, THREE.Group>();
+  private obeliskGroup: THREE.Group | null = null;
+  private built = false;
+
+  constructor(
+    scene: THREE.Scene,
+    sampler: WorldSampler,
+    assets: SharedPropAssets,
+    waterMaterial: THREE.MeshStandardMaterial
+  ) {
+    this.scene = scene;
+    this.sampler = sampler;
+    this.assets = assets;
+    this.waterMaterial = waterMaterial;
+    this.terrainMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.94,
+      metalness: 0.04,
+      flatShading: false,
+    });
+  }
+
+  public setSampler(sampler: WorldSampler): void {
+    this.sampler = sampler;
+  }
+
+  public rebuildAll(cameraPos: THREE.Vector3, params: WorldParams): void {
+    this.clearAll();
+    this.built = false;
+    this.update(cameraPos, params);
+  }
+
+  public clearAll(): void {
+    for (const chunk of this.chunks.values()) {
+      this.disposeChunk(chunk);
+    }
+    this.chunks.clear();
+
+    for (const lm of this.landmarks.values()) {
+      this.scene.remove(lm);
+    }
+    this.landmarks.clear();
+
+    if (this.obeliskGroup) {
+      this.scene.remove(this.obeliskGroup);
+      this.obeliskGroup = null;
+    }
+  }
+
+  private disposeChunk(chunk: ChunkData): void {
+    this.scene.remove(chunk.group);
+    chunk.terrainGeo.dispose();
+    chunk.waterGeo?.dispose();
+  }
+
+  public update(_cameraPos: THREE.Vector3, params: WorldParams): number {
+    if (this.built) {
+      return this.chunks.size;
+    }
+    this.built = true;
+
+    for (let cz = CHUNK_MIN; cz <= CHUNK_MAX; cz++) {
+      for (let cx = CHUNK_MIN; cx <= CHUNK_MAX; cx++) {
+        const key = `${cx},${cz}`;
+        const chunk = this.buildChunk(cx, cz, params);
+        this.chunks.set(key, chunk);
+        this.scene.add(chunk.group);
+      }
+    }
+
+    this.updateLandmarks(params);
+
+    if (this.sampler.layout) {
+      const obsPos = this.sampler.layout.obeliskPos;
+      const obsY = this.sampler.sample(obsPos.x, obsPos.z, params).height;
+      this.obeliskGroup = this.sampler.layout.buildMeshes(this.assets, obsY, params.waterLevel);
+      this.scene.add(this.obeliskGroup);
+    }
+
+    return this.chunks.size;
+  }
+
+  private buildChunk(cx: number, cz: number, params: WorldParams): ChunkData {
+    const group = new THREE.Group();
+    const worldX = cx * CHUNK_SIZE;
+    const worldZ = cz * CHUNK_SIZE;
+
+    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, CHUNK_SEGMENTS, CHUNK_SEGMENTS);
+    geo.rotateX(-Math.PI / 2);
+
+    const pos = geo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const tmpColor = new THREE.Color();
+    let hasWater = false;
+
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const lz = pos.getZ(i);
+      const wx = worldX + lx + CHUNK_SIZE * 0.5;
+      const wz = worldZ + lz + CHUNK_SIZE * 0.5;
+
+      const s = this.sampler.sample(wx, wz, params);
+      pos.setY(i, s.height);
+
+      if (s.height < params.waterLevel + 0.15) {
+        hasWater = true;
+      }
+
+      // Blend biome base colors
+      tmpColor.setRGB(
+        COLOR_TUNDRA.r * s.biomes.tundra +
+          COLOR_BURNED.r * s.biomes.burned +
+          COLOR_SPIKES.r * s.biomes.spikes +
+          COLOR_TRENCHES.r * s.biomes.trenches,
+        COLOR_TUNDRA.g * s.biomes.tundra +
+          COLOR_BURNED.g * s.biomes.burned +
+          COLOR_SPIKES.g * s.biomes.spikes +
+          COLOR_TRENCHES.g * s.biomes.trenches,
+        COLOR_TUNDRA.b * s.biomes.tundra +
+          COLOR_BURNED.b * s.biomes.burned +
+          COLOR_SPIKES.b * s.biomes.spikes +
+          COLOR_TRENCHES.b * s.biomes.trenches
+      );
+
+      // Darken wet riverbeds, trenches, and craters
+      if (s.riverFactor > 0.05) {
+        tmpColor.lerp(COLOR_MUD_WET, Math.min(1, s.riverFactor * 0.85));
+      }
+      if (s.trenchFactor > 0.05) {
+        tmpColor.lerp(COLOR_MUD_WET, Math.min(1, s.trenchFactor * 0.8));
+      }
+      if (s.craterFactor > 0.05) {
+        tmpColor.lerp(COLOR_ASH_CHAR, Math.min(1, s.craterFactor * 0.75));
+      }
+      if (s.pathFactor > 0.05 && s.riverFactor < 0.35) {
+        tmpColor.lerp(COLOR_PATH, Math.min(1, s.pathFactor * 0.88));
+      }
+
+      colors[i * 3] = tmpColor.r;
+      colors[i * 3 + 1] = tmpColor.g;
+      colors[i * 3 + 2] = tmpColor.b;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+
+    const terrainMesh = new THREE.Mesh(geo, this.terrainMaterial);
+    terrainMesh.position.set(worldX + CHUNK_SIZE * 0.5, 0, worldZ + CHUNK_SIZE * 0.5);
+    group.add(terrainMesh);
+
+    // Add creek/water plane if chunk dips below waterLevel
+    let waterGeo: THREE.BufferGeometry | undefined;
+    if (hasWater) {
+      waterGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 1, 1);
+      waterGeo.rotateX(-Math.PI / 2);
+      const waterMesh = new THREE.Mesh(waterGeo, this.waterMaterial);
+      waterMesh.position.set(worldX + CHUNK_SIZE * 0.5, params.waterLevel, worldZ + CHUNK_SIZE * 0.5);
+      group.add(waterMesh);
+    }
+
+    this.populateProps(group, cx, cz, worldX, worldZ, params);
+
+    return {
+      key: `${cx},${cz}`,
+      cx,
+      cz,
+      group,
+      terrainGeo: geo,
+      waterGeo,
+    };
+  }
+
+  private populateProps(
+    group: THREE.Group,
+    cx: number,
+    cz: number,
+    worldX: number,
+    worldZ: number,
+    params: WorldParams
+  ): void {
+    const grassMatrices: THREE.Matrix4[] = [];
+    const deadTreeMatrices: THREE.Matrix4[] = [];
+    const pineMatrices: THREE.Matrix4[] = [];
+    const spikeMatrices: THREE.Matrix4[] = [];
+    const stakeMatrices: THREE.Matrix4[] = [];
+
+    const dummy = new THREE.Object3D();
+    const seed = this.sampler.seedNum;
+
+    // 1. Red Grass Tufts (dense in Tundra)
+    const grassAttempts = Math.floor(140 * params.foliageDensity);
+    for (let i = 0; i < grassAttempts; i++) {
+      const rx = hash2D(cx * 131 + i, cz * 197 + i, seed + 11);
+      const rz = hash2D(cx * 257 - i, cz * 83 + i, seed + 12);
+      const wx = worldX + rx * CHUNK_SIZE;
+      const wz = worldZ + rz * CHUNK_SIZE;
+      const s = this.sampler.sample(wx, wz, params);
+      if (s.pathFactor > 0.15) continue;
+      if (s.height > params.waterLevel + 0.15 && s.biomes.tundra > 0.35 && s.riverFactor < 0.25) {
+        dummy.position.set(wx, s.height - 0.05, wz);
+        dummy.rotation.set(0, rx * Math.PI * 2, 0);
+        const sc = 0.75 + rz * 0.85;
+        dummy.scale.set(sc, sc * (0.8 + rx * 0.6), sc);
+        dummy.updateMatrix();
+        grassMatrices.push(dummy.matrix.clone());
+      }
+    }
+
+    // 2. Dead/Burned Trees & Tundra Pines
+    const treeAttempts = Math.floor(38 * params.foliageDensity);
+    for (let i = 0; i < treeAttempts; i++) {
+      const rx = hash2D(cx * 313 + i, cz * 419 - i, seed + 21);
+      const rz = hash2D(cx * 179 + i, cz * 293 + i, seed + 22);
+      const rh = hash2D(cx * 641 + i, cz * 733 - i, seed + 23);
+      const rw = hash2D(cx * 919 - i, cz * 521 + i, seed + 24);
+      const wx = worldX + rx * CHUNK_SIZE;
+      const wz = worldZ + rz * CHUNK_SIZE;
+      const s = this.sampler.sample(wx, wz, params);
+      if (s.pathFactor > 0.08 || s.height < params.waterLevel + 0.2 || s.riverFactor > 0.2 || s.trenchFactor > 0.2) continue;
+      if (this.isNearObeliskOrSpawn(wx, wz)) continue;
+
+      if (s.biomes.burned > 0.38 || (s.biomes.tundra > 0.4 && rx > 0.65)) {
+        dummy.position.set(wx, s.height - 0.2, wz);
+        dummy.rotation.set((rw - 0.5) * 0.24, rz * Math.PI * 2, (rh - 0.5) * 0.24);
+        // Wide height variation: short snapped trunks (0.45x) to towering gaunt trees (2.4x)
+        const heightScale = 0.45 + Math.pow(rh, 1.3) * 1.95;
+        const widthScale = 0.65 + rw * 0.75;
+        dummy.scale.set(widthScale, heightScale, widthScale);
+        dummy.updateMatrix();
+        deadTreeMatrices.push(dummy.matrix.clone());
+      } else if (s.biomes.tundra > 0.5 && rx <= 0.65) {
+        dummy.position.set(wx, s.height - 0.15, wz);
+        dummy.rotation.set((rw - 0.5) * 0.08, rz * Math.PI * 2, (rh - 0.5) * 0.08);
+        // Varied tundra pines: stunted saplings (0.45x) up to tall conifers (2.15x)
+        const heightScale = 0.45 + Math.pow(rh, 1.2) * 1.7;
+        const widthScale = 0.7 + rw * 0.65;
+        dummy.scale.set(widthScale, heightScale, widthScale);
+        dummy.updateMatrix();
+        pineMatrices.push(dummy.matrix.clone());
+      }
+    }
+
+    // 3. Shattered Rock Spikes
+    const spikeAttempts = Math.floor(26 * Math.max(0.2, params.spikeIntensity));
+    for (let i = 0; i < spikeAttempts; i++) {
+      const rx = hash2D(cx * 503 + i, cz * 617 + i, seed + 31);
+      const rz = hash2D(cx * 719 - i, cz * 389 + i, seed + 32);
+      const wx = worldX + rx * CHUNK_SIZE;
+      const wz = worldZ + rz * CHUNK_SIZE;
+      const s = this.sampler.sample(wx, wz, params);
+      if (s.pathFactor > 0.08 || this.isNearObeliskOrSpawn(wx, wz)) continue;
+      if (s.biomes.spikes > 0.32) {
+        dummy.position.set(wx, s.height - 0.8, wz);
+        // Dramatic tilted shattered basalt shards
+        dummy.rotation.set((rx - 0.5) * 0.65, rz * Math.PI * 2, (rz - 0.5) * 0.65);
+        const sx = 0.8 + rx * 1.4;
+        const sy = (0.9 + rz * 1.7) * params.spikeIntensity;
+        dummy.scale.set(sx, sy, sx);
+        dummy.updateMatrix();
+        spikeMatrices.push(dummy.matrix.clone());
+      }
+    }
+
+    // 4. Trench Stakes & War Debris
+    const stakeAttempts = Math.floor(32 * params.warScars);
+    for (let i = 0; i < stakeAttempts; i++) {
+      const rx = hash2D(cx * 821 + i, cz * 907 - i, seed + 41);
+      const rz = hash2D(cx * 461 + i, cz * 557 + i, seed + 42);
+      const wx = worldX + rx * CHUNK_SIZE;
+      const wz = worldZ + rz * CHUNK_SIZE;
+      const s = this.sampler.sample(wx, wz, params);
+      if (s.pathFactor > 0.1 || this.isNearObeliskOrSpawn(wx, wz)) continue;
+      if (s.height > params.waterLevel && (s.biomes.trenches > 0.4 || s.craterFactor > 0.2)) {
+        dummy.position.set(wx, s.height + 0.45, wz);
+        dummy.rotation.set((rx - 0.5) * 0.5, rz * Math.PI * 2, (rz - 0.5) * 0.5);
+        dummy.scale.set(1, 0.8 + rx * 0.7, 1);
+        dummy.updateMatrix();
+        stakeMatrices.push(dummy.matrix.clone());
+      }
+    }
+
+    this.addInstanced(group, this.assets.grassGeo, this.assets.grassMat, grassMatrices);
+    this.addInstanced(group, this.assets.deadTreeGeo, this.assets.deadTreeMat, deadTreeMatrices);
+    this.addInstanced(group, this.assets.pineTreeGeo, this.assets.pineTreeMat, pineMatrices);
+    this.addInstanced(group, this.assets.spikeGeo, this.assets.spikeMat, spikeMatrices);
+    this.addInstanced(group, this.assets.stakeGeo, this.assets.stakeMat, stakeMatrices);
+  }
+
+  private isNearObeliskOrSpawn(x: number, z: number): boolean {
+    const layout = this.sampler.layout;
+    if (!layout) return false;
+    const dObs = Math.hypot(x - layout.obeliskPos.x, z - layout.obeliskPos.z);
+    if (dObs < 34) return true;
+    const dSpawn = Math.hypot(x - layout.spawnPos.x, z - layout.spawnPos.z);
+    return dSpawn < 10;
+  }
+
+  private addInstanced(
+    group: THREE.Group,
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    matrices: THREE.Matrix4[]
+  ): void {
+    if (matrices.length === 0) return;
+    const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+    for (let i = 0; i < matrices.length; i++) {
+      inst.setMatrixAt(i, matrices[i]);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    group.add(inst);
+  }
+
+  private updateLandmarks(params: WorldParams): void {
+    for (let gz = -1; gz <= 0; gz++) {
+      for (let gx = -1; gx <= 0; gx++) {
+        const key = `${gx},${gz}`;
+        const lm = this.buildLandmark(gx, gz, params);
+        if (lm) {
+          this.landmarks.set(key, lm);
+          this.scene.add(lm);
+        }
+      }
+    }
+  }
+
+  private buildLandmark(gx: number, gz: number, params: WorldParams): THREE.Group | null {
+    const seed = this.sampler.seedNum;
+    const h = hash2D(gx, gz, seed + 777);
+    if (h < 0.35) return null; // Sparse dramatic landmarks
+
+    const rx = hash2D(gx + 13, gz - 7, seed + 778);
+    const rz = hash2D(gx - 29, gz + 19, seed + 779);
+    const wx = (gx + 0.2 + rx * 0.6) * LANDMARK_CELL;
+    const wz = (gz + 0.2 + rz * 0.6) * LANDMARK_CELL;
+    // Do not spawn secondary ruins inside the obelisk arena
+    if (this.sampler.layout) {
+      const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
+      if (dObs < 45) return null;
+    }
+    const s = this.sampler.sample(wx, wz, params);
+    const y = Math.max(s.height, params.waterLevel);
+
+    const group = new THREE.Group();
+    group.position.set(wx, y, wz);
+
+    // Secondary ruins have NO light pillars or glowing cores — only the main Obelisk has a pillar of light
+    const kind = Math.floor(h * 10) % 2;
+    if (kind === 0) {
+      // Ruined stone archway / broken colonnade
+      for (const side of [-4.5, 4.5]) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(2.2, 11 + rx * 4, 2.2), this.assets.stoneMat);
+        col.position.set(side, 5.5, 0);
+        col.rotation.z = (rx - 0.5) * 0.12;
+        group.add(col);
+      }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(11.5, 1.8, 2.6), this.assets.stoneMat);
+      beam.position.set(0, 11.2, 0);
+      beam.rotation.z = 0.06;
+      group.add(beam);
+    } else {
+      // Bombed-Out Temple Ruins (dark, unlit)
+      for (let i = -2; i <= 2; i++) {
+        if (i === 0) continue;
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 11 - Math.abs(i) * 1.2, 7), this.assets.stoneMat);
+        col.position.set(i * 3.4, 5, -4);
+        group.add(col);
+      }
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(16, 2.1, 3.2), this.assets.stoneMat);
+      lintel.position.set(0, 10.5, -4);
+      lintel.rotation.z = 0.04;
+      group.add(lintel);
+    }
+
+    return group;
+  }
+}

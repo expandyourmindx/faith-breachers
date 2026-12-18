@@ -1,0 +1,151 @@
+import './style.css';
+import * as THREE from 'three';
+import { AtmosphereSystem, ATMOSPHERE_PRESETS } from './world/atmosphere';
+import { WorldSampler } from './world/biomes';
+import { ChunkManager } from './world/chunkManager';
+import { GasBoundarySystem } from './world/gasBoundary';
+import { createSharedPropAssets } from './world/props';
+import { GAS_START_RADIUS, PLAYABLE_RADIUS, WorldParams } from './world/types';
+import { ExplorerControls } from './ui/controls';
+import { WorldHud } from './ui/hud';
+
+const app = document.getElementById('app')!;
+
+const params: WorldParams = {
+  seed: 'faith-breachers-01',
+  atmosphere: 'crimson',
+  fogDensity: ATMOSPHERE_PRESETS.crimson.defaultFogDensity,
+  waterLevel: 0.4,
+  spikeIntensity: 1.0,
+  warScars: 1.0,
+  foliageDensity: 1.0,
+  flyMode: true,
+};
+
+// Scene, Camera, Renderer
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.2, 1100);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+app.appendChild(renderer.domElement);
+
+// World Systems
+let sampler = new WorldSampler(params.seed);
+let layout = sampler.initLayout(params);
+const atmosphere = new AtmosphereSystem(scene, params.atmosphere);
+const gasBoundary = new GasBoundarySystem(scene);
+const propAssets = createSharedPropAssets();
+const chunkManager = new ChunkManager(scene, sampler, propAssets, atmosphere.waterMaterial);
+
+// Controls & HUD
+const controls = new ExplorerControls(camera, renderer.domElement);
+
+function spawnPlayerWithObeliskSightline(): void {
+  const sp = layout.spawnPos;
+  const ob = layout.obeliskPos;
+  const spSample = sampler.sample(sp.x, sp.z, params);
+  const obSample = sampler.sample(ob.x, ob.z, params);
+  const startY = Math.max(spSample.height, params.waterLevel) + 3.2;
+  camera.position.set(sp.x, startY, sp.z);
+  controls.lookAt(ob.x, obSample.height + 24, ob.z);
+}
+
+spawnPlayerWithObeliskSightline();
+const hudRoot = document.createElement('div');
+document.body.appendChild(hudRoot);
+
+const hud = new WorldHud(hudRoot, params, {
+  onParamsChange: (rebuildTerrain) => {
+    atmosphere.applyPreset(params.atmosphere, params.fogDensity, scene);
+    if (rebuildTerrain) {
+      layout = sampler.initLayout(params);
+      chunkManager.rebuildAll(camera.position, params);
+    }
+  },
+  onSeedChange: (newSeed) => {
+    params.seed = newSeed;
+    sampler = new WorldSampler(newSeed);
+    layout = sampler.initLayout(params);
+    chunkManager.setSampler(sampler);
+    spawnPlayerWithObeliskSightline();
+    chunkManager.rebuildAll(camera.position, params);
+  },
+  onTeleportBiome: (biome) => {
+    const loc = sampler.findBiomeLocation(biome, camera.position.x, camera.position.z);
+    const s = sampler.sample(loc.x, loc.z, params);
+    camera.position.set(loc.x, Math.max(s.height, params.waterLevel) + 14, loc.z);
+    chunkManager.update(camera.position, params);
+  },
+  onTogglePointerLock: () => {
+    controls.requestPointerLock();
+  },
+});
+
+controls.onLockChange = (locked) => hud.setPointerLocked(locked);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Initial chunk build
+chunkManager.update(camera.position, params);
+
+// Main Loop
+let lastTime = performance.now();
+let elapsed = 0;
+let fpsAccum = 0;
+let fpsFrames = 0;
+let currentFps = 60;
+
+function animate(now: number): void {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.1, (now - lastTime) / 1000);
+  lastTime = now;
+  elapsed += dt;
+
+  fpsAccum += dt;
+  fpsFrames++;
+  if (fpsAccum >= 0.4) {
+    currentFps = fpsFrames / fpsAccum;
+    fpsAccum = 0;
+    fpsFrames = 0;
+  }
+
+  controls.update(dt, sampler, params);
+  atmosphere.setBeaconTarget(
+    layout.obeliskPos.x,
+    220,
+    layout.obeliskPos.z,
+    camera.position
+  );
+  atmosphere.update(dt, elapsed, camera.position);
+  gasBoundary.update(dt, elapsed);
+  const activeChunks = chunkManager.update(camera.position, params);
+
+  const distFromCenter = Math.hypot(camera.position.x, camera.position.z);
+  const gasIntensity =
+    distFromCenter > GAS_START_RADIUS
+      ? (distFromCenter - GAS_START_RADIUS) / (PLAYABLE_RADIUS - GAS_START_RADIUS)
+      : 0;
+
+  const curSample = sampler.sample(camera.position.x, camera.position.z, params);
+  hud.updateTelemetry(
+    camera.position.x,
+    camera.position.y,
+    camera.position.z,
+    curSample.biomes.dominant,
+    activeChunks,
+    currentFps,
+    gasIntensity
+  );
+
+  renderer.render(scene, camera);
+}
+
+requestAnimationFrame(animate);

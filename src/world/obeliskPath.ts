@@ -1,0 +1,382 @@
+import * as THREE from 'three';
+import { smoothstep } from './noise';
+import { SharedPropAssets } from './props';
+import { WorldParams } from './types';
+
+export interface Vec2 {
+  x: number;
+  z: number;
+}
+
+export interface BridgeSpan {
+  start: Vec2;
+  end: Vec2;
+  deckY: number;
+  length: number;
+  angle: number;
+}
+
+export interface PathInfo {
+  t: number;
+  dist: number;
+  pathFactor: number;
+}
+
+export type BaseSamplerFn = (x: number, z: number, params: WorldParams) => { height: number; riverFactor: number };
+
+export class ObeliskPathLayout {
+  public readonly obeliskPos: Vec2;
+  public readonly spawnPos: Vec2;
+  public readonly pathWidth = 5.2;
+  public bridges: BridgeSpan[] = [];
+
+  private pathDirX: number;
+  private pathDirZ: number;
+  private pathLength: number;
+
+  constructor(baseSample: BaseSamplerFn, params: WorldParams) {
+    // 1. Find highest natural point inside r = 45..100m for the Obelisk
+    let bestObs: Vec2 = { x: 65, z: -45 };
+    let bestH = -Infinity;
+    for (let r = 45; r <= 100; r += 11) {
+      for (let i = 0; i < 24; i++) {
+        const ang = (i / 24) * Math.PI * 2;
+        const x = Math.cos(ang) * r;
+        const z = Math.sin(ang) * r;
+        const s = baseSample(x, z, params);
+        if (s.riverFactor < 0.1 && s.height > bestH) {
+          bestH = s.height;
+          bestObs = { x, z };
+        }
+      }
+    }
+    this.obeliskPos = bestObs;
+
+    // 2. Find a dry Player Spawn 75..125m away from the Obelisk inside r <= 102m
+    const oppAngle = Math.atan2(-bestObs.z, -bestObs.x);
+    let bestSpawn: Vec2 = {
+      x: Math.cos(oppAngle) * 70,
+      z: Math.sin(oppAngle) * 70,
+    };
+    let bestSpawnScore = -Infinity;
+
+    for (let aOff = -1.1; aOff <= 1.1; aOff += 0.18) {
+      const ang = oppAngle + aOff;
+      for (let r = 50; r <= 102; r += 12) {
+        const x = Math.cos(ang) * r;
+        const z = Math.sin(ang) * r;
+        const dToObs = Math.hypot(x - bestObs.x, z - bestObs.z);
+        if (dToObs < 75 || dToObs > 145) continue;
+        const s = baseSample(x, z, params);
+        if (s.height > params.waterLevel + 0.5 && s.riverFactor < 0.1) {
+          const score = dToObs - Math.abs(aOff) * 20;
+          if (score > bestSpawnScore) {
+            bestSpawnScore = score;
+            bestSpawn = { x, z };
+          }
+        }
+      }
+    }
+    this.spawnPos = bestSpawn;
+
+    const dx = this.obeliskPos.x - this.spawnPos.x;
+    const dz = this.obeliskPos.z - this.spawnPos.z;
+    this.pathLength = Math.hypot(dx, dz);
+    this.pathDirX = dx / (this.pathLength || 1);
+    this.pathDirZ = dz / (this.pathLength || 1);
+  }
+
+  public getPathInfo(x: number, z: number): PathInfo {
+    const vx = x - this.spawnPos.x;
+    const vz = z - this.spawnPos.z;
+    const proj = vx * this.pathDirX + vz * this.pathDirZ;
+    const t = Math.max(0, Math.min(1, proj / (this.pathLength || 1)));
+    const closestX = this.spawnPos.x + this.pathDirX * t * this.pathLength;
+    const closestZ = this.spawnPos.z + this.pathDirZ * t * this.pathLength;
+    const dist = Math.hypot(x - closestX, z - closestZ);
+
+    // Slight organic wobble on path edges, straight core for clear sightline
+    const pathFactor = 1.0 - smoothstep(this.pathWidth * 0.45, this.pathWidth, dist);
+    return { t, dist, pathFactor };
+  }
+
+  public getObeliskMoundBoost(x: number, z: number): number {
+    const d = Math.hypot(x - this.obeliskPos.x, z - this.obeliskPos.z);
+    if (d > 52) return 0;
+    // Wide flat-topped elevated final-stand plateau (24m radius) tapering smoothly to 52m
+    return (1.0 - smoothstep(24.0, 52.0, d)) * 13.5;
+  }
+
+  public getArenaFactor(x: number, z: number): number {
+    const d = Math.hypot(x - this.obeliskPos.x, z - this.obeliskPos.z);
+    if (d > 34) return 0;
+    return 1.0 - smoothstep(22.0, 34.0, d);
+  }
+
+  public computeBridges(
+    sampleHeight: (x: number, z: number, params: WorldParams) => number,
+    params: WorldParams
+  ): void {
+    this.bridges = [];
+    const step = 1.5;
+    const steps = Math.ceil(this.pathLength / step);
+    const angle = Math.atan2(this.pathDirX, this.pathDirZ);
+    const waterThreshold = params.waterLevel + 0.15;
+
+    let inWater = false;
+    let spanStartDist = 0;
+
+    for (let i = 0; i <= steps; i++) {
+      const dist = Math.min(i * step, this.pathLength);
+      const x = this.spawnPos.x + this.pathDirX * dist;
+      const z = this.spawnPos.z + this.pathDirZ * dist;
+      const h = sampleHeight(x, z, params);
+
+      if (h < waterThreshold && !inWater) {
+        inWater = true;
+        spanStartDist = Math.max(0, dist - 2.5);
+      } else if ((h >= waterThreshold || i === steps) && inWater) {
+        inWater = false;
+        const spanEndDist = Math.min(this.pathLength, dist + 2.5);
+        const len = spanEndDist - spanStartDist;
+        if (len >= 3.0) {
+          this.bridges.push({
+            start: {
+              x: this.spawnPos.x + this.pathDirX * spanStartDist,
+              z: this.spawnPos.z + this.pathDirZ * spanStartDist,
+            },
+            end: {
+              x: this.spawnPos.x + this.pathDirX * spanEndDist,
+              z: this.spawnPos.z + this.pathDirZ * spanEndDist,
+            },
+            deckY: params.waterLevel + 1.15,
+            length: len,
+            angle,
+          });
+        }
+      }
+    }
+  }
+
+  public getBridgeDeckHeight(x: number, z: number): number | null {
+    const halfWidth = 2.6;
+    for (const b of this.bridges) {
+      const cx = (b.start.x + b.end.x) * 0.5;
+      const cz = (b.start.z + b.end.z) * 0.5;
+      const dx = x - cx;
+      const dz = z - cz;
+      // Project onto bridge local axes
+      const along = dx * this.pathDirX + dz * this.pathDirZ;
+      const perp = Math.abs(-dx * this.pathDirZ + dz * this.pathDirX);
+      if (Math.abs(along) <= b.length * 0.5 + 0.4 && perp <= halfWidth) {
+        return b.deckY;
+      }
+    }
+    return null;
+  }
+
+  public buildMeshes(
+    assets: SharedPropAssets,
+    obeliskGroundY: number,
+    waterLevel: number
+  ): THREE.Group {
+    const group = new THREE.Group();
+
+    // --- 1. MASSIVE OBELISK (74m tall, dwarfing the 2.2m player) ---
+    const obGroup = new THREE.Group();
+    obGroup.position.set(this.obeliskPos.x, obeliskGroundY, this.obeliskPos.z);
+    // Face the obelisk entrance toward the player spawn
+    const faceAngle = Math.atan2(
+      this.spawnPos.x - this.obeliskPos.x,
+      this.spawnPos.z - this.obeliskPos.z
+    );
+    obGroup.rotation.y = faceAngle;
+
+    // Stepped monumental plinth
+    const plinth1 = new THREE.Mesh(new THREE.BoxGeometry(18, 3.2, 18), assets.stoneMat);
+    plinth1.position.y = 1.0;
+    obGroup.add(plinth1);
+
+    const plinth2 = new THREE.Mesh(new THREE.BoxGeometry(14, 3.5, 14), assets.stoneMat);
+    plinth2.position.y = 4.2;
+    obGroup.add(plinth2);
+
+    // Colossal tapered shaft (62m tall)
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.2, 5.8, 62, 4, 1),
+      assets.stoneMat
+    );
+    shaft.rotation.y = Math.PI / 4;
+    shaft.position.y = 36;
+    obGroup.add(shaft);
+
+    // Pyramidion apex (8m tall)
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(4.5, 9.5, 4), assets.stoneMat);
+    cap.rotation.y = Math.PI / 4;
+    cap.position.y = 71.7;
+    obGroup.add(cap);
+
+    // Glowing crimson core slit facing the approach path
+    const slit = new THREE.Mesh(new THREE.BoxGeometry(1.1, 38, 0.6), assets.glowCoreMat);
+    slit.position.set(0, 32, 4.3);
+    obGroup.add(slit);
+
+    // Monumental dark entrance portal at the base
+    const portalGlow = new THREE.Mesh(new THREE.BoxGeometry(2.6, 5.2, 0.8), assets.glowCoreMat);
+    portalGlow.position.set(0, 8.2, 4.9);
+    obGroup.add(portalGlow);
+
+    // --- FINAL-STAND HOLDOUT BASTION (open arena for training enemies + cover walls) ---
+    // Low circular stone dais / courtyard apron under the obelisk
+    const apron = new THREE.Mesh(
+      new THREE.CylinderGeometry(20.5, 22.0, 1.4, 24),
+      assets.stoneMat
+    );
+    apron.position.y = -0.35;
+    obGroup.add(apron);
+
+    // Broken parapet cover walls around the outer rim with wide open lanes for kiting
+    // Skip index 0 (facing +Z, the approach path) so the grand entrance stays open
+    const wallCount = 8;
+    const wallRadius = 19.2;
+    for (let i = 1; i < wallCount; i++) {
+      const ang = (i / wallCount) * Math.PI * 2;
+      const wx = Math.sin(ang) * wallRadius;
+      const wz = Math.cos(ang) * wallRadius;
+
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(6.8, 2.2, 1.3), assets.stoneMat);
+      wall.position.set(wx, 1.15, wz);
+      wall.rotation.y = ang;
+      obGroup.add(wall);
+
+      // Corner bastion pillar on each cover wall for silhouette & tight cover
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.8, 4.4, 1.8), assets.stoneMat);
+      pillar.position.set(
+        wx + Math.cos(ang) * 3.2,
+        2.2,
+        wz - Math.sin(ang) * 3.2
+      );
+      pillar.rotation.y = ang;
+      obGroup.add(pillar);
+    }
+
+    // Flanking inner barricade columns framing the holdout position at the plinth
+    for (const side of [-10.5, 10.5]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(2.4, 7.5, 2.4), assets.stoneMat);
+      col.position.set(side, 3.7, 7.2);
+      obGroup.add(col);
+    }
+
+    // --- SOLE SKY-PIERCING PILLAR OF LIGHT (illuminates the clouds above) ---
+    const beamCoreMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fff2cc'),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beamCore = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.1, 2.2, 460, 12, 1, true),
+      beamCoreMat
+    );
+    beamCore.position.y = 300;
+    obGroup.add(beamCore);
+
+    const beamHaloMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#ff5e2b'),
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beamHalo = new THREE.Mesh(
+      new THREE.CylinderGeometry(14.0, 5.5, 480, 16, 1, true),
+      beamHaloMat
+    );
+    beamHalo.position.y = 305;
+    obGroup.add(beamHalo);
+
+    // Wide upper flare blooming into the storm clouds
+    const skyFlareMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#ff6a33'),
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const skyFlare = new THREE.Mesh(new THREE.SphereGeometry(72, 16, 12), skyFlareMat);
+    skyFlare.scale.set(1.3, 0.32, 1.3);
+    skyFlare.position.y = 290;
+    obGroup.add(skyFlare);
+
+    // Local warm light illuminating the obelisk holdout arena
+    const obLight = new THREE.PointLight(new THREE.Color('#ff6a33'), 4.5, 95, 1.3);
+    obLight.position.set(0, 18, 6);
+    obGroup.add(obLight);
+
+    group.add(obGroup);
+
+    // --- 2. BRIDGES SPANNING RIVERS ALONG THE PATH ---
+    for (const b of this.bridges) {
+      const bridgeGroup = new THREE.Group();
+      const midX = (b.start.x + b.end.x) * 0.5;
+      const midZ = (b.start.z + b.end.z) * 0.5;
+      bridgeGroup.position.set(midX, b.deckY, midZ);
+      bridgeGroup.rotation.y = b.angle;
+
+      // Deck
+      const deck = new THREE.Mesh(
+        new THREE.BoxGeometry(4.6, 0.45, b.length),
+        assets.stakeMat
+      );
+      deck.position.y = -0.22;
+      bridgeGroup.add(deck);
+
+      // Side stone/timber curb beams
+      for (const side of [-2.15, 2.15]) {
+        const rail = new THREE.Mesh(
+          new THREE.BoxGeometry(0.22, 0.18, b.length),
+          assets.stakeMat
+        );
+        rail.position.set(side, 0.95, 0);
+        bridgeGroup.add(rail);
+
+        const curb = new THREE.Mesh(
+          new THREE.BoxGeometry(0.32, 0.35, b.length),
+          assets.stoneMat
+        );
+        curb.position.set(side, 0.12, 0);
+        bridgeGroup.add(curb);
+      }
+
+      // Support pilings & railing posts every 4m
+      const postCount = Math.max(2, Math.floor(b.length / 4) + 1);
+      const pilingH = Math.max(3.5, b.deckY - waterLevel + 4.0);
+      for (let i = 0; i < postCount; i++) {
+        const zOff = -b.length * 0.5 + (i / (postCount - 1)) * b.length;
+        for (const side of [-2.15, 2.15]) {
+          const post = new THREE.Mesh(
+            new THREE.BoxGeometry(0.26, 1.15, 0.26),
+            assets.stakeMat
+          );
+          post.position.set(side, 0.55, zOff);
+          bridgeGroup.add(post);
+
+          const piling = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.22, 0.28, pilingH, 6),
+            assets.stoneMat
+          );
+          piling.position.set(side * 0.9, -pilingH * 0.5 - 0.2, zOff);
+          bridgeGroup.add(piling);
+        }
+      }
+
+      group.add(bridgeGroup);
+    }
+
+    return group;
+  }
+}
