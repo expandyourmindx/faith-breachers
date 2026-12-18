@@ -33,6 +33,7 @@ export class ObeliskPathLayout {
   private pathDirX: number;
   private pathDirZ: number;
   private pathLength: number;
+  private gradedProfile: Float32Array | null = null;
 
   constructor(baseSample: BaseSamplerFn, params: WorldParams) {
     // 1. Find highest natural point inside r = 45..100m for the Obelisk
@@ -111,6 +112,65 @@ export class ObeliskPathLayout {
     const d = Math.hypot(x - this.obeliskPos.x, z - this.obeliskPos.z);
     if (d > 34) return 0;
     return 1.0 - smoothstep(22.0, 34.0, d);
+  }
+
+  /**
+   * Pre-compute a smooth, walkable 1D elevation profile along the approach path.
+   * Preserves gentle rolling hills and pinned endpoints (spawn -> obelisk plateau)
+   * while erasing jagged ridges and razor-sharp slopes.
+   */
+  public computeGradedProfile(
+    sampleRaw: BaseSamplerFn,
+    params: WorldParams,
+    spawnY: number,
+    obeliskY: number
+  ): void {
+    const count = 96;
+    const raw = new Float32Array(count);
+    const isRiver = new Uint8Array(count);
+
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1);
+      const x = this.spawnPos.x + this.pathDirX * t * this.pathLength;
+      const z = this.spawnPos.z + this.pathDirZ * t * this.pathLength;
+      const s = sampleRaw(x, z, params);
+      isRiver[i] = s.riverFactor > 0.2 ? 1 : 0;
+      // Blend toward a clean ramp between spawn and obelisk near the ends
+      const rampY = spawnY + (obeliskY - spawnY) * t;
+      raw[i] = isRiver[i] ? rampY : s.height * 0.55 + rampY * 0.45;
+    }
+
+    // Multiple smoothing passes erase sharp ridges while keeping gentle hills
+    const cur = new Float32Array(raw);
+    const next = new Float32Array(raw);
+    for (let pass = 0; pass < 10; pass++) {
+      next[0] = spawnY;
+      next[count - 1] = obeliskY;
+      for (let i = 1; i < count - 1; i++) {
+        next[i] = (cur[i - 1] + cur[i] * 2.0 + cur[i + 1]) * 0.25;
+      }
+      cur.set(next);
+    }
+
+    // Ensure the approach to the obelisk plateau forms a clean climbable ramp
+    const rampStart = Math.floor(count * 0.72);
+    for (let i = rampStart; i < count; i++) {
+      const u = (i - rampStart) / (count - 1 - rampStart);
+      const smoothU = u * u * (3 - 2 * u);
+      cur[i] = cur[i] * (1 - smoothU) + obeliskY * smoothU;
+    }
+
+    this.gradedProfile = cur;
+  }
+
+  public getGradedHeight(t: number): number | null {
+    if (!this.gradedProfile) return null;
+    const count = this.gradedProfile.length;
+    const f = Math.max(0, Math.min(1, t)) * (count - 1);
+    const i0 = Math.floor(f);
+    const i1 = Math.min(count - 1, i0 + 1);
+    const frac = f - i0;
+    return this.gradedProfile[i0] * (1 - frac) + this.gradedProfile[i1] * frac;
   }
 
   public computeBridges(

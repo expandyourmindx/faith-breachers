@@ -5,7 +5,7 @@ import { SharedPropAssets } from './props';
 import { WorldParams } from './types';
 
 export const CHUNK_SIZE = 64;
-const CHUNK_SEGMENTS = 48;
+const CHUNK_SEGMENTS = 64;
 const CHUNK_MIN = -3; // -192m..+192m (384m x 384m total, 6x6 = 36 chunks)
 const CHUNK_MAX = 2;
 const LANDMARK_CELL = 135;

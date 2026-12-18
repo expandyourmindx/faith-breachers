@@ -100,13 +100,22 @@ export class WorldSampler {
 
     // Small level pad at player spawn for clean footing
     const spBase = this.sample(this.layout.spawnPos.x, this.layout.spawnPos.z, params, false);
+    const spPadHeight = Math.max(spBase.height, params.waterLevel + 0.8);
     this.addPad({
       x: this.layout.spawnPos.x,
       z: this.layout.spawnPos.z,
       innerRadius: 5.5,
       outerRadius: 14.0,
-      height: Math.max(spBase.height, params.waterLevel + 0.8),
+      height: spPadHeight,
     });
+
+    // Compute smooth graded road elevation profile from spawn -> obelisk plateau
+    this.layout.computeGradedProfile(
+      (x, z, p) => this.sample(x, z, p, false),
+      params,
+      spPadHeight,
+      obsPadHeight
+    );
 
     this.layout.computeBridges((x, z, p) => this.sample(x, z, p, true).height, params);
     return this.layout;
@@ -198,6 +207,16 @@ export class WorldSampler {
             }
           }
         }
+      }
+    }
+
+    // Grade the walkable path smoothly through ridges/hills with banked shoulders
+    // Preserve river channels underneath so bridges still span real water
+    if (applyLayout && this.layout && pathInfo && pathInfo.dist < 13.5) {
+      const gradedY = this.layout.getGradedHeight(pathInfo.t);
+      if (gradedY !== null) {
+        const gradeBlend = (1.0 - smoothstep(4.2, 13.5, pathInfo.dist)) * (1.0 - riverMask * 0.96);
+        height = lerp(height, gradedY, gradeBlend);
       }
     }
 
