@@ -948,7 +948,7 @@
       "min": 6,
       "max": 40,
       "step": 1,
-      "description": "Minimum distance in units from the Obelisk to the Exit Portal.",
+      "description": "Legacy fallback minimum distance in units from the Obelisk to the Exit Portal.",
       "apply": "regen"
     },
     "exitPortalDistanceMax": {
@@ -956,7 +956,47 @@
       "min": 10,
       "max": 60,
       "step": 1,
-      "description": "Maximum distance in units from the Obelisk to the Exit Portal.",
+      "description": "Legacy fallback maximum distance in units from the Obelisk to the Exit Portal.",
+      "apply": "regen"
+    },
+    "exitDashTimeMin": {
+      "value": 20,
+      "min": 5,
+      "max": 60,
+      "step": 1,
+      "description": "Minimum A* dash time in seconds from the holdout ring edge to the Exit Portal.",
+      "apply": "regen"
+    },
+    "exitDashTimeMax": {
+      "value": 35,
+      "min": 10,
+      "max": 90,
+      "step": 1,
+      "description": "Maximum A* dash time in seconds from the holdout ring edge to the Exit Portal.",
+      "apply": "regen"
+    },
+    "exitMinApproachAngleDeg": {
+      "value": 60,
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "description": "Minimum angle in degrees of the Exit Portal off the spawn-to-Obelisk approach direction (0 disables).",
+      "apply": "regen"
+    },
+    "exitCandidates": {
+      "value": 18,
+      "min": 4,
+      "max": 36,
+      "step": 2,
+      "description": "Number of Exit Portal candidates evaluated per seed.",
+      "apply": "regen"
+    },
+    "exitFlattenRadius": {
+      "value": 6,
+      "min": 3,
+      "max": 12,
+      "step": 0.5,
+      "description": "Terrain flatten radius in units around the Exit Portal.",
       "apply": "regen"
     },
     "spawnCandidates": {
