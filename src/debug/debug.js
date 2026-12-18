@@ -2,16 +2,19 @@ import { CommandType } from '../core/protocol.js';
 import { createFakeGuest } from './fakeGuest.js';
 import { createFreeFly } from './freeFly.js';
 import { createDebugMap } from './debugMap.js';
+import { createDebugLabels } from './debugLabels.js';
 import { findPlayer } from '../render/renderState.js';
 
 // Debug keys are function keys with no default browser action in Chrome/Edge.
 export const DEBUG_KEYS = Object.freeze({
   overlay: 'F2',
+  labels: 'F3',
   spawnDummy: 'F4',
   freeFly: 'F6',
   debugMap: 'F7',
   fakeGuest: 'F8',
   snapshots: 'F9',
+  reviewLight: 'F10',
 });
 
 const EVENT_LOG_SIZE = 10;
@@ -42,6 +45,7 @@ export function createDebugTools({ client, session, transport, config, seed, ele
   const fakeGuest = createFakeGuest({ transport, session, config, playerId: FAKE_GUEST_PLAYER_ID });
   const freeFly = createFreeFly({ element, config });
   const debugMap = createDebugMap();
+  const debugLabels = createDebugLabels();
   const eventLog = [];
   const speeds = [];
   let overlayVisible = true;
@@ -67,6 +71,12 @@ export function createDebugTools({ client, session, transport, config, seed, ele
       case DEBUG_KEYS.overlay:
         overlayVisible = !overlayVisible;
         el.style.display = overlayVisible ? '' : 'none';
+        break;
+      case DEBUG_KEYS.labels:
+        debugLabels.toggle();
+        break;
+      case DEBUG_KEYS.reviewLight:
+        renderer.setReviewLight(!renderer.getReviewLight());
         break;
       case DEBUG_KEYS.spawnDummy:
         client.sendCommand(CommandType.DEBUG_SPAWN);
@@ -138,6 +148,7 @@ export function createDebugTools({ client, session, transport, config, seed, ele
       lastLocalPos = local ? { x: local.x, z: local.z } : null;
 
       debugMap.draw(currentWorld, local ? { x: local.x, z: local.z } : null);
+      debugLabels.draw(currentWorld, renderer);
 
       if (!overlayVisible) return;
 
@@ -154,7 +165,7 @@ export function createDebugTools({ client, session, transport, config, seed, ele
       const atmP = ovP && ovP !== 'auto' ? ovP : m?.atmospherePreset ?? '';
       const atmV = ovV && ovV !== 'auto' ? ovV : m?.atmosphereVariant ?? 0;
       const geoLine = m
-        ? `geo: v${m.variant} atm ${atmP}.v${atmV} chk ${m.checksumHex} | water ${(m.waterPct * 100).toFixed(1)}% (L:${m.lakeCount} R:${m.riverCount} WF:${m.waterfallCount}) | walk ${(m.walkablePct * 100).toFixed(1)}% | gen ${m.timings.totalMs.toFixed(0)}ms`
+        ? `geo: v${m.variant} atm ${atmP}.v${atmV} chk ${m.checksumHex} | water ${(m.waterPct * 100).toFixed(1)}% (L:${m.lakeCount} R:${m.riverCount} WF:${m.waterfallCount}) | walk ${((m.walkableTotalPct ?? m.walkablePct) * 100).toFixed(1)}% (land ${((m.walkableLandPct ?? m.walkablePct) * 100).toFixed(1)}%) | gen ${m.timings.totalMs.toFixed(0)}ms`
         : '';
       const sb = m?.siteBreakdown;
       const siteLine = sb
@@ -166,13 +177,13 @@ export function createDebugTools({ client, session, transport, config, seed, ele
         siteLine,
         `tick ${client.serverTick}   render tick ${fmt(renderState.tick, 1)}   entities ${renderState.entities.size}`,
         `fps ${fmt(fps, 0)}   frame cpu ${fmt(frameMs)} ms   calls ${info.calls}   tris ${info.triangles}`,
-        `render: ${renderFromSnapshots ? 'SNAPSHOTS 15/s interpolated' : 'live sim'}   freeFly [${freeFly.active ? 'on' : 'off'}]   map [${debugMap.mode}]   guests: [${session.guests.join(', ')}]`,
+        `render: ${renderFromSnapshots ? 'SNAPSHOTS 15/s interpolated' : 'live sim'}   freeFly [${freeFly.active ? 'on' : 'off'}]   map [${debugMap.mode}]   labels [${debugLabels.enabled ? 'on' : 'off'}]   review [${renderer.getReviewLight() ? 'on' : 'off'}]   guests: [${session.guests.join(', ')}]`,
         local
           ? `you (id ${local.id}): x ${fmt(local.x)} y ${fmt(local.y)} z ${fmt(local.z)} yaw ${fmt((local.yaw * 180) / Math.PI, 1)}deg speed ${fmt(Math.hypot(local.vx, local.vz))}${inWater ? ' [WATER]' : ''}`
           : 'you: (not spawned)',
         `rendered speed min/avg/max (${SPEED_WINDOW}f): ${speedLine}`,
         '',
-        `${DEBUG_KEYS.overlay} overlay  ${DEBUG_KEYS.spawnDummy} dummy  ${DEBUG_KEYS.freeFly} freeFly  ${DEBUG_KEYS.debugMap} map  ${DEBUG_KEYS.fakeGuest} guest [${fakeGuest.active ? 'on' : 'off'}]  ${DEBUG_KEYS.snapshots} snap [${renderFromSnapshots ? 'on' : 'off'}]`,
+        `${DEBUG_KEYS.overlay} overlay  ${DEBUG_KEYS.labels} labels  ${DEBUG_KEYS.spawnDummy} dummy  ${DEBUG_KEYS.freeFly} freeFly  ${DEBUG_KEYS.debugMap} map  ${DEBUG_KEYS.fakeGuest} guest [${fakeGuest.active ? 'on' : 'off'}]  ${DEBUG_KEYS.snapshots} snap [${renderFromSnapshots ? 'on' : 'off'}]  ${DEBUG_KEYS.reviewLight} review`,
         '',
         'last events:',
         ...(eventLog.length ? eventLog.map((s) => `  ${s}`) : ['  (none)']),

@@ -69,15 +69,21 @@ export function createDebugMap() {
   const wrap = document.createElement('div');
   wrap.style.cssText =
     'position:fixed;bottom:10px;left:10px;z-index:10;display:none;' +
-    'background:rgba(0,0,0,0.72);border:1px solid #4b5563;border-radius:4px;padding:6px;pointer-events:none;';
+    'background:rgba(0,0,0,0.78);border:1px solid #4b5563;border-radius:4px;padding:6px;pointer-events:none;';
 
   const title = document.createElement('div');
   title.style.cssText = 'font:11px monospace;color:#e5e7eb;margin-bottom:4px;';
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:8px;align-items:flex-start;';
   const canvas = document.createElement('canvas');
   canvas.width = SIZE;
   canvas.height = SIZE;
   canvas.style.display = 'block';
-  wrap.append(title, canvas);
+  const legend = document.createElement('div');
+  legend.style.cssText =
+    'font:10px/1.4 monospace;color:#d1d5db;min-width:175px;white-space:pre;';
+  row.append(canvas, legend);
+  wrap.append(title, row);
   document.body.appendChild(wrap);
 
   const ctx = canvas.getContext('2d');
@@ -133,6 +139,21 @@ export function createDebugMap() {
       }
 
       title.textContent = `map: ${mode} (${world.topology})`;
+      legend.innerHTML =
+        `<span style="color:#fde047">●</span> Obelisk\n` +
+        `<span style="color:#38bdf8">●↗</span> Entry Portal & facing\n` +
+        `<span style="color:#fb923c">● Ns</span> Exit Portal & dash time\n` +
+        `<span style="color:#e879f9">■</span> POI Landmark\n` +
+        `<span style="color:#d6b37c">━</span> A* Routes & POI trails\n` +
+        `<span style="color:#f87171">┄</span> Battlefront line\n` +
+        `<span style="color:#fb7185">×</span> Chokepoint\n` +
+        `<span style="color:#ffffff">○</span> Playable ring (${world.playableRadius}u)\n` +
+        `<span style="color:#facc15">○</span> Gas wave bands` +
+        (mode === 'sites'
+          ? `\n<span style="color:#4ade80">●.XX</span> Site cand (>=bar)\n` +
+            `<span style="color:#f87171">●.XX</span> Site cand (<bar)\n` +
+            `<span style="color:#93c5fd">■.XX</span> Spawn cand (LOS)`
+          : '');
       ctx.drawImage(offscreen, 0, 0, SIZE, SIZE);
 
       // Playable boundary ring & gas bands (centered on Obelisk)

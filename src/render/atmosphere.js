@@ -236,7 +236,42 @@ export function createAtmosphereSystem({ scene, renderer, config }) {
     return flashRng / 4294967296;
   }
 
-  function apply(world) {
+  function apply(world, { reviewMode = false } = {}) {
+    if (reviewMode) {
+      const horizon = '#dbe6f0';
+      sky.uniforms.uHorizon.value.set(horizon);
+      sky.uniforms.uMiddle.value.set('#e8f0f7');
+      sky.uniforms.uTop.value.set('#c5d6e8');
+      scene.background = new THREE.Color(horizon);
+
+      const elev = (68 * Math.PI) / 180;
+      const azim = (-35 * Math.PI) / 180;
+      const dirX = Math.cos(elev) * Math.sin(azim);
+      const dirY = Math.sin(elev);
+      const dirZ = Math.cos(elev) * Math.cos(azim);
+      sun.position.set(dirX * 140, dirY * 140, dirZ * 140);
+      sun.color.set('#ffffff');
+      sun.intensity = 1.65;
+      sunDisc.position.set(dirX * 1150, dirY * 1150, dirZ * 1150);
+      sunDisc.scale.setScalar(25);
+      sunDisc.material.color.set('#ffffff');
+      sunDisc.lookAt(0, 0, 0);
+
+      stars.visible = false;
+      clouds.slabMesh.visible = false;
+      clouds.chunkyMesh.visible = false;
+      sky.uniforms.uCloudDensity.value = 0.0;
+      flashEnabled = false;
+      flashMesh.material.opacity = 0;
+
+      hemi.color.set('#ffffff');
+      hemi.groundColor.set('#90949a');
+      hemi.intensity = 1.25;
+      renderer.toneMappingExposure = 1.0;
+      scene.fog = new THREE.FogExp2(horizon, 0.0007);
+      return;
+    }
+
     const { prefix } = resolveActivePreset(config, world);
     const g = (sub, fb) => config.get(`${prefix}.${sub}`) ?? fb;
 

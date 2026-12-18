@@ -53,6 +53,7 @@ export function generateWorld({ config, seed, propsManifest = [] }) {
 
   const maxWalkTan = approxTanDeg(readNum(config, 'world.geology.walkability.maxWalkableSlopeDeg', 35));
   const cliffTan = approxTanDeg(readNum(config, 'world.geology.walkability.cliffSlopeDeg', 48));
+  const arcMireLandShare = readNum(config, 'world.site.arcMireRingLandShare', 0.62);
   const finalRingStats = measureRingStats(
     geo,
     site.obelisk.pos.x,
@@ -61,7 +62,8 @@ export function generateWorld({ config, seed, propsManifest = [] }) {
     site.gasBands.holdoutRingRadius,
     maxWalkTan,
     cliffTan,
-    geo.topology === 'flooded_arc_mire'
+    geo.topology === 'flooded_arc_mire',
+    arcMireLandShare
   );
 
   const atmosphere = resolvePhase1Atmosphere(config);
@@ -86,8 +88,10 @@ export function generateWorld({ config, seed, propsManifest = [] }) {
   const metrics = {
     ...geo.metrics,
     waterPct: battle.waterPctAfterScarring,
-    walkablePct: finalRingStats.walkablePct,
-    dryWalkablePct: finalRingStats.walkablePct,
+    walkablePct: finalRingStats.walkableTotalPct,
+    walkableLandPct: finalRingStats.walkableLandPct,
+    walkableTotalPct: finalRingStats.walkableTotalPct,
+    dryWalkablePct: finalRingStats.walkableLandPct,
     cliffPct: finalRingStats.cliffPct,
     ringWaterPct: finalRingStats.waterPct,
     siteScore: site.obelisk.siteScore,

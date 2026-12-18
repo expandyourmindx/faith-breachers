@@ -339,7 +339,7 @@
           meta.className = 'metrics';
           const t = m.timings;
           meta.textContent =
-            `water: ${(m.waterPct * 100).toFixed(1)}% (ring ${(m.ringWaterPct * 100).toFixed(1)}%) | walk(dry): ${(m.walkablePct * 100).toFixed(1)}% | cliffs: ${(m.cliffPct * 100).toFixed(1)}%\n` +
+            `water: ${(m.waterPct * 100).toFixed(1)}% (ring ${(m.ringWaterPct * 100).toFixed(1)}%) | walk: ${((m.walkableTotalPct ?? m.walkablePct) * 100).toFixed(1)}% (land ${((m.walkableLandPct ?? m.walkablePct) * 100).toFixed(1)}%) | cliffs: ${(m.cliffPct * 100).toFixed(1)}%\n` +
             `site score: ${m.siteScore.toFixed(2)} | route: ${m.routeLength.toFixed(0)}u (${m.routeTimeSec.toFixed(1)}s / ${m.firstWaveSeconds.toFixed(0)}s ${m.timingOk ? 'OK' : 'SLOW'})\n` +
             `exit: ${world.portals.exit.distanceFromObelisk.toFixed(0)}u straight | ${world.routes.obeliskToExit.length.toFixed(0)}u route (${world.portals.exit.dashTimeSec.toFixed(1)}s dash, ${world.portals.exit.angleOffApproachDeg.toFixed(0)}deg)\n` +
             `obVis: ${m.obeliskVisible ? 'YES' : 'NO'} | exitVis: ${world.portals.exit.visibleFromHoldout ? 'YES' : 'NO'} | cp: ${m.chokepointCount} | rerolls: ${m.rerollCount}\n` +

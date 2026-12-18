@@ -10,11 +10,12 @@
       "collisionShape": { "kind": "cylinder", "radius": 3.5, "height": 34 },
       "emitterType": "obelisk_hum",
       "placeholder": {
-        "shape": "tapered_monolith",
-        "dimensions": [6, 34, 6],
-        "color": "#3d4652",
-        "emissive": "#4fd1ff",
-        "skyBeam": true
+        "skyBeam": true,
+        "parts": [
+          { "shape": "box", "size": [7.2, 2.0, 7.2], "offset": [0, 1.0, 0], "color": "#263042" },
+          { "shape": "tapered_monolith", "size": [5.4, 30.0, 5.4], "offset": [0, 17.0, 0], "color": "#263042", "emissive": "#38bdf8" },
+          { "shape": "octahedron", "size": [2.4, 3.6, 2.4], "offset": [0, 34.0, 0], "color": "#38bdf8", "emissive": "#38bdf8" }
+        ]
       }
     },
     {
@@ -27,10 +28,12 @@
       "collisionShape": { "kind": "none" },
       "emitterType": "portal_idle",
       "placeholder": {
-        "shape": "torus_arch",
-        "dimensions": [3.2, 4.2, 0.5],
-        "color": "#586878",
-        "emissive": "#52e5ff"
+        "parts": [
+          { "shape": "box", "size": [4.4, 0.5, 1.2], "offset": [0, 0.25, 0], "color": "#10b981" },
+          { "shape": "box", "size": [0.6, 3.2, 0.7], "offset": [-1.7, 1.85, 0], "color": "#10b981", "emissive": "#10b981" },
+          { "shape": "box", "size": [0.6, 3.2, 0.7], "offset": [1.7, 1.85, 0], "color": "#10b981", "emissive": "#10b981" },
+          { "shape": "torus_arch", "size": [3.4, 3.4, 0.6], "offset": [0, 3.4, 0], "color": "#10b981", "emissive": "#34d399" }
+        ]
       }
     },
     {
@@ -43,10 +46,12 @@
       "collisionShape": { "kind": "none" },
       "emitterType": "portal_exit",
       "placeholder": {
-        "shape": "torus_arch",
-        "dimensions": [3.2, 4.2, 0.5],
-        "color": "#6b5a45",
-        "emissive": "#ffaa33"
+        "parts": [
+          { "shape": "box", "size": [4.4, 0.5, 1.2], "offset": [0, 0.25, 0], "color": "#f59e0b" },
+          { "shape": "box", "size": [0.6, 3.2, 0.7], "offset": [-1.7, 1.85, 0], "color": "#f59e0b", "emissive": "#f59e0b" },
+          { "shape": "box", "size": [0.6, 3.2, 0.7], "offset": [1.7, 1.85, 0], "color": "#f59e0b", "emissive": "#f59e0b" },
+          { "shape": "torus_arch", "size": [3.4, 3.4, 0.6], "offset": [0, 3.4, 0], "color": "#f59e0b", "emissive": "#fbbf24" }
+        ]
       }
     },
     {
@@ -59,10 +64,13 @@
       "collisionShape": { "kind": "cylinder", "radius": 1.1, "height": 2.2 },
       "emitterType": "cradle_hum",
       "placeholder": {
-        "shape": "cylinder",
-        "dimensions": [1.1, 2.2, 1.1],
-        "color": "#7b5e3b",
-        "emissive": "#66d9ff"
+        "parts": [
+          { "shape": "cylinder", "size": [1.15, 0.4, 1.15], "offset": [0, 0.2, 0], "color": "#a21caf" },
+          { "shape": "cylinder", "size": [0.65, 1.1, 0.65], "offset": [0, 0.95, 0], "color": "#d946ef" },
+          { "shape": "box", "size": [0.22, 0.7, 0.25], "offset": [-0.55, 1.65, 0], "rotation": [0, 0, 0.25], "color": "#d946ef", "emissive": "#f0abfc" },
+          { "shape": "box", "size": [0.22, 0.7, 0.25], "offset": [0.55, 1.65, 0], "rotation": [0, 0, -0.25], "color": "#d946ef", "emissive": "#f0abfc" },
+          { "shape": "box", "size": [1.6, 0.28, 0.28], "offset": [0, 1.9, 0], "rotation": [0, 0.3, 0.15], "color": "#f0abfc", "emissive": "#f0abfc" }
+        ]
       }
     },
     {
@@ -75,9 +83,14 @@
       "collisionShape": { "kind": "box", "width": 4.0, "height": 1.8, "depth": 0.6 },
       "emitterType": "none",
       "placeholder": {
-        "shape": "box",
-        "dimensions": [4.0, 1.8, 0.6],
-        "color": "#524638"
+        "parts": [
+          { "shape": "box", "size": [0.22, 1.9, 0.24], "offset": [-1.7, 0.95, 0], "color": "#5c432d" },
+          { "shape": "box", "size": [0.22, 1.9, 0.24], "offset": [0, 0.95, 0], "color": "#5c432d" },
+          { "shape": "box", "size": [0.22, 1.9, 0.24], "offset": [1.7, 0.95, 0], "color": "#5c432d" },
+          { "shape": "box", "size": [4.0, 0.42, 0.18], "offset": [0, 0.35, 0.08], "color": "#7a5b3e" },
+          { "shape": "box", "size": [4.0, 0.42, 0.18], "offset": [0, 0.9, 0.08], "color": "#6e523a" },
+          { "shape": "box", "size": [4.0, 0.42, 0.18], "offset": [0, 1.45, 0.08], "color": "#876647" }
+        ]
       }
     },
     {
@@ -90,9 +103,13 @@
       "collisionShape": { "kind": "box", "width": 2.2, "height": 0.9, "depth": 0.8 },
       "emitterType": "none",
       "placeholder": {
-        "shape": "box",
-        "dimensions": [2.2, 0.9, 0.8],
-        "color": "#857458"
+        "parts": [
+          { "shape": "box", "size": [0.95, 0.3, 0.65], "offset": [-0.55, 0.15, 0], "color": "#b4a178" },
+          { "shape": "box", "size": [0.95, 0.3, 0.65], "offset": [0.55, 0.15, 0.03], "color": "#a8956d" },
+          { "shape": "box", "size": [0.9, 0.28, 0.6], "offset": [-0.3, 0.44, -0.02], "color": "#bca980" },
+          { "shape": "box", "size": [0.9, 0.28, 0.6], "offset": [0.48, 0.44, 0.02], "color": "#a39069" },
+          { "shape": "box", "size": [0.85, 0.26, 0.56], "offset": [0.05, 0.71, 0], "color": "#b4a178" }
+        ]
       }
     },
     {
@@ -105,9 +122,14 @@
       "collisionShape": { "kind": "none" },
       "emitterType": "none",
       "placeholder": {
-        "shape": "cylinder",
-        "dimensions": [0.55, 2.6, 0.55],
-        "color": "#4f5459"
+        "parts": [
+          { "shape": "cylinder", "size": [0.08, 1.4, 0.08], "offset": [-1.2, 0.68, 0], "rotation": [0.15, 0, -0.18], "color": "#6b442d" },
+          { "shape": "cylinder", "size": [0.08, 1.4, 0.08], "offset": [0, 0.68, 0.12], "rotation": [-0.15, 0, 0.14], "color": "#6b442d" },
+          { "shape": "cylinder", "size": [0.08, 1.4, 0.08], "offset": [1.2, 0.68, -0.08], "rotation": [0.12, 0, 0.2], "color": "#6b442d" },
+          { "shape": "box", "size": [1.3, 0.06, 0.06], "offset": [-0.6, 0.55, 0.05], "rotation": [0, 0.1, 0.4], "color": "#8c4a2b" },
+          { "shape": "box", "size": [1.3, 0.06, 0.06], "offset": [0.6, 0.65, 0.02], "rotation": [0, -0.1, -0.38], "color": "#8c4a2b" },
+          { "shape": "box", "size": [2.5, 0.05, 0.05], "offset": [0, 0.95, 0.02], "rotation": [0.1, 0.08, -0.08], "color": "#7a4429" }
+        ]
       }
     },
     {
@@ -120,9 +142,12 @@
       "collisionShape": { "kind": "none" },
       "emitterType": "none",
       "placeholder": {
-        "shape": "cylinder",
-        "dimensions": [0.18, 0.55, 0.18],
-        "color": "#9a7c3e"
+        "parts": [
+          { "shape": "cylinder", "size": [0.12, 0.48, 0.12], "offset": [-0.22, 0.24, 0.1], "color": "#a8833e" },
+          { "shape": "cylinder", "size": [0.12, 0.44, 0.12], "offset": [0.18, 0.22, -0.12], "rotation": [0.2, 0, 0.1], "color": "#8c682e" },
+          { "shape": "cylinder", "size": [0.11, 0.46, 0.11], "offset": [0.05, 0.11, 0.28], "rotation": [1.45, 0.4, 0], "color": "#9c7636" },
+          { "shape": "cylinder", "size": [0.11, 0.42, 0.11], "offset": [-0.32, 0.11, -0.2], "rotation": [1.48, -0.5, 0], "color": "#8c5230" }
+        ]
       }
     },
     {
@@ -135,9 +160,10 @@
       "collisionShape": { "kind": "box", "width": 2.4, "height": 1.6, "depth": 1.8 },
       "emitterType": "none",
       "placeholder": {
-        "shape": "box",
-        "dimensions": [2.4, 1.6, 1.8],
-        "color": "#64696e"
+        "parts": [
+          { "shape": "box", "size": [1.8, 1.35, 1.4], "offset": [-0.25, 0.67, 0], "color": "#cfc9bc" },
+          { "shape": "box", "size": [1.1, 0.75, 1.0], "offset": [0.75, 0.36, 0.45], "rotation": [0.18, 0.4, -0.25], "color": "#b8b2a6" }
+        ]
       }
     },
     {
@@ -150,9 +176,11 @@
       "collisionShape": { "kind": "cylinder", "radius": 0.75, "height": 5.5 },
       "emitterType": "none",
       "placeholder": {
-        "shape": "cylinder",
-        "dimensions": [0.75, 5.5, 0.75],
-        "color": "#5b6168"
+        "parts": [
+          { "shape": "box", "size": [1.8, 0.55, 1.8], "offset": [0, 0.27, 0], "color": "#b8b2a6" },
+          { "shape": "cylinder", "size": [0.62, 4.3, 0.62], "offset": [0, 2.7, 0], "color": "#cfc9bc" },
+          { "shape": "box", "size": [1.7, 0.5, 1.7], "offset": [0, 5.1, 0], "color": "#beb8aa" }
+        ]
       }
     },
     {
@@ -165,10 +193,13 @@
       "collisionShape": { "kind": "cylinder", "radius": 0.7, "height": 3.2 },
       "emitterType": "arc_spark",
       "placeholder": {
-        "shape": "cylinder",
-        "dimensions": [0.7, 3.2, 0.7],
-        "color": "#9e5c34",
-        "emissive": "#4fd1ff"
+        "parts": [
+          { "shape": "cylinder", "size": [0.5, 2.8, 0.5], "offset": [0, 1.4, 0], "color": "#7c4728" },
+          { "shape": "cylinder", "size": [0.76, 0.26, 0.76], "offset": [0, 0.85, 0], "color": "#c27240" },
+          { "shape": "cylinder", "size": [0.76, 0.26, 0.76], "offset": [0, 1.55, 0], "color": "#c27240" },
+          { "shape": "cylinder", "size": [0.76, 0.26, 0.76], "offset": [0, 2.25, 0], "color": "#c27240" },
+          { "shape": "octahedron", "size": [0.55, 0.65, 0.55], "offset": [0, 3.0, 0], "color": "#4fd1ff", "emissive": "#4fd1ff" }
+        ]
       }
     },
     {
@@ -181,10 +212,12 @@
       "collisionShape": { "kind": "cylinder", "radius": 0.5, "height": 2.0 },
       "emitterType": "arc_hum",
       "placeholder": {
-        "shape": "cylinder",
-        "dimensions": [0.5, 2.0, 0.5],
-        "color": "#48525c",
-        "emissive": "#7ef9ff"
+        "parts": [
+          { "shape": "box", "size": [1.3, 0.28, 0.9], "offset": [0, 0.14, 0], "color": "#9c5632" },
+          { "shape": "cylinder", "size": [0.22, 1.6, 0.22], "offset": [-0.28, 1.05, 0], "color": "#a5f3fc", "emissive": "#7ef9ff" },
+          { "shape": "cylinder", "size": [0.22, 1.35, 0.22], "offset": [0.28, 0.9, 0.08], "rotation": [0.1, 0, -0.18], "color": "#a5f3fc", "emissive": "#7ef9ff" },
+          { "shape": "box", "size": [1.2, 0.18, 0.16], "offset": [0, 1.75, -0.2], "rotation": [0, 0, -0.14], "color": "#c27240" }
+        ]
       }
     },
     {
@@ -197,9 +230,12 @@
       "collisionShape": { "kind": "cylinder", "radius": 0.45, "height": 7.5 },
       "emitterType": "none",
       "placeholder": {
-        "shape": "cone",
-        "dimensions": [1.1, 7.5, 1.1],
-        "color": "#2f2a26"
+        "parts": [
+          { "shape": "cone", "size": [0.55, 7.2, 0.55], "offset": [0, 3.6, 0], "color": "#42352c" },
+          { "shape": "cylinder", "size": [0.14, 2.2, 0.14], "offset": [0.65, 4.3, 0.2], "rotation": [0.2, 0, -0.85], "color": "#382c24" },
+          { "shape": "cylinder", "size": [0.12, 1.9, 0.12], "offset": [-0.6, 5.1, -0.25], "rotation": [-0.25, 0, 0.9], "color": "#382c24" },
+          { "shape": "cylinder", "size": [0.1, 1.5, 0.1], "offset": [0.2, 5.8, -0.5], "rotation": [-0.75, 0, -0.2], "color": "#4a3b31" }
+        ]
       }
     },
     {
@@ -212,10 +248,12 @@
       "collisionShape": { "kind": "box", "width": 9.0, "height": 5.5, "depth": 6.0 },
       "emitterType": "arc_spark",
       "placeholder": {
-        "shape": "box",
-        "dimensions": [9.0, 5.5, 6.0],
-        "color": "#3d4650",
-        "emissive": "#4fd1ff"
+        "parts": [
+          { "shape": "box", "size": [8.4, 2.8, 5.4], "offset": [0, 1.4, 0], "color": "#9c5632" },
+          { "shape": "box", "size": [4.2, 2.2, 3.6], "offset": [-0.8, 3.8, 0.2], "rotation": [0.1, 0.25, -0.15], "color": "#c27240" },
+          { "shape": "cylinder", "size": [0.4, 4.5, 0.4], "offset": [2.2, 3.5, 0], "rotation": [0, 0, -0.95], "color": "#7c4728" },
+          { "shape": "octahedron", "size": [1.1, 1.1, 1.1], "offset": [1.2, 2.6, 2.5], "color": "#4fd1ff", "emissive": "#4fd1ff" }
+        ]
       }
     },
     {
@@ -228,9 +266,11 @@
       "collisionShape": { "kind": "box", "width": 11.0, "height": 5.5, "depth": 2.2 },
       "emitterType": "none",
       "placeholder": {
-        "shape": "box",
-        "dimensions": [11.0, 5.5, 2.2],
-        "color": "#4f463d"
+        "parts": [
+          { "shape": "box", "size": [10.8, 4.2, 2.0], "offset": [0, 2.1, 0], "color": "#6e523a" },
+          { "shape": "box", "size": [3.8, 1.5, 1.8], "offset": [-3.0, 4.9, 0], "color": "#8c5230" },
+          { "shape": "box", "size": [1.6, 3.2, 1.4], "offset": [2.4, 1.6, 1.4], "color": "#5c432d" }
+        ]
       }
     },
     {
@@ -243,9 +283,94 @@
       "collisionShape": { "kind": "box", "width": 8.0, "height": 10.5, "depth": 3.0 },
       "emitterType": "none",
       "placeholder": {
-        "shape": "box",
-        "dimensions": [8.0, 10.5, 3.0],
-        "color": "#555b62"
+        "parts": [
+          { "shape": "box", "size": [2.4, 8.2, 2.6], "offset": [-2.7, 4.1, 0], "color": "#beb8aa" },
+          { "shape": "box", "size": [2.4, 8.2, 2.6], "offset": [2.7, 4.1, 0], "color": "#beb8aa" },
+          { "shape": "box", "size": [8.4, 2.2, 2.9], "offset": [0, 9.3, 0], "color": "#cfc9bc" }
+        ]
+      }
+    },
+    {
+      "id": "poi_shattered_trench_redoubt",
+      "file": null,
+      "era": "WW1",
+      "type": "poi_landmark",
+      "biome": "all",
+      "sizeRange": [1.0, 1.0],
+      "collisionShape": { "kind": "none" },
+      "emitterType": "none",
+      "placeholder": {
+        "parts": [
+          { "shape": "box", "size": [10.0, 3.2, 1.4], "offset": [0, 1.6, -6.5], "color": "#6e523a" },
+          { "shape": "box", "size": [10.0, 3.2, 1.4], "offset": [0, 1.6, 6.5], "color": "#6e523a" },
+          { "shape": "box", "size": [1.4, 3.2, 10.0], "offset": [-6.5, 1.6, 0], "color": "#8c5230" },
+          { "shape": "box", "size": [1.4, 3.2, 10.0], "offset": [6.5, 1.6, 0], "color": "#8c5230" },
+          { "shape": "cylinder", "size": [0.22, 22.0, 0.22], "offset": [-2.8, 11.0, -2.5], "color": "#5c432d" },
+          { "shape": "box", "size": [4.6, 2.4, 0.18], "offset": [-0.5, 20.4, -2.5], "color": "#9c3d28" },
+          { "shape": "box", "size": [2.4, 12.0, 2.4], "offset": [3.2, 6.0, 2.5], "color": "#7a5b3e" },
+          { "shape": "cylinder", "size": [0.9, 1.4, 0.9], "offset": [3.2, 12.8, 2.5], "rotation": [1.1, 0.4, 0], "color": "#ffd480", "emissive": "#ffd480" }
+        ]
+      }
+    },
+    {
+      "id": "poi_fallen_siege_construct",
+      "file": null,
+      "era": "arc-tech",
+      "type": "poi_landmark",
+      "biome": "all",
+      "sizeRange": [1.0, 1.0],
+      "collisionShape": { "kind": "none" },
+      "emitterType": "none",
+      "placeholder": {
+        "parts": [
+          { "shape": "box", "size": [9.0, 5.5, 11.0], "offset": [0, 3.2, 0], "rotation": [0.25, 0.15, -0.2], "color": "#7c4728" },
+          { "shape": "box", "size": [2.4, 8.5, 2.4], "offset": [-5.2, 3.5, 3.0], "rotation": [0.4, 0, 0.7], "color": "#9c5632" },
+          { "shape": "box", "size": [2.4, 8.5, 2.4], "offset": [5.0, 2.5, -3.5], "rotation": [-0.5, 0, -0.8], "color": "#9c5632" },
+          { "shape": "box", "size": [2.2, 14.0, 2.2], "offset": [4.2, 11.5, 2.5], "rotation": [0.2, 0, -0.35], "color": "#c27240" },
+          { "shape": "octahedron", "size": [1.8, 1.8, 1.8], "offset": [5.6, 17.5, 3.2], "color": "#66d9ff", "emissive": "#66d9ff" }
+        ]
+      }
+    },
+    {
+      "id": "poi_blasted_timber_grove",
+      "file": null,
+      "era": "WW1",
+      "type": "poi_landmark",
+      "biome": "all",
+      "sizeRange": [1.0, 1.0],
+      "collisionShape": { "kind": "none" },
+      "emitterType": "none",
+      "placeholder": {
+        "parts": [
+          { "shape": "box", "size": [2.8, 14.0, 2.8], "offset": [0, 7.0, 0], "color": "#6e523a" },
+          { "shape": "box", "size": [3.8, 2.4, 3.8], "offset": [0, 14.5, 0], "color": "#8c5230" },
+          { "shape": "octahedron", "size": [0.9, 1.1, 0.9], "offset": [0, 16.2, 0], "color": "#ff944d", "emissive": "#ff944d" },
+          { "shape": "cone", "size": [1.0, 18.0, 1.0], "offset": [-6.5, 9.0, -4.0], "rotation": [0.06, 0, -0.05], "color": "#42352c" },
+          { "shape": "cone", "size": [0.9, 16.0, 0.9], "offset": [6.5, 8.0, -4.5], "rotation": [-0.05, 0, 0.08], "color": "#382c24" },
+          { "shape": "cone", "size": [1.1, 19.5, 1.1], "offset": [-5.0, 9.7, 6.0], "rotation": [-0.07, 0, -0.04], "color": "#42352c" },
+          { "shape": "cone", "size": [0.95, 17.0, 0.95], "offset": [5.8, 8.5, 5.5], "rotation": [0.05, 0, 0.06], "color": "#382c24" }
+        ]
+      }
+    },
+    {
+      "id": "poi_relic_relay_emplacement",
+      "file": null,
+      "era": "arc-tech",
+      "type": "poi_landmark",
+      "biome": "all",
+      "sizeRange": [1.0, 1.0],
+      "collisionShape": { "kind": "none" },
+      "emitterType": "none",
+      "placeholder": {
+        "parts": [
+          { "shape": "box", "size": [6.5, 1.4, 6.5], "offset": [0, 0.7, 0], "color": "#7c4728" },
+          { "shape": "cylinder", "size": [0.35, 22.0, 0.35], "offset": [-1.4, 11.0, -1.4], "rotation": [0.07, 0, -0.07], "color": "#9c5632" },
+          { "shape": "cylinder", "size": [0.35, 22.0, 0.35], "offset": [1.4, 11.0, -1.4], "rotation": [0.07, 0, 0.07], "color": "#9c5632" },
+          { "shape": "cylinder", "size": [0.35, 22.0, 0.35], "offset": [-1.4, 11.0, 1.4], "rotation": [-0.07, 0, -0.07], "color": "#9c5632" },
+          { "shape": "cylinder", "size": [0.35, 22.0, 0.35], "offset": [1.4, 11.0, 1.4], "rotation": [-0.07, 0, 0.07], "color": "#9c5632" },
+          { "shape": "cylinder", "size": [3.6, 0.5, 3.6], "offset": [0, 18.5, 0], "rotation": [0.85, 0.4, 0], "color": "#c27240" },
+          { "shape": "octahedron", "size": [1.4, 1.8, 1.4], "offset": [0, 24.5, 0], "color": "#7ef9ff", "emissive": "#7ef9ff" }
+        ]
       }
     }
   ]

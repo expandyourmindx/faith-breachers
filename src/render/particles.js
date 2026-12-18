@@ -123,8 +123,14 @@ export function createParticleSystem({ scene, config }) {
   let currentWorld = null;
   let waterRefHeight = 0;
 
-  function apply(world) {
+  function apply(world, { reviewMode = false } = {}) {
     currentWorld = world;
+    if (reviewMode) {
+      for (const name of Object.keys(pools)) {
+        pools[name].points.visible = false;
+      }
+      return;
+    }
     waterRefHeight = world?.lakes?.length ? world.lakes[0].waterLevel : 0;
 
     const { prefix } = resolveActivePreset(config, world);

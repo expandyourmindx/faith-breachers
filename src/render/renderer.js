@@ -29,6 +29,8 @@ export function createRenderer({ config, container }) {
   let worldHandle = null;
   let currentWorld = null;
   let soloPropGroup = null;
+  let reviewLight = false;
+  const projVec = new THREE.Vector3();
 
   const crosshair = document.createElement('div');
   crosshair.style.cssText =
@@ -38,8 +40,8 @@ export function createRenderer({ config, container }) {
   let flashUntil = 0;
 
   config.onPrefixChange('atmosphere.', () => {
-    atmosphere.apply(currentWorld);
-    particles.apply(currentWorld);
+    atmosphere.apply(currentWorld, { reviewMode: reviewLight });
+    particles.apply(currentWorld, { reviewMode: reviewLight });
     worldHandle?.updateMaterialColors?.();
     worldHandle?.updateWaterAppearance?.();
   });
@@ -122,8 +124,8 @@ export function createRenderer({ config, container }) {
         worldHandle.dispose();
         worldHandle = null;
       }
-      atmosphere.apply(world);
-      particles.apply(world);
+      atmosphere.apply(world, { reviewMode: reviewLight });
+      particles.apply(world, { reviewMode: reviewLight });
       worldHandle = await createWorldGroup(world, propsManifest, config);
       worldHandle.group.visible = soloPropGroup === null;
       scene.add(worldHandle.group);
@@ -147,6 +149,28 @@ export function createRenderer({ config, container }) {
       return {
         calls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
+      };
+    },
+
+    setReviewLight(enabled) {
+      reviewLight = Boolean(enabled);
+      atmosphere.apply(currentWorld, { reviewMode: reviewLight });
+      particles.apply(currentWorld, { reviewMode: reviewLight });
+    },
+
+    getReviewLight() {
+      return reviewLight;
+    },
+
+    projectToScreen(x, y, z) {
+      projVec.set(x, y, z);
+      const dist = camera.position.distanceTo(projVec);
+      projVec.project(camera);
+      if (projVec.z > 1) return null;
+      return {
+        x: (projVec.x * 0.5 + 0.5) * window.innerWidth,
+        y: (-projVec.y * 0.5 + 0.5) * window.innerHeight,
+        dist,
       };
     },
 

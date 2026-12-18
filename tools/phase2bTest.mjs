@@ -62,6 +62,11 @@ const genTimes = [];
 
 const trailWidth = cfg.get('world.battle.trailWidth');
 
+let poiWaterViolations = 0;
+let holdoutWaterViolations = 0;
+let spawnWaterViolations = 0;
+let exitWaterViolations = 0;
+
 for (let i = 1; i <= SEEDS; i++) {
   const seed = 2000 + i * 7919;
   const w = generateWorld({ config: cfg, seed, propsManifest: manifest });
@@ -76,6 +81,10 @@ for (let i = 1; i <= SEEDS; i++) {
   if (ex.visibleFromHoldout) exitVisCount++;
   if (m.rerollCount > 0) rerolledSeeds++;
 
+  if (w.isWater(w.obelisk.pos.x, w.obelisk.pos.z)) holdoutWaterViolations++;
+  if (w.isWater(w.spawn.pos.x, w.spawn.pos.z)) spawnWaterViolations++;
+  if (w.isWater(ex.pos.x, ex.pos.z)) exitWaterViolations++;
+
   if (w.obelisk.distance < 150 || w.obelisk.distance > 300) obOut++;
   if (w.spawn.facingOffsetDeg < 15 || w.spawn.facingOffsetDeg > 40) yawOut++;
   if (w.battle.crossesRoute) battleCrossings++;
@@ -84,6 +93,7 @@ for (let i = 1; i <= SEEDS; i++) {
     poiTotal++;
     if (poi.visible100to150) poiVisTotal++;
     if (!poi.spawnReachable || !poi.obeliskReachable) unreachablePoi++;
+    if (w.isWater(poi.pos.x, poi.pos.z)) poiWaterViolations++;
   }
 
   if (!w.routes.spawnToObelisk.reachable) unreachableMain++;
@@ -134,6 +144,10 @@ check('all 50 seeds spawn->POI & POI->Obelisk reachable', unreachablePoi === 0, 
 check('0 exclusion violations', exclusionViolations === 0, `${exclusionViolations}`);
 check('0 water prop violations', waterViolations === 0, `${waterViolations}`);
 check('0 water budget violations after scarring', waterBudgetViolations === 0, `${waterBudgetViolations}`);
+check('all 50 seeds Obelisk/holdout on land', holdoutWaterViolations === 0, `${holdoutWaterViolations}`);
+check('all 50 seeds spawn on land', spawnWaterViolations === 0, `${spawnWaterViolations}`);
+check('all 50 seeds Exit Portal on land', exitWaterViolations === 0, `${exitWaterViolations}`);
+check('all 50 seeds every POI clearing on land', poiWaterViolations === 0, `${poiWaterViolations}`);
 
 if (failed) {
   console.error(`\n${failed} Phase 2b check(s) failed`);

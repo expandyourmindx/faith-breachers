@@ -24,7 +24,17 @@ function sampleSlopeAt(geo, x, z) {
   return slopes ? slopes[iz * (res + 1) + ix] : 0;
 }
 
-export function measureRingStats(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire) {
+export function measureRingStats(
+  geo,
+  cx,
+  cz,
+  ringRadius,
+  holdoutRadius,
+  maxWalkTan,
+  cliffTan,
+  isMire,
+  arcMireLandShare = 0.62
+) {
   const { worldSize, gridResolution: res, heights, slopes, lakeMask, riverMask } = geo;
   const stride = res + 1;
   const half = worldSize * 0.5;
@@ -99,20 +109,25 @@ export function measureRingStats(geo, cx, cz, ringRadius, holdoutRadius, maxWalk
   }
 
   const waterPct = ringCells > 0 ? waterCells / ringCells : 0;
-  const walkablePct = dryCells > 0 ? dryWalkable / dryCells : 0;
+  const walkableLandPct = dryCells > 0 ? dryWalkable / dryCells : 0;
+  const walkableTotalPct = ringCells > 0 ? dryWalkable / ringCells : 0;
+  const walkablePct = walkableLandPct;
   const holdoutWalkablePct = holdCells > 0 ? holdDryWalkable / holdCells : 0;
   const cliffPct = ringCells > 0 ? cliffCells / ringCells : 0;
   const boundaryCliffPct = boundaryCells > 0 ? boundarySteep / boundaryCells : 0;
   const midBlockedPct = midCells > 0 ? midBlocked / midCells : 0;
 
-  // For Flooded Arc-Mire, water budget is higher; still keep walkablePct excluding water.
-  const targetWaterLo = isMire ? 0.16 : 0.015;
-  const targetWaterHi = isMire ? 0.42 : 0.11;
+  // For Flooded Arc-Mire, water budget is controlled by arcMireRingLandShare.
+  const mireWaterMax = Math.max(0.1, 1 - arcMireLandShare);
+  const targetWaterLo = isMire ? Math.max(0.05, mireWaterMax * 0.42) : 0.015;
+  const targetWaterHi = isMire ? mireWaterMax : 0.11;
 
   return {
     ringCells,
     waterPct,
     walkablePct,
+    walkableLandPct,
+    walkableTotalPct,
     holdoutWalkablePct,
     cliffPct,
     boundaryCliffPct,
@@ -125,8 +140,18 @@ export function measureRingStats(geo, cx, cz, ringRadius, holdoutRadius, maxWalk
   };
 }
 
-function scoreCandidateSite(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire) {
-  const stats = measureRingStats(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire);
+function scoreCandidateSite(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire, arcMireLandShare) {
+  const stats = measureRingStats(
+    geo,
+    cx,
+    cz,
+    ringRadius,
+    holdoutRadius,
+    maxWalkTan,
+    cliffTan,
+    isMire,
+    arcMireLandShare
+  );
   const obH = geo.heightAt(cx, cz);
 
   // Local prominence: compare Obelisk height to 8 points at radius 26u.
@@ -429,6 +454,7 @@ export function selectSiteAndRoutes({ config, rng, geo }) {
   const spawnCandCount = Math.max(4, Math.round(readNum(config, 'world.site.spawnCandidates', 16)));
   const maxRouteSlopeDeg = readNum(config, 'world.site.maxRouteSlopeDeg', 35);
   const maxRerolls = Math.max(1, Math.round(readNum(config, 'world.site.maxRerolls', 8)));
+  const arcMireLandShare = readNum(config, 'world.site.arcMireRingLandShare', 0.62);
 
   const [obMin, obMax] = readRange(config, 'world.obeliskDistanceMin', 'world.obeliskDistanceMax', 150, 300);
   const [offMin, offMax] = readRange(config, 'world.spawnFacingOffsetMin', 'world.spawnFacingOffsetMax', 15, 40);
@@ -476,14 +502,14 @@ export function selectSiteAndRoutes({ config, rng, geo }) {
     if (geo.isWater(cx, cz)) continue;
     if (sampleSlopeAt(geo, cx, cz) > maxWalkTan * 0.85) continue;
     siteCandidates.push(
-      scoreCandidateSite(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire)
+      scoreCandidateSite(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire, arcMireLandShare)
     );
   }
 
   // Fallback to center if all random samples landed in water/cliffs.
   if (siteCandidates.length === 0) {
     siteCandidates.push(
-      scoreCandidateSite(geo, 0, 0, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire)
+      scoreCandidateSite(geo, 0, 0, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire, arcMireLandShare)
     );
   }
 
