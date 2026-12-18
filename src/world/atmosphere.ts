@@ -29,43 +29,43 @@ export const ATMOSPHERE_PRESETS: Record<AtmospherePresetId, AtmospherePreset> = 
     ambientIntensity: 0.75,
     sunLightColor: new THREE.Color('#d2dae0'),
     sunLightIntensity: 1.05,
-    hemiSky: new THREE.Color('#aeb8c2'),
-    hemiGround: new THREE.Color('#2c2220'),
+    hemiSky: new THREE.Color('#c2ccd6'),
+    hemiGround: new THREE.Color('#3b302c'),
     waterColor: new THREE.Color('#232a30'),
     particleColor: new THREE.Color('#c2c8ce'),
-    defaultFogDensity: 0.0085,
+    defaultFogDensity: 0.0072,
   },
   crimson: {
     name: 'Crimson Miasma',
     skyTop: new THREE.Color('#260708'),
-    skyHorizon: new THREE.Color('#8f1c16'),
-    fogColor: new THREE.Color('#6e1511'),
-    sunColor: new THREE.Color('#ff5436'),
-    ambientColor: new THREE.Color('#5a1815'),
-    ambientIntensity: 0.7,
-    sunLightColor: new THREE.Color('#ff6b4a'),
-    sunLightIntensity: 1.35,
-    hemiSky: new THREE.Color('#99241b'),
-    hemiGround: new THREE.Color('#190c0b'),
+    skyHorizon: new THREE.Color('#9e241b'),
+    fogColor: new THREE.Color('#731c17'),
+    sunColor: new THREE.Color('#ff6440'),
+    ambientColor: new THREE.Color('#6e322e'),
+    ambientIntensity: 0.85,
+    sunLightColor: new THREE.Color('#ff9473'),
+    sunLightIntensity: 1.55,
+    hemiSky: new THREE.Color('#b84f44'),
+    hemiGround: new THREE.Color('#291c1a'),
     waterColor: new THREE.Color('#2a0b0a'),
     particleColor: new THREE.Color('#ff6a45'),
-    defaultFogDensity: 0.011,
+    defaultFogDensity: 0.0078,
   },
   beacon: {
     name: 'Beacon Dusk',
     skyTop: new THREE.Color('#090b10'),
-    skyHorizon: new THREE.Color('#8a4318'),
-    fogColor: new THREE.Color('#3c1e12'),
-    sunColor: new THREE.Color('#ffae42'),
-    ambientColor: new THREE.Color('#2e201b'),
-    ambientIntensity: 0.55,
-    sunLightColor: new THREE.Color('#ff9d47'),
-    sunLightIntensity: 1.4,
-    hemiSky: new THREE.Color('#5c331c'),
-    hemiGround: new THREE.Color('#120e0e'),
+    skyHorizon: new THREE.Color('#9e5222'),
+    fogColor: new THREE.Color('#472618'),
+    sunColor: new THREE.Color('#ffba59'),
+    ambientColor: new THREE.Color('#453530'),
+    ambientIntensity: 0.72,
+    sunLightColor: new THREE.Color('#ffb86b'),
+    sunLightIntensity: 1.65,
+    hemiSky: new THREE.Color('#7c523b'),
+    hemiGround: new THREE.Color('#1f1918'),
     waterColor: new THREE.Color('#1a1412'),
     particleColor: new THREE.Color('#ffaa55'),
-    defaultFogDensity: 0.0095,
+    defaultFogDensity: 0.0072,
   },
 };
 
@@ -230,6 +230,7 @@ export class AtmosphereSystem {
   public readonly ambientLight: THREE.AmbientLight;
   public readonly hemiLight: THREE.HemisphereLight;
   public readonly sunLight: THREE.DirectionalLight;
+  public readonly beaconLight: THREE.DirectionalLight;
   public readonly particles: THREE.Points;
   public readonly waterMaterial: THREE.MeshStandardMaterial;
 
@@ -286,12 +287,18 @@ export class AtmosphereSystem {
     this.ambientLight = new THREE.AmbientLight(preset.ambientColor, preset.ambientIntensity);
     scene.add(this.ambientLight);
 
-    this.hemiLight = new THREE.HemisphereLight(preset.hemiSky, preset.hemiGround, 0.65);
+    this.hemiLight = new THREE.HemisphereLight(preset.hemiSky, preset.hemiGround, 0.92);
     scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight(preset.sunLightColor, preset.sunLightIntensity);
     this.sunLight.position.set(110, 65, -150);
     scene.add(this.sunLight);
+
+    // Wide moody key light radiated by the Obelisk's sky-piercing pillar of light
+    // Gives dramatic rim/directional contrast across trenches, craters, ridges, and cover walls
+    this.beaconLight = new THREE.DirectionalLight(new THREE.Color('#ffaa66'), 1.35);
+    this.beaconLight.position.set(60, 140, -60);
+    scene.add(this.beaconLight);
 
     // Reflective dark water material
     this.waterMaterial = new THREE.MeshStandardMaterial({
@@ -353,6 +360,8 @@ export class AtmosphereSystem {
   public setBeaconTarget(worldX: number, worldY: number, worldZ: number, cameraPos: THREE.Vector3): void {
     const dir = this.skyMaterial.uniforms.uBeaconDir.value as THREE.Vector3;
     dir.set(worldX - cameraPos.x, worldY - cameraPos.y, worldZ - cameraPos.z).normalize();
+    // Anchor the wide terrain-grazing beacon key light above the obelisk
+    this.beaconLight.position.set(worldX, 155, worldZ);
   }
 
   public update(dt: number, elapsed: number, cameraPos: THREE.Vector3): void {

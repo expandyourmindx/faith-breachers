@@ -145,9 +145,9 @@ export function createSharedPropAssets(): SharedPropAssets {
   return {
     grassGeo: createRedGrassGeometry(),
     grassMat: new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#6b1815'),
+      color: new THREE.Color('#962820'),
       roughness: 0.9,
-      metalness: 0.05,
+      metalness: 0.04,
     }),
     deadTreeGeo: createDeadTreeGeometry(),
     deadTreeMat: new THREE.MeshStandardMaterial({
@@ -174,8 +174,8 @@ export function createSharedPropAssets(): SharedPropAssets {
       roughness: 0.95,
     }),
     stoneMat: new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#2b2726'),
-      roughness: 0.92,
+      color: new THREE.Color('#474240'),
+      roughness: 0.9,
       metalness: 0.08,
       flatShading: true,
     }),

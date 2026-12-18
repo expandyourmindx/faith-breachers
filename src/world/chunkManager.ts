@@ -10,13 +10,14 @@ const CHUNK_MIN = -3; // -192m..+192m (384m x 384m total, 6x6 = 36 chunks)
 const CHUNK_MAX = 2;
 const LANDMARK_CELL = 135;
 
-const COLOR_TUNDRA = new THREE.Color('#5c1814');
-const COLOR_BURNED = new THREE.Color('#3b3938');
-const COLOR_SPIKES = new THREE.Color('#2d3036');
-const COLOR_TRENCHES = new THREE.Color('#29221d');
-const COLOR_MUD_WET = new THREE.Color('#141110');
-const COLOR_ASH_CHAR = new THREE.Color('#181717');
-const COLOR_PATH = new THREE.Color('#5a4e46');
+const COLOR_TUNDRA = new THREE.Color('#872d25');
+const COLOR_BURNED = new THREE.Color('#66615c');
+const COLOR_SPIKES = new THREE.Color('#535a66');
+const COLOR_TRENCHES = new THREE.Color('#524235');
+const COLOR_MUD_WET = new THREE.Color('#1c1714');
+const COLOR_ASH_CHAR = new THREE.Color('#232120');
+const COLOR_PATH = new THREE.Color('#9c8977');
+const COLOR_RIDGE_HIGHLIGHT = new THREE.Color('#c2b6aa');
 
 interface ChunkData {
   key: string;
@@ -161,7 +162,13 @@ export class ChunkManager {
           COLOR_TRENCHES.b * s.biomes.trenches
       );
 
-      // Darken wet riverbeds, trenches, and craters
+      // Subtle elevation shading so ridges, plateaus, and valleys read clearly
+      const elevBoost = Math.max(0, Math.min(1, (s.height - params.waterLevel) / 22.0));
+      if (elevBoost > 0.1) {
+        tmpColor.lerp(COLOR_RIDGE_HIGHLIGHT, elevBoost * 0.24);
+      }
+
+      // Darken wet riverbeds, trenches, and craters for strong figure-ground contrast
       if (s.riverFactor > 0.05) {
         tmpColor.lerp(COLOR_MUD_WET, Math.min(1, s.riverFactor * 0.85));
       }
@@ -169,10 +176,10 @@ export class ChunkManager {
         tmpColor.lerp(COLOR_MUD_WET, Math.min(1, s.trenchFactor * 0.8));
       }
       if (s.craterFactor > 0.05) {
-        tmpColor.lerp(COLOR_ASH_CHAR, Math.min(1, s.craterFactor * 0.75));
+        tmpColor.lerp(COLOR_ASH_CHAR, Math.min(1, s.craterFactor * 0.72));
       }
       if (s.pathFactor > 0.05 && s.riverFactor < 0.35) {
-        tmpColor.lerp(COLOR_PATH, Math.min(1, s.pathFactor * 0.88));
+        tmpColor.lerp(COLOR_PATH, Math.min(1, s.pathFactor * 0.9));
       }
 
       colors[i * 3] = tmpColor.r;
