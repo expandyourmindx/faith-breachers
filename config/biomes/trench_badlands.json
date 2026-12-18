@@ -31,7 +31,7 @@
     },
     "waterBudgetMin": {
       "value": 0.03,
-      "min": 0.0,
+      "min": 0,
       "max": 0.5,
       "step": 0.01,
       "description": "Minimum target water fraction for this biome.",
@@ -52,44 +52,1083 @@
       "step": 0.01,
       "description": "Target minimum land share inside the playable ring.",
       "apply": "regen"
+    },
+    "upliftModel": {
+      "value": "trench_cuestas",
+      "options": [
+        "basalt_mesas",
+        "trench_cuestas",
+        "impact_caldera",
+        "arc_mire_basin"
+      ],
+      "description": "Macro uplift landform recipe.",
+      "apply": "regen"
+    },
+    "strataProfile": {
+      "value": "soft_sedimentary",
+      "options": [
+        "caprock_alternating",
+        "soft_sedimentary",
+        "fractured_rim",
+        "alluvial_silt"
+      ],
+      "description": "Rock strata hardness profile.",
+      "apply": "regen"
+    },
+    "useGlobalWaterTable": {
+      "value": false,
+      "description": "Flood low-lying terrain below a basin water table.",
+      "apply": "regen"
+    },
+    "ringWaterMin": {
+      "value": 0.015,
+      "min": 0,
+      "max": 0.4,
+      "step": 0.005,
+      "description": "Minimum desired water fraction inside playable ring.",
+      "apply": "regen"
+    },
+    "trenchDepthScale": {
+      "value": 1.15,
+      "min": 0.3,
+      "max": 2,
+      "step": 0.05,
+      "description": "Multiplier for battlefront trench cut depth.",
+      "apply": "regen"
     }
   },
   "heroLandforms": {
-    "spireHeightScale": { "value": 1.0, "min": 0.4, "max": 2.5, "step": 0.05, "description": "Placeholder landform scale.", "apply": "regen" },
-    "spireSharpness": { "value": 1.0, "min": 0.4, "max": 2.5, "step": 0.05, "description": "Placeholder landform sharpness.", "apply": "regen" },
-    "spireLean": { "value": 1.0, "min": 0.0, "max": 2.0, "step": 0.05, "description": "Placeholder landform lean.", "apply": "regen" }
+    "spireHeightScale": {
+      "value": 1,
+      "min": 0.4,
+      "max": 2.5,
+      "step": 0.05,
+      "description": "Placeholder landform scale.",
+      "apply": "regen"
+    },
+    "spireSharpness": {
+      "value": 1,
+      "min": 0.4,
+      "max": 2.5,
+      "step": 0.05,
+      "description": "Placeholder landform sharpness.",
+      "apply": "regen"
+    },
+    "spireLean": {
+      "value": 1,
+      "min": 0,
+      "max": 2,
+      "step": 0.05,
+      "description": "Placeholder landform lean.",
+      "apply": "regen"
+    },
+    "enabled": {
+      "value": false,
+      "description": "Enable procedural mesh hero landforms for this biome.",
+      "apply": "regen"
+    }
   },
   "materials": {
-    "bedrockColor": { "value": "#6c6258", "description": "Exposed bedrock color.", "apply": "live" },
-    "screeColor": { "value": "#5d554d", "description": "Talus scree color.", "apply": "live" },
-    "sedimentColor": { "value": "#7d6045", "description": "Sediment color.", "apply": "live" },
-    "gravelColor": { "value": "#767168", "description": "Gravel color.", "apply": "live" },
-    "sandColor": { "value": "#cbb07a", "description": "Sand color.", "apply": "live" },
-    "mudColor": { "value": "#3b3126", "description": "Mud color.", "apply": "live" },
-    "soilColor": { "value": "#606443", "description": "Soil color.", "apply": "live" }
+    "bedrockColor": {
+      "value": "#6c6258",
+      "description": "Exposed bedrock color.",
+      "apply": "live"
+    },
+    "screeColor": {
+      "value": "#5d554d",
+      "description": "Talus scree color.",
+      "apply": "live"
+    },
+    "sedimentColor": {
+      "value": "#7d6045",
+      "description": "Sediment color.",
+      "apply": "live"
+    },
+    "gravelColor": {
+      "value": "#767168",
+      "description": "Gravel color.",
+      "apply": "live"
+    },
+    "sandColor": {
+      "value": "#cbb07a",
+      "description": "Sand color.",
+      "apply": "live"
+    },
+    "mudColor": {
+      "value": "#3b3126",
+      "description": "Mud color.",
+      "apply": "live"
+    },
+    "soilColor": {
+      "value": "#606443",
+      "description": "Soil color.",
+      "apply": "live"
+    },
+    "mudWeightScale": {
+      "value": 1.15,
+      "min": 0.1,
+      "max": 4,
+      "step": 0.05,
+      "description": "Mud material weight multiplier.",
+      "apply": "regen"
+    },
+    "sandWeightScale": {
+      "value": 0.7,
+      "min": 0,
+      "max": 2,
+      "step": 0.05,
+      "description": "Sand material weight multiplier.",
+      "apply": "regen"
+    },
+    "sandSlopeScale": {
+      "value": 0.8,
+      "min": 0,
+      "max": 2,
+      "step": 0.05,
+      "description": "Slope contribution to sand material.",
+      "apply": "regen"
+    },
+    "soilWeightScale": {
+      "value": 0.28,
+      "min": 0,
+      "max": 1,
+      "step": 0.02,
+      "description": "Soil material weight multiplier.",
+      "apply": "regen"
+    }
   },
   "vegetation": {
-    "densityScale": { "value": 1.0, "min": 0.0, "max": 2.5, "step": 0.1, "description": "Vegetation density multiplier.", "apply": "regen" }
+    "densityScale": {
+      "value": 1,
+      "min": 0,
+      "max": 2.5,
+      "step": 0.1,
+      "description": "Vegetation density multiplier.",
+      "apply": "regen"
+    }
   },
   "propKit": {
-    "includeAncient": { "value": true, "description": "Allow ancient ruin props.", "apply": "regen" },
-    "includeWW1": { "value": true, "description": "Allow WW1 trench props.", "apply": "regen" },
-    "includeArcTech": { "value": true, "description": "Allow arc-tech wreckage props.", "apply": "regen" }
+    "includeAncient": {
+      "value": true,
+      "description": "Allow ancient ruin props.",
+      "apply": "regen"
+    },
+    "includeWW1": {
+      "value": true,
+      "description": "Allow WW1 trench props.",
+      "apply": "regen"
+    },
+    "includeArcTech": {
+      "value": true,
+      "description": "Allow arc-tech wreckage props.",
+      "apply": "regen"
+    },
+    "allowedPropIds": {
+      "value": "obelisk,entry_portal,exit_portal,armament_cradle,trench_wall,sandbags,barbed_wire,shell_casings,ancient_stone_block,ancient_pillar,arc_coil,arc_tube,burned_tree,wrecked_hulk,broken_bastion_wall,megalith_arch,poi_shattered_trench_redoubt,poi_fallen_siege_construct,poi_blasted_timber_grove,poi_relic_relay_emplacement",
+      "description": "Comma-separated list of allowed props.json IDs for this biome.",
+      "apply": "regen"
+    }
   },
   "vignettes": {
-    "enabled": { "value": true, "description": "Enable authored vignette templates.", "apply": "regen" }
+    "enabled": {
+      "value": true,
+      "description": "Enable authored vignette templates.",
+      "apply": "regen"
+    }
   },
   "atmosphere": {
     "preset": {
       "value": "trench_badlands",
-      "options": ["trench_badlands", "impact_caldera", "flooded_arc_mire", "shattered_basalt_spires"],
+      "options": [
+        "trench_badlands",
+        "impact_caldera",
+        "flooded_arc_mire",
+        "shattered_basalt_spires"
+      ],
       "description": "Atmosphere preset key used by this biome.",
       "apply": "regen"
+    },
+    "variant0": {
+      "sky": {
+        "horizonColor": {
+          "value": "#4a3525",
+          "description": "Sky horizon color (synced with fog color).",
+          "apply": "live"
+        },
+        "middleColor": {
+          "value": "#2d2424",
+          "description": "Sky middle band color.",
+          "apply": "live"
+        },
+        "topColor": {
+          "value": "#141720",
+          "description": "Sky zenith color.",
+          "apply": "live"
+        },
+        "sunElevDeg": {
+          "value": 12,
+          "min": -10,
+          "max": 80,
+          "step": 1,
+          "description": "Sun or moon elevation angle in degrees.",
+          "apply": "live"
+        },
+        "sunAzimDeg": {
+          "value": -35,
+          "min": -180,
+          "max": 180,
+          "step": 5,
+          "description": "Sun or moon azimuth angle in degrees.",
+          "apply": "live"
+        },
+        "sunSize": {
+          "value": 22,
+          "min": 4,
+          "max": 45,
+          "step": 1,
+          "description": "Angular size of the sun or moon disc.",
+          "apply": "live"
+        },
+        "sunColor": {
+          "value": "#ffaa66",
+          "description": "Sun or moon disc color.",
+          "apply": "live"
+        },
+        "sunGlow": {
+          "value": 0.9,
+          "min": 0,
+          "max": 2,
+          "step": 0.05,
+          "description": "Halo glow intensity around the sun/moon.",
+          "apply": "live"
+        },
+        "cloudDensity": {
+          "value": 0.55,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "description": "Cloud layer opacity/density.",
+          "apply": "live"
+        },
+        "cloudMode": {
+          "value": "chunky",
+          "options": [
+            "shader",
+            "chunky",
+            "slabs"
+          ],
+          "description": "Cloud rendering mode: sky dome shader bands, chunky PS1 meshes, or flat slabs.",
+          "apply": "live"
+        },
+        "cloudColor": {
+          "value": "#5c463a",
+          "description": "Cloud layer tint color.",
+          "apply": "live"
+        },
+        "cloudHeight": {
+          "value": 160,
+          "min": 80,
+          "max": 320,
+          "step": 10,
+          "description": "Cloud layer altitude in units.",
+          "apply": "live"
+        },
+        "cloudDriftSpeed": {
+          "value": 6,
+          "min": 0,
+          "max": 25,
+          "step": 0.5,
+          "description": "Cloud horizontal drift speed.",
+          "apply": "live"
+        },
+        "starsEnabled": {
+          "value": false,
+          "description": "Show star field in the upper sky.",
+          "apply": "live"
+        },
+        "starBrightness": {
+          "value": 0.2,
+          "min": 0,
+          "max": 1.5,
+          "step": 0.05,
+          "description": "Star field brightness.",
+          "apply": "live"
+        }
+      },
+      "flashes": {
+        "enabled": {
+          "value": true,
+          "description": "Enable distant horizon artillery/arc flashes.",
+          "apply": "live"
+        },
+        "frequency": {
+          "value": 0.55,
+          "min": 0.05,
+          "max": 2,
+          "step": 0.05,
+          "description": "Average flashes per second on the horizon.",
+          "apply": "live"
+        },
+        "color": {
+          "value": "#ff9944",
+          "description": "Distant horizon flash color.",
+          "apply": "live"
+        },
+        "brightness": {
+          "value": 1.8,
+          "min": 0.2,
+          "max": 4,
+          "step": 0.1,
+          "description": "Distant horizon flash brightness.",
+          "apply": "live"
+        }
+      },
+      "light": {
+        "keyColor": {
+          "value": "#ffbe82",
+          "description": "Dominant directional key light color.",
+          "apply": "live"
+        },
+        "keyIntensity": {
+          "value": 1.5,
+          "min": 0.1,
+          "max": 3,
+          "step": 0.05,
+          "description": "Directional key light intensity.",
+          "apply": "live"
+        },
+        "hemiSkyColor": {
+          "value": "#7d6a62",
+          "description": "Hemisphere sky fill color.",
+          "apply": "live"
+        },
+        "hemiGroundColor": {
+          "value": "#33261d",
+          "description": "Hemisphere ground bounce color.",
+          "apply": "live"
+        },
+        "hemiIntensity": {
+          "value": 0.55,
+          "min": 0.1,
+          "max": 2,
+          "step": 0.05,
+          "description": "Hemisphere light intensity.",
+          "apply": "live"
+        },
+        "exposure": {
+          "value": 1.05,
+          "min": 0.4,
+          "max": 2.2,
+          "step": 0.05,
+          "description": "Renderer tone mapping exposure.",
+          "apply": "live"
+        }
+      },
+      "fog": {
+        "mode": {
+          "value": "exp2",
+          "options": [
+            "exp2",
+            "linear"
+          ],
+          "description": "Fog attenuation model.",
+          "apply": "live"
+        },
+        "density": {
+          "value": 0.0042,
+          "min": 0,
+          "max": 0.04,
+          "step": 0.0005,
+          "description": "Exponential squared fog density.",
+          "apply": "live"
+        },
+        "start": {
+          "value": 60,
+          "min": 10,
+          "max": 300,
+          "step": 10,
+          "description": "Linear fog start distance.",
+          "apply": "live"
+        },
+        "end": {
+          "value": 550,
+          "min": 100,
+          "max": 1200,
+          "step": 20,
+          "description": "Linear fog end distance.",
+          "apply": "live"
+        }
+      },
+      "ground": {
+        "overrideEnabled": {
+          "value": true,
+          "description": "Apply topology-specific ground palette overrides.",
+          "apply": "live"
+        },
+        "tintColor": {
+          "value": "#6b533e",
+          "description": "Overall ground tint color.",
+          "apply": "live"
+        },
+        "tintStrength": {
+          "value": 0.2,
+          "min": 0,
+          "max": 0.8,
+          "step": 0.05,
+          "description": "Blend strength of overall ground tint.",
+          "apply": "live"
+        },
+        "soilColor": {
+          "value": "#5e5a3e",
+          "description": "Override soil color for this preset.",
+          "apply": "live"
+        },
+        "mudColor": {
+          "value": "#382b20",
+          "description": "Override mud color for this preset.",
+          "apply": "live"
+        },
+        "sandColor": {
+          "value": "#bfa16c",
+          "description": "Override sand color for this preset.",
+          "apply": "live"
+        },
+        "bedrockColor": {
+          "value": "#63574c",
+          "description": "Override bedrock base color for this preset.",
+          "apply": "live"
+        }
+      },
+      "water": {
+        "color": {
+          "value": "#2d4a48",
+          "description": "Water surface base color.",
+          "apply": "live"
+        },
+        "opacity": {
+          "value": 0.85,
+          "min": 0.2,
+          "max": 1,
+          "step": 0.02,
+          "description": "Water surface opacity.",
+          "apply": "live"
+        },
+        "skyReflect": {
+          "value": 0.3,
+          "min": 0,
+          "max": 0.9,
+          "step": 0.05,
+          "description": "How much water blends toward sky color.",
+          "apply": "live"
+        }
+      },
+      "particles": {
+        "dustEnabled": {
+          "value": true,
+          "description": "Enable drifting dust particles.",
+          "apply": "live"
+        },
+        "dustCount": {
+          "value": 140,
+          "min": 0,
+          "max": 250,
+          "step": 10,
+          "description": "Dust particle instance count.",
+          "apply": "live"
+        },
+        "dustSize": {
+          "value": 0.18,
+          "min": 0.05,
+          "max": 0.6,
+          "step": 0.02,
+          "description": "Dust particle size.",
+          "apply": "live"
+        },
+        "dustColor": {
+          "value": "#b89f82",
+          "description": "Dust particle color.",
+          "apply": "live"
+        },
+        "dustSpeed": {
+          "value": 3.2,
+          "min": 0.2,
+          "max": 10,
+          "step": 0.2,
+          "description": "Dust drift speed.",
+          "apply": "live"
+        },
+        "ashEnabled": {
+          "value": true,
+          "description": "Enable falling ash particles.",
+          "apply": "live"
+        },
+        "ashCount": {
+          "value": 90,
+          "min": 0,
+          "max": 250,
+          "step": 10,
+          "description": "Ash particle instance count.",
+          "apply": "live"
+        },
+        "ashSize": {
+          "value": 0.14,
+          "min": 0.05,
+          "max": 0.6,
+          "step": 0.02,
+          "description": "Ash particle size.",
+          "apply": "live"
+        },
+        "ashColor": {
+          "value": "#6b6560",
+          "description": "Ash particle color.",
+          "apply": "live"
+        },
+        "ashSpeed": {
+          "value": 1.8,
+          "min": 0.2,
+          "max": 10,
+          "step": 0.2,
+          "description": "Ash fall/drift speed.",
+          "apply": "live"
+        },
+        "embersEnabled": {
+          "value": false,
+          "description": "Enable rising ember particles.",
+          "apply": "live"
+        },
+        "embersCount": {
+          "value": 60,
+          "min": 0,
+          "max": 250,
+          "step": 10,
+          "description": "Ember particle instance count.",
+          "apply": "live"
+        },
+        "embersSize": {
+          "value": 0.12,
+          "min": 0.04,
+          "max": 0.5,
+          "step": 0.02,
+          "description": "Ember particle size.",
+          "apply": "live"
+        },
+        "embersColor": {
+          "value": "#ff7722",
+          "description": "Ember particle color.",
+          "apply": "live"
+        },
+        "embersSpeed": {
+          "value": 2.5,
+          "min": 0.2,
+          "max": 12,
+          "step": 0.2,
+          "description": "Ember rise/drift speed.",
+          "apply": "live"
+        },
+        "mistEnabled": {
+          "value": true,
+          "description": "Enable low mist particles near water.",
+          "apply": "live"
+        },
+        "mistCount": {
+          "value": 70,
+          "min": 0,
+          "max": 200,
+          "step": 10,
+          "description": "Water mist particle instance count.",
+          "apply": "live"
+        },
+        "mistSize": {
+          "value": 1.8,
+          "min": 0.5,
+          "max": 4,
+          "step": 0.1,
+          "description": "Mist puff size.",
+          "apply": "live"
+        },
+        "mistColor": {
+          "value": "#7d7368",
+          "description": "Mist particle color.",
+          "apply": "live"
+        },
+        "mistSpeed": {
+          "value": 0.8,
+          "min": 0.1,
+          "max": 5,
+          "step": 0.1,
+          "description": "Mist drift speed.",
+          "apply": "live"
+        },
+        "dustSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for dust.",
+          "apply": "live"
+        },
+        "ashSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for ash.",
+          "apply": "live"
+        },
+        "embersSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for embers.",
+          "apply": "live"
+        }
+      }
+    },
+    "variant1": {
+      "sky": {
+        "horizonColor": {
+          "value": "#353a3d",
+          "description": "Sky horizon color (synced with fog color).",
+          "apply": "live"
+        },
+        "middleColor": {
+          "value": "#252b30",
+          "description": "Sky middle band color.",
+          "apply": "live"
+        },
+        "topColor": {
+          "value": "#12171c",
+          "description": "Sky zenith color.",
+          "apply": "live"
+        },
+        "sunElevDeg": {
+          "value": 26,
+          "min": -10,
+          "max": 80,
+          "step": 1,
+          "description": "Sun or moon elevation angle in degrees.",
+          "apply": "live"
+        },
+        "sunAzimDeg": {
+          "value": 45,
+          "min": -180,
+          "max": 180,
+          "step": 5,
+          "description": "Sun or moon azimuth angle in degrees.",
+          "apply": "live"
+        },
+        "sunSize": {
+          "value": 14,
+          "min": 4,
+          "max": 45,
+          "step": 1,
+          "description": "Angular size of the sun or moon disc.",
+          "apply": "live"
+        },
+        "sunColor": {
+          "value": "#cbd4d9",
+          "description": "Sun or moon disc color.",
+          "apply": "live"
+        },
+        "sunGlow": {
+          "value": 0.45,
+          "min": 0,
+          "max": 2,
+          "step": 0.05,
+          "description": "Halo glow intensity around the sun/moon.",
+          "apply": "live"
+        },
+        "cloudDensity": {
+          "value": 0.8,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "description": "Cloud layer opacity/density.",
+          "apply": "live"
+        },
+        "cloudMode": {
+          "value": "chunky",
+          "options": [
+            "shader",
+            "chunky",
+            "slabs"
+          ],
+          "description": "Cloud rendering mode: sky dome shader bands, chunky PS1 meshes, or flat slabs.",
+          "apply": "live"
+        },
+        "cloudColor": {
+          "value": "#484f54",
+          "description": "Cloud layer tint color.",
+          "apply": "live"
+        },
+        "cloudHeight": {
+          "value": 140,
+          "min": 80,
+          "max": 320,
+          "step": 10,
+          "description": "Cloud layer altitude in units.",
+          "apply": "live"
+        },
+        "cloudDriftSpeed": {
+          "value": 9,
+          "min": 0,
+          "max": 25,
+          "step": 0.5,
+          "description": "Cloud horizontal drift speed.",
+          "apply": "live"
+        },
+        "starsEnabled": {
+          "value": false,
+          "description": "Show star field in the upper sky.",
+          "apply": "live"
+        },
+        "starBrightness": {
+          "value": 0.1,
+          "min": 0,
+          "max": 1.5,
+          "step": 0.05,
+          "description": "Star field brightness.",
+          "apply": "live"
+        }
+      },
+      "flashes": {
+        "enabled": {
+          "value": true,
+          "description": "Enable distant horizon artillery/arc flashes.",
+          "apply": "live"
+        },
+        "frequency": {
+          "value": 0.35,
+          "min": 0.05,
+          "max": 2,
+          "step": 0.05,
+          "description": "Average flashes per second on the horizon.",
+          "apply": "live"
+        },
+        "color": {
+          "value": "#77ccff",
+          "description": "Distant horizon flash color.",
+          "apply": "live"
+        },
+        "brightness": {
+          "value": 1.5,
+          "min": 0.2,
+          "max": 4,
+          "step": 0.1,
+          "description": "Distant horizon flash brightness.",
+          "apply": "live"
+        }
+      },
+      "light": {
+        "keyColor": {
+          "value": "#d0d9e0",
+          "description": "Dominant directional key light color.",
+          "apply": "live"
+        },
+        "keyIntensity": {
+          "value": 1.25,
+          "min": 0.1,
+          "max": 3,
+          "step": 0.05,
+          "description": "Directional key light intensity.",
+          "apply": "live"
+        },
+        "hemiSkyColor": {
+          "value": "#68747d",
+          "description": "Hemisphere sky fill color.",
+          "apply": "live"
+        },
+        "hemiGroundColor": {
+          "value": "#2b2824",
+          "description": "Hemisphere ground bounce color.",
+          "apply": "live"
+        },
+        "hemiIntensity": {
+          "value": 0.65,
+          "min": 0.1,
+          "max": 2,
+          "step": 0.05,
+          "description": "Hemisphere light intensity.",
+          "apply": "live"
+        },
+        "exposure": {
+          "value": 1,
+          "min": 0.4,
+          "max": 2.2,
+          "step": 0.05,
+          "description": "Renderer tone mapping exposure.",
+          "apply": "live"
+        }
+      },
+      "fog": {
+        "mode": {
+          "value": "exp2",
+          "options": [
+            "exp2",
+            "linear"
+          ],
+          "description": "Fog attenuation model.",
+          "apply": "live"
+        },
+        "density": {
+          "value": 0.0052,
+          "min": 0,
+          "max": 0.04,
+          "step": 0.0005,
+          "description": "Exponential squared fog density.",
+          "apply": "live"
+        },
+        "start": {
+          "value": 50,
+          "min": 10,
+          "max": 300,
+          "step": 10,
+          "description": "Linear fog start distance.",
+          "apply": "live"
+        },
+        "end": {
+          "value": 500,
+          "min": 100,
+          "max": 1200,
+          "step": 20,
+          "description": "Linear fog end distance.",
+          "apply": "live"
+        }
+      },
+      "ground": {
+        "overrideEnabled": {
+          "value": true,
+          "description": "Apply topology-specific ground palette overrides.",
+          "apply": "live"
+        },
+        "tintColor": {
+          "value": "#59554e",
+          "description": "Overall ground tint color.",
+          "apply": "live"
+        },
+        "tintStrength": {
+          "value": 0.15,
+          "min": 0,
+          "max": 0.8,
+          "step": 0.05,
+          "description": "Blend strength of overall ground tint.",
+          "apply": "live"
+        },
+        "soilColor": {
+          "value": "#525440",
+          "description": "Override soil color for this preset.",
+          "apply": "live"
+        },
+        "mudColor": {
+          "value": "#302922",
+          "description": "Override mud color for this preset.",
+          "apply": "live"
+        },
+        "sandColor": {
+          "value": "#ad9973",
+          "description": "Override sand color for this preset.",
+          "apply": "live"
+        },
+        "bedrockColor": {
+          "value": "#595652",
+          "description": "Override bedrock base color for this preset.",
+          "apply": "live"
+        }
+      },
+      "water": {
+        "color": {
+          "value": "#253c47",
+          "description": "Water surface base color.",
+          "apply": "live"
+        },
+        "opacity": {
+          "value": 0.88,
+          "min": 0.2,
+          "max": 1,
+          "step": 0.02,
+          "description": "Water surface opacity.",
+          "apply": "live"
+        },
+        "skyReflect": {
+          "value": 0.35,
+          "min": 0,
+          "max": 0.9,
+          "step": 0.05,
+          "description": "How much water blends toward sky color.",
+          "apply": "live"
+        }
+      },
+      "particles": {
+        "dustEnabled": {
+          "value": true,
+          "description": "Enable drifting dust particles.",
+          "apply": "live"
+        },
+        "dustCount": {
+          "value": 80,
+          "min": 0,
+          "max": 250,
+          "step": 10,
+          "description": "Dust particle instance count.",
+          "apply": "live"
+        },
+        "dustSize": {
+          "value": 0.15,
+          "min": 0.05,
+          "max": 0.6,
+          "step": 0.02,
+          "description": "Dust particle size.",
+          "apply": "live"
+        },
+        "dustColor": {
+          "value": "#8d9499",
+          "description": "Dust particle color.",
+          "apply": "live"
+        },
+        "dustSpeed": {
+          "value": 2.6,
+          "min": 0.2,
+          "max": 10,
+          "step": 0.2,
+          "description": "Dust drift speed.",
+          "apply": "live"
+        },
+        "ashEnabled": {
+          "value": true,
+          "description": "Enable falling ash particles.",
+          "apply": "live"
+        },
+        "ashCount": {
+          "value": 150,
+          "min": 0,
+          "max": 250,
+          "step": 10,
+          "description": "Ash particle instance count.",
+          "apply": "live"
+        },
+        "ashSize": {
+          "value": 0.16,
+          "min": 0.05,
+          "max": 0.6,
+          "step": 0.02,
+          "description": "Ash particle size.",
+          "apply": "live"
+        },
+        "ashColor": {
+          "value": "#4f5254",
+          "description": "Ash particle color.",
+          "apply": "live"
+        },
+        "ashSpeed": {
+          "value": 2.4,
+          "min": 0.2,
+          "max": 10,
+          "step": 0.2,
+          "description": "Ash fall/drift speed.",
+          "apply": "live"
+        },
+        "embersEnabled": {
+          "value": false,
+          "description": "Enable rising ember particles.",
+          "apply": "live"
+        },
+        "embersCount": {
+          "value": 40,
+          "min": 0,
+          "max": 250,
+          "step": 10,
+          "description": "Ember particle instance count.",
+          "apply": "live"
+        },
+        "embersSize": {
+          "value": 0.1,
+          "min": 0.04,
+          "max": 0.5,
+          "step": 0.02,
+          "description": "Ember particle size.",
+          "apply": "live"
+        },
+        "embersColor": {
+          "value": "#ff8833",
+          "description": "Ember particle color.",
+          "apply": "live"
+        },
+        "embersSpeed": {
+          "value": 2,
+          "min": 0.2,
+          "max": 12,
+          "step": 0.2,
+          "description": "Ember rise/drift speed.",
+          "apply": "live"
+        },
+        "mistEnabled": {
+          "value": true,
+          "description": "Enable low mist particles near water.",
+          "apply": "live"
+        },
+        "mistCount": {
+          "value": 90,
+          "min": 0,
+          "max": 200,
+          "step": 10,
+          "description": "Water mist particle instance count.",
+          "apply": "live"
+        },
+        "mistSize": {
+          "value": 2.2,
+          "min": 0.5,
+          "max": 4,
+          "step": 0.1,
+          "description": "Mist puff size.",
+          "apply": "live"
+        },
+        "mistColor": {
+          "value": "#707b82",
+          "description": "Mist particle color.",
+          "apply": "live"
+        },
+        "mistSpeed": {
+          "value": 1,
+          "min": 0.1,
+          "max": 5,
+          "step": 0.1,
+          "description": "Mist drift speed.",
+          "apply": "live"
+        },
+        "dustSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for dust.",
+          "apply": "live"
+        },
+        "ashSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for ash.",
+          "apply": "live"
+        },
+        "embersSoft": {
+          "value": true,
+          "description": "Use soft radial shape instead of square for embers.",
+          "apply": "live"
+        }
+      }
     }
   },
   "ambience": {
-    "windGain": { "value": 0.5, "min": 0.0, "max": 1.5, "step": 0.05, "description": "Placeholder wind gain.", "apply": "live" },
-    "rumbleGain": { "value": 0.4, "min": 0.0, "max": 1.5, "step": 0.05, "description": "Placeholder distant artillery rumble gain.", "apply": "live" },
-    "crackleGain": { "value": 0.1, "min": 0.0, "max": 1.5, "step": 0.05, "description": "Placeholder crackle gain.", "apply": "live" }
+    "windGain": {
+      "value": 0.5,
+      "min": 0,
+      "max": 1.5,
+      "step": 0.05,
+      "description": "Placeholder wind gain.",
+      "apply": "live"
+    },
+    "rumbleGain": {
+      "value": 0.4,
+      "min": 0,
+      "max": 1.5,
+      "step": 0.05,
+      "description": "Placeholder distant artillery rumble gain.",
+      "apply": "live"
+    },
+    "crackleGain": {
+      "value": 0.1,
+      "min": 0,
+      "max": 1.5,
+      "step": 0.05,
+      "description": "Placeholder crackle gain.",
+      "apply": "live"
+    }
   }
 }
