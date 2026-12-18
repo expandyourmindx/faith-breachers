@@ -1,0 +1,193 @@
+{
+  "enabled": {
+    "value": true,
+    "description": "Whether Shattered Basalt Spires can be selected when topology is auto.",
+    "apply": "regen"
+  },
+  "geology": {
+    "variant": {
+      "value": -1,
+      "min": -1,
+      "max": 2,
+      "step": 1,
+      "description": "Layout variant index (0-2), or -1 to pick from seed.",
+      "apply": "regen"
+    },
+    "reliefScale": {
+      "value": 42,
+      "min": 15,
+      "max": 80,
+      "step": 1,
+      "description": "Vertical relief scale in units for uplift.",
+      "apply": "regen"
+    },
+    "backdropHeight": {
+      "value": 54,
+      "min": 15,
+      "max": 100,
+      "step": 2,
+      "description": "Maximum backdrop mountain height in units.",
+      "apply": "regen"
+    },
+    "waterBudgetMin": {
+      "value": 0.03,
+      "min": 0.0,
+      "max": 0.5,
+      "step": 0.01,
+      "description": "Minimum target water fraction for this biome.",
+      "apply": "regen"
+    },
+    "waterBudgetMax": {
+      "value": 0.08,
+      "min": 0.01,
+      "max": 0.6,
+      "step": 0.01,
+      "description": "Maximum target water fraction for this biome.",
+      "apply": "regen"
+    },
+    "ringLandShare": {
+      "value": 0.89,
+      "min": 0.15,
+      "max": 0.98,
+      "step": 0.01,
+      "description": "Target minimum land share inside the playable ring.",
+      "apply": "regen"
+    }
+  },
+  "heroLandforms": {
+    "spireHeightScale": {
+      "value": 1.0,
+      "min": 0.4,
+      "max": 2.5,
+      "step": 0.05,
+      "description": "Exaggeration multiplier for basalt spire heights.",
+      "apply": "regen"
+    },
+    "spireSharpness": {
+      "value": 1.0,
+      "min": 0.4,
+      "max": 2.5,
+      "step": 0.05,
+      "description": "Exaggeration multiplier for spire taper and sharpness.",
+      "apply": "regen"
+    },
+    "spireLean": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 2.0,
+      "step": 0.05,
+      "description": "Exaggeration multiplier for spire lean angle.",
+      "apply": "regen"
+    }
+  },
+  "materials": {
+    "bedrockColor": {
+      "value": "#6c6258",
+      "description": "Exposed basalt bedrock color.",
+      "apply": "live"
+    },
+    "screeColor": {
+      "value": "#5d554d",
+      "description": "Talus scree color.",
+      "apply": "live"
+    },
+    "sedimentColor": {
+      "value": "#7d6045",
+      "description": "Eroded sediment color.",
+      "apply": "live"
+    },
+    "gravelColor": {
+      "value": "#767168",
+      "description": "Channel gravel color.",
+      "apply": "live"
+    },
+    "sandColor": {
+      "value": "#cbb07a",
+      "description": "Shoreline sand/ash color.",
+      "apply": "live"
+    },
+    "mudColor": {
+      "value": "#3b3126",
+      "description": "Wet basin mud color.",
+      "apply": "live"
+    },
+    "soilColor": {
+      "value": "#606443",
+      "description": "Vegetated pocket soil color.",
+      "apply": "live"
+    }
+  },
+  "vegetation": {
+    "densityScale": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 2.5,
+      "step": 0.1,
+      "description": "Vegetation density multiplier for this biome.",
+      "apply": "regen"
+    }
+  },
+  "propKit": {
+    "includeAncient": {
+      "value": true,
+      "description": "Allow ancient ruin props in this biome.",
+      "apply": "regen"
+    },
+    "includeWW1": {
+      "value": true,
+      "description": "Allow WW1 trench props in this biome.",
+      "apply": "regen"
+    },
+    "includeArcTech": {
+      "value": true,
+      "description": "Allow arc-tech wreckage props in this biome.",
+      "apply": "regen"
+    }
+  },
+  "vignettes": {
+    "enabled": {
+      "value": true,
+      "description": "Enable authored vignette templates for this biome.",
+      "apply": "regen"
+    }
+  },
+  "atmosphere": {
+    "preset": {
+      "value": "shattered_basalt_spires",
+      "options": [
+        "shattered_basalt_spires",
+        "trench_badlands",
+        "impact_caldera",
+        "flooded_arc_mire"
+      ],
+      "description": "Atmosphere preset key used by this biome.",
+      "apply": "regen"
+    }
+  },
+  "ambience": {
+    "windGain": {
+      "value": 0.65,
+      "min": 0.0,
+      "max": 1.5,
+      "step": 0.05,
+      "description": "Placeholder gain for wind whistling through basalt spires.",
+      "apply": "live"
+    },
+    "rumbleGain": {
+      "value": 0.45,
+      "min": 0.0,
+      "max": 1.5,
+      "step": 0.05,
+      "description": "Placeholder gain for distant volcanic rumble.",
+      "apply": "live"
+    },
+    "crackleGain": {
+      "value": 0.35,
+      "min": 0.0,
+      "max": 1.5,
+      "step": 0.05,
+      "description": "Placeholder gain for ember fissure crackle.",
+      "apply": "live"
+    }
+  }
+}

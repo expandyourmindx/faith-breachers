@@ -1,0 +1,95 @@
+{
+  "enabled": {
+    "value": false,
+    "description": "Whether Flooded Arc-Mire can be selected when topology is auto (parked for demo).",
+    "apply": "regen"
+  },
+  "geology": {
+    "variant": {
+      "value": -1,
+      "min": -1,
+      "max": 2,
+      "step": 1,
+      "description": "Layout variant index (0-2), or -1 to pick from seed.",
+      "apply": "regen"
+    },
+    "reliefScale": {
+      "value": 42,
+      "min": 15,
+      "max": 80,
+      "step": 1,
+      "description": "Vertical relief scale in units for uplift.",
+      "apply": "regen"
+    },
+    "backdropHeight": {
+      "value": 54,
+      "min": 15,
+      "max": 100,
+      "step": 2,
+      "description": "Maximum backdrop mountain height in units.",
+      "apply": "regen"
+    },
+    "waterBudgetMin": {
+      "value": 0.24,
+      "min": 0.0,
+      "max": 0.5,
+      "step": 0.01,
+      "description": "Minimum target water fraction for this biome.",
+      "apply": "regen"
+    },
+    "waterBudgetMax": {
+      "value": 0.38,
+      "min": 0.01,
+      "max": 0.6,
+      "step": 0.01,
+      "description": "Maximum target water fraction for this biome.",
+      "apply": "regen"
+    },
+    "ringLandShare": {
+      "value": 0.62,
+      "min": 0.15,
+      "max": 0.98,
+      "step": 0.01,
+      "description": "Target minimum land share inside the playable ring.",
+      "apply": "regen"
+    }
+  },
+  "heroLandforms": {
+    "spireHeightScale": { "value": 1.0, "min": 0.4, "max": 2.5, "step": 0.05, "description": "Placeholder landform scale.", "apply": "regen" },
+    "spireSharpness": { "value": 1.0, "min": 0.4, "max": 2.5, "step": 0.05, "description": "Placeholder landform sharpness.", "apply": "regen" },
+    "spireLean": { "value": 1.0, "min": 0.0, "max": 2.0, "step": 0.05, "description": "Placeholder landform lean.", "apply": "regen" }
+  },
+  "materials": {
+    "bedrockColor": { "value": "#6c6258", "description": "Exposed bedrock color.", "apply": "live" },
+    "screeColor": { "value": "#5d554d", "description": "Talus scree color.", "apply": "live" },
+    "sedimentColor": { "value": "#7d6045", "description": "Sediment color.", "apply": "live" },
+    "gravelColor": { "value": "#767168", "description": "Gravel color.", "apply": "live" },
+    "sandColor": { "value": "#cbb07a", "description": "Sand color.", "apply": "live" },
+    "mudColor": { "value": "#3b3126", "description": "Mud color.", "apply": "live" },
+    "soilColor": { "value": "#606443", "description": "Soil color.", "apply": "live" }
+  },
+  "vegetation": {
+    "densityScale": { "value": 1.0, "min": 0.0, "max": 2.5, "step": 0.1, "description": "Vegetation density multiplier.", "apply": "regen" }
+  },
+  "propKit": {
+    "includeAncient": { "value": true, "description": "Allow ancient ruin props.", "apply": "regen" },
+    "includeWW1": { "value": true, "description": "Allow WW1 trench props.", "apply": "regen" },
+    "includeArcTech": { "value": true, "description": "Allow arc-tech wreckage props.", "apply": "regen" }
+  },
+  "vignettes": {
+    "enabled": { "value": true, "description": "Enable authored vignette templates.", "apply": "regen" }
+  },
+  "atmosphere": {
+    "preset": {
+      "value": "flooded_arc_mire",
+      "options": ["flooded_arc_mire", "trench_badlands", "impact_caldera", "shattered_basalt_spires"],
+      "description": "Atmosphere preset key used by this biome.",
+      "apply": "regen"
+    }
+  },
+  "ambience": {
+    "windGain": { "value": 0.45, "min": 0.0, "max": 1.5, "step": 0.05, "description": "Placeholder wind gain.", "apply": "live" },
+    "rumbleGain": { "value": 0.25, "min": 0.0, "max": 1.5, "step": 0.05, "description": "Placeholder rumble gain.", "apply": "live" },
+    "crackleGain": { "value": 0.4, "min": 0.0, "max": 1.5, "step": 0.05, "description": "Placeholder arc-water crackle gain.", "apply": "live" }
+  }
+}
