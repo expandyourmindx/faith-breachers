@@ -2,9 +2,18 @@ import { BiomeId, BiomeWeights, TerrainSample, WorldParams } from './types';
 import { Simplex2D, hashSeed, hash2D, lerp, smoothstep } from './noise';
 import { ObeliskPathLayout } from './obeliskPath';
 
+export interface TerrainPad {
+  x: number;
+  z: number;
+  innerRadius: number;
+  outerRadius: number;
+  height: number;
+}
+
 export class WorldSampler {
   public readonly seedNum: number;
   public layout: ObeliskPathLayout | null = null;
+  private pads: TerrainPad[] = [];
   private elevationNoise: Simplex2D;
   private detailNoise: Simplex2D;
   private biomeNoiseA: Simplex2D;
@@ -66,8 +75,39 @@ export class WorldSampler {
     return { tundra, burned, spikes, trenches, dominant };
   }
 
+  public clearPads(): void {
+    this.pads = [];
+  }
+
+  public addPad(pad: TerrainPad): void {
+    this.pads.push(pad);
+  }
+
   public initLayout(params: WorldParams): ObeliskPathLayout {
+    this.clearPads();
     this.layout = new ObeliskPathLayout((x, z, p) => this.sample(x, z, p, false), params);
+
+    // Flatten a wide, elevated final-stand plateau around the Obelisk
+    const obsBase = this.sample(this.layout.obeliskPos.x, this.layout.obeliskPos.z, params, false);
+    const obsPadHeight = obsBase.height + 6.5;
+    this.addPad({
+      x: this.layout.obeliskPos.x,
+      z: this.layout.obeliskPos.z,
+      innerRadius: 24.5,
+      outerRadius: 56.0,
+      height: obsPadHeight,
+    });
+
+    // Small level pad at player spawn for clean footing
+    const spBase = this.sample(this.layout.spawnPos.x, this.layout.spawnPos.z, params, false);
+    this.addPad({
+      x: this.layout.spawnPos.x,
+      z: this.layout.spawnPos.z,
+      innerRadius: 5.5,
+      outerRadius: 14.0,
+      height: Math.max(spBase.height, params.waterLevel + 0.8),
+    });
+
     this.layout.computeBridges((x, z, p) => this.sample(x, z, p, true).height, params);
     return this.layout;
   }
@@ -100,7 +140,7 @@ export class WorldSampler {
     const rWarpX = x + this.warpNoise.fbm(x * 0.006, z * 0.006, 2) * 32;
     const rWarpZ = z + this.warpNoise.fbm(x * 0.006 + 52.1, z * 0.006 + 11.4, 2) * 32;
     const rVal = Math.abs(this.riverNoise.fbm(rWarpX * 0.0042, rWarpZ * 0.0042, 3));
-    const riverMask = smoothstep(0.085, 0.012, rVal) * (1.0 - biomes.spikes * 0.85);
+    let riverMask = smoothstep(0.085, 0.012, rVal) * (1.0 - biomes.spikes * 0.85);
     if (riverMask > 0.001) {
       const targetBed = params.waterLevel - 2.3;
       height = lerp(height, Math.min(height, targetBed), riverMask * 0.92);
@@ -161,8 +201,20 @@ export class WorldSampler {
       }
     }
 
-    if (applyLayout && this.layout) {
-      height += this.layout.getObeliskMoundBoost(x, z);
+    // Apply generalized terrain flattening pads so every prop/structure sits flush on ground
+    if (applyLayout && this.pads.length > 0) {
+      for (const pad of this.pads) {
+        const dx = x - pad.x;
+        const dz = z - pad.z;
+        const d = Math.sqrt(dx * dx + dz * dz);
+        if (d < pad.outerRadius) {
+          const blend = 1.0 - smoothstep(pad.innerRadius, pad.outerRadius, d);
+          height = lerp(height, pad.height, blend);
+          if (blend > 0.5) {
+            riverMask = lerp(riverMask, 0, (blend - 0.5) * 2.0);
+          }
+        }
+      }
     }
 
     return {

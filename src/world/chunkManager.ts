@@ -95,6 +95,9 @@ export class ChunkManager {
     }
     this.built = true;
 
+    // Pre-register flattening pads for secondary ruins BEFORE generating terrain chunks
+    this.registerLandmarkPads(params);
+
     for (let cz = CHUNK_MIN; cz <= CHUNK_MAX; cz++) {
       for (let cx = CHUNK_MIN; cx <= CHUNK_MAX; cx++) {
         const key = `${cx},${cz}`;
@@ -346,6 +349,35 @@ export class ChunkManager {
     group.add(inst);
   }
 
+  private registerLandmarkPads(params: WorldParams): void {
+    const seed = this.sampler.seedNum;
+    for (let gz = -1; gz <= 0; gz++) {
+      for (let gx = -1; gx <= 0; gx++) {
+        const h = hash2D(gx, gz, seed + 777);
+        if (h < 0.35) continue;
+        const rx = hash2D(gx + 13, gz - 7, seed + 778);
+        const rz = hash2D(gx - 29, gz + 19, seed + 779);
+        const wx = (gx + 0.2 + rx * 0.6) * LANDMARK_CELL;
+        const wz = (gz + 0.2 + rz * 0.6) * LANDMARK_CELL;
+        if (this.sampler.layout) {
+          const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
+          if (dObs < 60) continue;
+          const pInfo = this.sampler.layout.getPathInfo(wx, wz);
+          if (pInfo.dist < 16) continue;
+        }
+        const s = this.sampler.sample(wx, wz, params, false);
+        const targetY = Math.max(s.height, params.waterLevel + 0.6);
+        this.sampler.addPad({
+          x: wx,
+          z: wz,
+          innerRadius: 11.0,
+          outerRadius: 23.0,
+          height: targetY,
+        });
+      }
+    }
+  }
+
   private updateLandmarks(params: WorldParams): void {
     for (let gz = -1; gz <= 0; gz++) {
       for (let gx = -1; gx <= 0; gx++) {
@@ -368,13 +400,15 @@ export class ChunkManager {
     const rz = hash2D(gx - 29, gz + 19, seed + 779);
     const wx = (gx + 0.2 + rx * 0.6) * LANDMARK_CELL;
     const wz = (gz + 0.2 + rz * 0.6) * LANDMARK_CELL;
-    // Do not spawn secondary ruins inside the obelisk arena
+    // Do not spawn secondary ruins inside the obelisk arena or across the walkable path
     if (this.sampler.layout) {
       const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
-      if (dObs < 45) return null;
+      if (dObs < 60) return null;
+      const pInfo = this.sampler.layout.getPathInfo(wx, wz);
+      if (pInfo.dist < 16) return null;
     }
     const s = this.sampler.sample(wx, wz, params);
-    const y = Math.max(s.height, params.waterLevel);
+    const y = s.height;
 
     const group = new THREE.Group();
     group.position.set(wx, y, wz);
@@ -382,10 +416,15 @@ export class ChunkManager {
     // Secondary ruins have NO light pillars or glowing cores — only the main Obelisk has a pillar of light
     const kind = Math.floor(h * 10) % 2;
     if (kind === 0) {
+      // Stone foundation plinth seated into the flattened terrain pad
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(13.5, 3.0, 5.5), this.assets.stoneMat);
+      plinth.position.y = -1.25;
+      group.add(plinth);
+
       // Ruined stone archway / broken colonnade
       for (const side of [-4.5, 4.5]) {
-        const col = new THREE.Mesh(new THREE.BoxGeometry(2.2, 11 + rx * 4, 2.2), this.assets.stoneMat);
-        col.position.set(side, 5.5, 0);
+        const col = new THREE.Mesh(new THREE.BoxGeometry(2.2, 12.5 + rx * 4, 2.2), this.assets.stoneMat);
+        col.position.set(side, 5.2, 0);
         col.rotation.z = (rx - 0.5) * 0.12;
         group.add(col);
       }
@@ -394,10 +433,15 @@ export class ChunkManager {
       beam.rotation.z = 0.06;
       group.add(beam);
     } else {
+      // Stone foundation plinth seated into the flattened terrain pad
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(18.0, 3.0, 6.0), this.assets.stoneMat);
+      plinth.position.set(0, -1.25, -4);
+      group.add(plinth);
+
       // Bombed-Out Temple Ruins (dark, unlit)
       for (let i = -2; i <= 2; i++) {
         if (i === 0) continue;
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 11 - Math.abs(i) * 1.2, 7), this.assets.stoneMat);
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 12 - Math.abs(i) * 1.2, 7), this.assets.stoneMat);
         col.position.set(i * 3.4, 5, -4);
         group.add(col);
       }

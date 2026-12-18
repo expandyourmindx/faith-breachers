@@ -227,12 +227,12 @@ export class ObeliskPathLayout {
     obGroup.add(portalGlow);
 
     // --- FINAL-STAND HOLDOUT BASTION (open arena for training enemies + cover walls) ---
-    // Low circular stone dais / courtyard apron under the obelisk
+    // Low circular stone dais / courtyard apron with deep foundation skirt anchored into the plateau
     const apron = new THREE.Mesh(
-      new THREE.CylinderGeometry(20.5, 22.0, 1.4, 24),
+      new THREE.CylinderGeometry(20.5, 22.8, 6.0, 24),
       assets.stoneMat
     );
-    apron.position.y = -0.35;
+    apron.position.y = -2.65; // Top sits at +0.35m, skirt extends 5.65m underground
     obGroup.add(apron);
 
     // Broken parapet cover walls around the outer rim with wide open lanes for kiting
@@ -267,35 +267,71 @@ export class ObeliskPathLayout {
       obGroup.add(col);
     }
 
-    // --- SOLE SKY-PIERCING PILLAR OF LIGHT (illuminates the clouds above) ---
-    const beamCoreMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#fff2cc'),
+    // --- SOLE SKY-PIERCING PILLAR OF LIGHT (soft vertical-fade shader, no hard bottom rim) ---
+    const beamVert = /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `;
+    const beamFrag = /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      void main() {
+        // Softly fade in from the pyramidion tip and soften cylinder edges with Fresnel
+        float botFade = smoothstep(0.0, 0.08, vUv.y);
+        float topFade = 1.0 - smoothstep(0.85, 1.0, vUv.y);
+        float edge = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 1.6);
+        float alpha = botFade * topFade * edge * uOpacity;
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `;
+
+    const beamCoreMat = new THREE.ShaderMaterial({
+      vertexShader: beamVert,
+      fragmentShader: beamFrag,
       transparent: true,
-      opacity: 0.92,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
+      uniforms: {
+        uColor: { value: new THREE.Color('#fff2cc') },
+        uOpacity: { value: 0.95 },
+      },
     });
     const beamCore = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.1, 2.2, 460, 12, 1, true),
+      new THREE.CylinderGeometry(1.1, 2.0, 460, 16, 1, true),
       beamCoreMat
     );
-    beamCore.position.y = 300;
+    beamCore.position.y = 296;
     obGroup.add(beamCore);
 
-    const beamHaloMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#ff5e2b'),
+    const beamHaloMat = new THREE.ShaderMaterial({
+      vertexShader: beamVert,
+      fragmentShader: beamFrag,
       transparent: true,
-      opacity: 0.34,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
+      uniforms: {
+        uColor: { value: new THREE.Color('#ff5e2b') },
+        uOpacity: { value: 0.42 },
+      },
     });
     const beamHalo = new THREE.Mesh(
-      new THREE.CylinderGeometry(14.0, 5.5, 480, 16, 1, true),
+      new THREE.CylinderGeometry(16.0, 4.2, 480, 20, 1, true),
       beamHaloMat
     );
-    beamHalo.position.y = 305;
+    beamHalo.position.y = 304;
     obGroup.add(beamHalo);
 
     // Wide upper flare blooming into the storm clouds
