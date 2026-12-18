@@ -121,6 +121,7 @@ export function generatePropsAndVignettes({
   paths,
   manifest,
   vignettesManifest = [],
+  debugForceVignette = null,
 }) {
   if (!Array.isArray(manifest) || manifest.length === 0) {
     return { placements: [], colliders: [], emitters: [], vignettes: [], ancientCount: 0 };
@@ -149,19 +150,22 @@ export function generatePropsAndVignettes({
   const kitManifest = allowedSet ? manifest.filter((p) => allowedSet.has(p.id)) : manifest;
 
   const byId = new Map(kitManifest.map((p) => [p.id, p]));
+  const allById = new Map(manifest.map((p) => [p.id, p]));
   const placements = [];
   const colliders = [];
   const emitters = [];
   const placedVignettes = [];
   let largePlaced = 0;
 
-  function addPlacement(entry, x, z, stream, yawOverride = null, scaleOverride = null, eventTag = 'battle') {
+  function addPlacement(entry, x, z, stream, yawOverride = null, scaleOverride = null, eventTag = 'battle', ignoreExclusions = false) {
     if (!entry) return false;
-    if (geo.isWater(x, z) || isExcluded(x, z, exclusions)) return false;
+    if (geo.isWater(x, z) || (!ignoreExclusions && isExcluded(x, z, exclusions))) return false;
     const [sMin, sMax] = entry.sizeRange ?? [1, 1];
     const scale = scaleOverride ?? stream.range(sMin, sMax);
     const yaw = yawOverride ?? stream.range(-PI, PI);
-    const { sink, tiltX, tiltZ } = eraSinkAndTilt(entry.era, stream, config);
+    const { sink, tiltX, tiltZ } = eventTag.startsWith('vignette:')
+      ? { sink: 0, tiltX: 0, tiltZ: 0 }
+      : eraSinkAndTilt(entry.era, stream, config);
     const p = makePlacement(entry, x, z, scale, yaw, sink, tiltX, tiltZ, geo, eventTag);
     placements.push(p);
     const col = buildCollider(entry, p);
@@ -370,58 +374,145 @@ export function generatePropsAndVignettes({
   }
 
   // --- VIGNETTES AS AUTHORED TEMPLATES (placed only at matching battle events) ---
-  if (vignettesEnabled) {
-  const byEvent = new Map();
-  for (const tpl of vignettesManifest) {
-    if (!byEvent.has(tpl.eventType)) byEvent.set(tpl.eventType, []);
-    byEvent.get(tpl.eventType).push(tpl);
+  const DEG_TO_RAD = PI / 180;
+  function sampleSlopeAt(x, z) {
+    const dx = (geo.heightAt(x + 2, z) - geo.heightAt(x - 2, z)) * 0.25;
+    const dz = (geo.heightAt(x, z + 2) - geo.heightAt(x, z - 2)) * 0.25;
+    return Math.sqrt(dx * dx + dz * dz);
   }
 
-  function placeVignetteAt(eventType, x, z, yaw) {
-    const tpls = byEvent.get(eventType);
-    if (!tpls?.length) return;
-    const tpl = pickFrom(tpls, vignetteStream);
-    if (geo.isWater(x, z) || isExcluded(x, z, exclusions)) return;
+  function placeTemplate(tpl, x, z, yaw, stream, { ignoreConstraints = false } = {}) {
+    if (!tpl) return false;
+    if (geo.isWater(x, z)) return false;
+    if (!ignoreConstraints) {
+      if (isExcluded(x, z, exclusions)) return false;
+      if (Array.isArray(tpl.allowedBiomes) && !tpl.allowedBiomes.includes('all') && !tpl.allowedBiomes.includes(geo.topology)) {
+        return false;
+      }
+      if (tpl.maxSlope != null && sampleSlopeAt(x, z) > tpl.maxSlope) {
+        return false;
+      }
+      const minSp = tpl.minSpacing ?? 0;
+      if (minSp > 0) {
+        for (let i = 0; i < placedVignettes.length; i++) {
+          const pv = placedVignettes[i];
+          if (pv.id === tpl.id && hypot2(pv.x - x, pv.z - z) < minSp) return false;
+        }
+      }
+    }
+
     const cosY = approxCos(yaw);
     const sinY = approxSin(yaw);
     let anyPlaced = false;
     for (const part of tpl.parts ?? []) {
-      const entry = byId.get(part.propId);
+      if (part.hidden) continue;
+      const entry = allById.get(part.propId);
       if (!entry) continue;
-      const ox = part.offset?.[0] ?? 0;
-      const oz = part.offset?.[1] ?? 0;
+      const v = part.variation;
+      if (v && (v.omitChance ?? 0) > 0 && stream.next() < v.omitChance) continue;
+
+      const rawOff = part.offset ?? [0, 0, 0];
+      let ox = rawOff[0] ?? 0;
+      const oy = rawOff.length >= 3 ? (rawOff[1] ?? 0) : 0;
+      let oz = rawOff.length >= 3 ? (rawOff[2] ?? 0) : (rawOff[1] ?? 0);
+      if (v && (v.posJitter ?? 0) > 0) {
+        ox += stream.range(-v.posJitter, v.posJitter);
+        oz += stream.range(-v.posJitter, v.posJitter);
+      }
+
       const wx = x + ox * cosY - oz * sinY;
       const wz = z + ox * sinY + oz * cosY;
-      if (addPlacement(entry, wx, wz, vignetteStream, yaw + (part.yaw ?? 0), part.scale ?? 1, `vignette:${tpl.id}`)) {
+
+      let partYaw = part.rot ? (part.rot[1] ?? 0) : (part.yaw ?? 0);
+      if (v && (v.rotJitterDeg ?? 0) > 0) {
+        const rj = v.rotJitterDeg * DEG_TO_RAD;
+        partYaw += stream.range(-rj, rj);
+      }
+
+      let partScale = Array.isArray(part.scale) ? (part.scale[0] ?? 1) : (part.scale ?? 1);
+      if (v && (v.scaleMin != null || v.scaleMax != null)) {
+        const sMin = v.scaleMin ?? 1;
+        const sMax = v.scaleMax ?? 1;
+        if (sMax >= sMin) partScale *= stream.range(sMin, sMax);
+      }
+
+      const beforeLen = placements.length;
+      if (addPlacement(entry, wx, wz, stream, yaw + partYaw, partScale, `vignette:${tpl.id}`, ignoreConstraints)) {
+        if (oy !== 0 && placements.length > beforeLen) {
+          placements[placements.length - 1].y += oy;
+        }
         anyPlaced = true;
       }
     }
     if (anyPlaced) {
-      placedVignettes.push({ id: tpl.id, eventType, label: tpl.label, x, z });
+      placedVignettes.push({ id: tpl.id, eventType: tpl.eventType, label: tpl.label, x, z });
+    }
+    return anyPlaced;
+  }
+
+  if (vignettesEnabled) {
+    const byEvent = new Map();
+    for (const tpl of vignettesManifest) {
+      if (!byEvent.has(tpl.eventType)) byEvent.set(tpl.eventType, []);
+      byEvent.get(tpl.eventType).push(tpl);
+    }
+
+    function placeVignetteAt(eventType, x, z, yaw) {
+      const tpls = byEvent.get(eventType);
+      if (!tpls?.length) return;
+      const validTpls = tpls.filter(
+        (t) => !Array.isArray(t.allowedBiomes) || t.allowedBiomes.includes('all') || t.allowedBiomes.includes(geo.topology)
+      );
+      if (!validTpls.length) return;
+      const tpl = pickFrom(validTpls, vignetteStream);
+      placeTemplate(tpl, x, z, yaw, vignetteStream);
+    }
+
+    for (const sec of battle.sectors ?? []) {
+      const ev = sec.outcome === 'held' ? 'sector_held' : 'sector_broke';
+      placeVignetteAt(ev, sec.x + battle.defendedDir.x * 5, sec.z + battle.defendedDir.z * 5, battle.attYaw);
+    }
+    for (const bat of battle.artilleryBatteries ?? []) {
+      placeVignetteAt('artillery_battery', bat.x, bat.z, bat.yaw);
+    }
+    for (const cp of battle.commandPosts ?? []) {
+      placeVignetteAt('command_post', cp.x, cp.z, cp.yaw);
+    }
+    if (battle.supportTrenches?.length) {
+      const st = battle.supportTrenches[Math.floor(battle.supportTrenches.length * 0.5)];
+      placeVignetteAt('support_line', (st.ax + st.bx) * 0.5, (st.az + st.bz) * 0.5, st.angle ?? 0);
+    }
+    if (battle.noMansLandCenter) {
+      placeVignetteAt('no_mans_land', battle.noMansLandCenter.x, battle.noMansLandCenter.z, battle.lineAngle);
+    }
+    if (battle.arctech?.deathSites?.length) {
+      const ds = battle.arctech.deathSites[0];
+      placeVignetteAt('arctech_engagement', ds.x, ds.z, ds.yaw);
+    }
+    if (byEvent.has('cliff_landmark') && battle.terrain?.ridgePoints?.length) {
+      const rp = battle.terrain.ridgePoints[Math.floor(battle.terrain.ridgePoints.length * 0.5)];
+      if (rp) placeVignetteAt('cliff_landmark', rp.x, rp.z, battle.lineAngle ?? 0);
     }
   }
 
-  for (const sec of battle.sectors ?? []) {
-    const ev = sec.outcome === 'held' ? 'sector_held' : 'sector_broke';
-    placeVignetteAt(ev, sec.x + battle.defendedDir.x * 5, sec.z + battle.defendedDir.z * 5, battle.attYaw);
-  }
-  for (const bat of battle.artilleryBatteries ?? []) {
-    placeVignetteAt('artillery_battery', bat.x, bat.z, bat.yaw);
-  }
-  for (const cp of battle.commandPosts ?? []) {
-    placeVignetteAt('command_post', cp.x, cp.z, cp.yaw);
-  }
-  if (battle.supportTrenches?.length) {
-    const st = battle.supportTrenches[Math.floor(battle.supportTrenches.length * 0.5)];
-    placeVignetteAt('support_line', (st.ax + st.bx) * 0.5, (st.az + st.bz) * 0.5, st.angle ?? 0);
-  }
-  if (battle.noMansLandCenter) {
-    placeVignetteAt('no_mans_land', battle.noMansLandCenter.x, battle.noMansLandCenter.z, battle.lineAngle);
-  }
-  if (battle.arctech?.deathSites?.length) {
-    const ds = battle.arctech.deathSites[0];
-    placeVignetteAt('arctech_engagement', ds.x, ds.z, ds.yaw);
-  }
+  // Debug-only Try in world placement (never runs unless debugForceVignette URL param is set)
+  if (debugForceVignette) {
+    const tpl = vignettesManifest.find((v) => v.id === debugForceVignette);
+    if (tpl) {
+      const tryStream = rng.stream('debugTryVignette');
+      const sp = site.spawn.pos;
+      const fwdX = -approxSin(site.spawn.yaw);
+      const fwdZ = -approxCos(site.spawn.yaw);
+      const leftX = -fwdZ;
+      const leftZ = fwdX;
+      for (let d = 14; d <= 34; d += 4) {
+        const tx = sp.x + fwdX * d + leftX * 7;
+        const tz = sp.z + fwdZ * d + leftZ * 7;
+        if (!geo.isWater(tx, tz) && placeTemplate(tpl, tx, tz, site.spawn.yaw + PI, tryStream, { ignoreConstraints: true })) {
+          break;
+        }
+      }
+    }
   }
 
   return {

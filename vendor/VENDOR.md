@@ -10,6 +10,7 @@ All runtime dependencies are vendored locally in `/vendor` (no CDN imports).
   - `vendor/three/three.module.js` — https://unpkg.com/three@0.187.0/build/three.module.js
   - `vendor/three/three.core.js` — https://unpkg.com/three@0.187.0/build/three.core.js
   - `vendor/three/addons/controls/OrbitControls.js` — https://unpkg.com/three@0.187.0/examples/jsm/controls/OrbitControls.js
+  - `vendor/three/addons/controls/TransformControls.js` — https://unpkg.com/three@0.187.0/examples/jsm/controls/TransformControls.js
   - `vendor/three/addons/loaders/GLTFLoader.js` — https://unpkg.com/three@0.187.0/examples/jsm/loaders/GLTFLoader.js
   - `vendor/three/addons/utils/BufferGeometryUtils.js` — https://unpkg.com/three@0.187.0/examples/jsm/utils/BufferGeometryUtils.js
   - `vendor/three/addons/utils/SkeletonUtils.js` — https://unpkg.com/three@0.187.0/examples/jsm/utils/SkeletonUtils.js

@@ -26,7 +26,7 @@ function resolvePhase1Atmosphere(config) {
 
 // Pure-data world generator. Runs in Node, Web Worker, or main thread.
 // Same seed + config always produces identical world data and checksum.
-export function generateWorld({ config, seed, propsManifest = [], vignettesManifest = [] }) {
+export function generateWorld({ config, seed, propsManifest = [], vignettesManifest = [], debugForceVignette = null }) {
   const rng = createRng(seed);
   const geo = runGeologyPipeline({ config, rng });
 
@@ -52,6 +52,7 @@ export function generateWorld({ config, seed, propsManifest = [], vignettesManif
     paths,
     manifest: propsManifest,
     vignettesManifest,
+    debugForceVignette,
   });
   const hero = generateHeroLandforms({
     config,

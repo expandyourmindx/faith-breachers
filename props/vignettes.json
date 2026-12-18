@@ -1,81 +1,447 @@
 {
-  "_doc": "Authored vignette templates. Each template has: id, eventType (sector_held | sector_broke | artillery_battery | command_post | support_line | no_mans_land | arctech_engagement), label, and parts: [{ propId, offset: [dx, dz], yaw, scale }].",
+  "_doc": "Authored vignette templates. Top-level fields: id, label, eventType (sector_held | sector_broke | artillery_battery | command_post | support_line | no_mans_land | arctech_engagement | cliff_landmark), era (WW1 | ancient | arc-tech | mixed), allowedBiomes (['all'] or biome ids), tier (human | building | monumental | colossal), footprintRadius (m), maxSlope (tan), placementZone (any | near_trench | no_mans_land | beside_path | cliff_base | high_ground | clearing), minSpacing (m), forward ([0,0,1]), parts: [{ name, propId, offset: [dx,dy,dz] (or legacy [dx,dz]), yaw, rot: [rx,ry,rz], scale (number or [sx,sy,sz]), seed, params, variation: { posJitter, rotJitterDeg, scaleMin, scaleMax, omitChance } }].",
   "vignettes": [
     {
       "id": "last_stand",
       "eventType": "sector_held",
       "label": "Last Stand",
+      "era": "WW1",
+      "allowedBiomes": ["all"],
+      "tier": "building",
+      "footprintRadius": 5.5,
+      "maxSlope": 0.35,
+      "placementZone": "near_trench",
+      "minSpacing": 28,
       "parts": [
-        { "propId": "trench_wall", "offset": [0, 0], "yaw": 0, "scale": 0.95 },
-        { "propId": "sandbags", "offset": [-1.8, 0.9], "yaw": 0.25, "scale": 1.0 },
-        { "propId": "sandbags", "offset": [1.8, 0.8], "yaw": -0.2, "scale": 0.95 },
-        { "propId": "shell_casings", "offset": [-0.5, -1.1], "yaw": 0.6, "scale": 1.2 },
-        { "propId": "shell_casings", "offset": [0.7, -1.0], "yaw": -0.4, "scale": 1.1 }
+        {
+          "name": "mg_nest_main",
+          "propId": "mg_nest",
+          "offset": [0, 0, 0],
+          "yaw": 0,
+          "rot": [0, 0, 0],
+          "scale": 1.05,
+          "seed": 1,
+          "params": { "casingCount": 16 },
+          "variation": { "posJitter": 0.15, "rotJitterDeg": 12, "scaleMin": 0.95, "scaleMax": 1.1, "omitChance": 0 }
+        },
+        {
+          "name": "sandbags_left",
+          "propId": "sandbags",
+          "offset": [-2.3, 0, 0.8],
+          "yaw": 0.55,
+          "rot": [0.08, 0.55, -0.06],
+          "scale": 1,
+          "seed": 3,
+          "variation": { "posJitter": 0.25, "rotJitterDeg": 15, "scaleMin": 0.85, "scaleMax": 1.15, "omitChance": 0.1 }
+        },
+        {
+          "name": "sandbags_right",
+          "propId": "sandbags",
+          "offset": [2.2, 0, 0.6],
+          "yaw": -0.62,
+          "rot": [-0.05, -0.62, 0.1],
+          "scale": 0.95,
+          "seed": 7,
+          "variation": { "posJitter": 0.25, "rotJitterDeg": 15, "scaleMin": 0.85, "scaleMax": 1.15, "omitChance": 0.1 }
+        },
+        {
+          "name": "wire_front",
+          "propId": "barbed_wire",
+          "offset": [0.2, 0, 3.1],
+          "yaw": 0.08,
+          "rot": [0, 0.08, 0],
+          "scale": 1,
+          "seed": 4,
+          "variation": { "posJitter": 0.3, "rotJitterDeg": 12, "scaleMin": 0.9, "scaleMax": 1.15, "omitChance": 0.25 }
+        }
       ]
     },
     {
       "id": "abandoned_battery",
       "eventType": "artillery_battery",
       "label": "Abandoned Battery",
+      "era": "WW1",
+      "allowedBiomes": ["all"],
+      "tier": "building",
+      "footprintRadius": 7,
+      "maxSlope": 0.3,
+      "placementZone": "high_ground",
+      "minSpacing": 32,
       "parts": [
-        { "propId": "broken_bastion_wall", "offset": [0, 0], "yaw": 0, "scale": 0.65 },
-        { "propId": "sandbags", "offset": [-2.8, 1.4], "yaw": 0.4, "scale": 1.1 },
-        { "propId": "sandbags", "offset": [2.8, 1.4], "yaw": -0.4, "scale": 1.1 },
-        { "propId": "shell_casings", "offset": [-1.2, -1.8], "yaw": 0.1, "scale": 1.3 },
-        { "propId": "shell_casings", "offset": [1.3, -1.9], "yaw": 1.1, "scale": 1.3 }
+        {
+          "name": "bastion_wall",
+          "propId": "broken_bastion_wall",
+          "offset": [0, 0, 0],
+          "yaw": 0,
+          "rot": [0, 0, 0],
+          "scale": 0.65,
+          "seed": 1,
+          "variation": { "posJitter": 0.2, "rotJitterDeg": 8, "scaleMin": 0.9, "scaleMax": 1.1, "omitChance": 0 }
+        },
+        {
+          "name": "sandbags_wing_l",
+          "propId": "sandbags",
+          "offset": [-3.2, 0, 1.5],
+          "yaw": 0.45,
+          "rot": [0, 0.45, 0],
+          "scale": 1.1,
+          "seed": 2,
+          "variation": { "posJitter": 0.25, "rotJitterDeg": 12, "scaleMin": 0.9, "scaleMax": 1.15, "omitChance": 0.1 }
+        },
+        {
+          "name": "sandbags_wing_r",
+          "propId": "sandbags",
+          "offset": [3.2, 0, 1.5],
+          "yaw": -0.45,
+          "rot": [0, -0.45, 0],
+          "scale": 1.1,
+          "seed": 5,
+          "variation": { "posJitter": 0.25, "rotJitterDeg": 12, "scaleMin": 0.9, "scaleMax": 1.15, "omitChance": 0.1 }
+        },
+        {
+          "name": "casings_1",
+          "propId": "shell_casings",
+          "offset": [-1.2, 0, -1.8],
+          "yaw": 0.1,
+          "rot": [0, 0.1, 0],
+          "scale": 1.3,
+          "seed": 1,
+          "variation": { "posJitter": 0.35, "rotJitterDeg": 40, "scaleMin": 0.9, "scaleMax": 1.25, "omitChance": 0.15 }
+        },
+        {
+          "name": "casings_2",
+          "propId": "shell_casings",
+          "offset": [1.3, 0, -1.9],
+          "yaw": 1.1,
+          "rot": [0, 1.1, 0],
+          "scale": 1.3,
+          "seed": 3,
+          "variation": { "posJitter": 0.35, "rotJitterDeg": 40, "scaleMin": 0.9, "scaleMax": 1.25, "omitChance": 0.15 }
+        }
       ]
     },
     {
       "id": "breach_point",
       "eventType": "sector_broke",
       "label": "Breach Point",
+      "era": "WW1",
+      "allowedBiomes": ["all"],
+      "tier": "building",
+      "footprintRadius": 5.5,
+      "maxSlope": 0.4,
+      "placementZone": "near_trench",
+      "minSpacing": 26,
       "parts": [
-        { "propId": "barbed_wire", "offset": [-2.6, 0.4], "yaw": 0.35, "scale": 1.0 },
-        { "propId": "barbed_wire", "offset": [2.7, -0.3], "yaw": -0.45, "scale": 1.0 },
-        { "propId": "sandbags", "offset": [0.4, -1.6], "yaw": 0.8, "scale": 0.95 },
-        { "propId": "arc_coil", "offset": [-0.6, 1.2], "yaw": 0.5, "scale": 0.9 }
+        {
+          "name": "wire_left",
+          "propId": "barbed_wire",
+          "offset": [-2.6, 0, 0.4],
+          "yaw": 0.35,
+          "rot": [0, 0.35, 0],
+          "scale": 1,
+          "seed": 2,
+          "variation": { "posJitter": 0.3, "rotJitterDeg": 15, "scaleMin": 0.85, "scaleMax": 1.15, "omitChance": 0.1 }
+        },
+        {
+          "name": "wire_right",
+          "propId": "barbed_wire",
+          "offset": [2.7, 0, -0.3],
+          "yaw": -0.45,
+          "rot": [0, -0.45, 0],
+          "scale": 1,
+          "seed": 6,
+          "variation": { "posJitter": 0.3, "rotJitterDeg": 15, "scaleMin": 0.85, "scaleMax": 1.15, "omitChance": 0.1 }
+        },
+        {
+          "name": "sandbags_breach",
+          "propId": "sandbags",
+          "offset": [0.4, 0, -1.6],
+          "yaw": 0.8,
+          "rot": [0, 0.8, 0.08],
+          "scale": 0.95,
+          "seed": 4,
+          "variation": { "posJitter": 0.25, "rotJitterDeg": 18, "scaleMin": 0.85, "scaleMax": 1.1, "omitChance": 0.15 }
+        },
+        {
+          "name": "arc_coil_crater",
+          "propId": "arc_coil",
+          "offset": [-0.6, 0, 1.2],
+          "yaw": 0.5,
+          "rot": [0.15, 0.5, -0.12],
+          "scale": 0.9,
+          "seed": 1,
+          "variation": { "posJitter": 0.2, "rotJitterDeg": 20, "scaleMin": 0.85, "scaleMax": 1.1, "omitChance": 0.25 }
+        }
       ]
     },
     {
       "id": "field_grave",
       "eventType": "no_mans_land",
       "label": "Field Grave",
+      "era": "WW1",
+      "allowedBiomes": ["all"],
+      "tier": "building",
+      "footprintRadius": 5.5,
+      "maxSlope": 0.35,
+      "placementZone": "no_mans_land",
+      "minSpacing": 28,
       "parts": [
-        { "propId": "ancient_stone_block", "offset": [0, 0], "yaw": 0.15, "scale": 0.55 },
-        { "propId": "barbed_wire", "offset": [0.9, 0.3], "yaw": 1.5, "scale": 0.55 },
-        { "propId": "shell_casings", "offset": [-0.8, 0.7], "yaw": 0.4, "scale": 0.9 }
+        {
+          "name": "dead_tree",
+          "propId": "burned_tree",
+          "offset": [-0.4, 0, -1.6],
+          "yaw": 0.3,
+          "rot": [0, 0.3, 0],
+          "scale": 0.95,
+          "seed": 3,
+          "variation": { "posJitter": 0.3, "rotJitterDeg": 35, "scaleMin": 0.8, "scaleMax": 1.15, "omitChance": 0.1 }
+        },
+        {
+          "name": "cross_1",
+          "propId": "grave_cross",
+          "offset": [-1.8, 0, 0.8],
+          "yaw": 0.15,
+          "rot": [0.06, 0.15, -0.12],
+          "scale": 1.05,
+          "seed": 1,
+          "variation": { "posJitter": 0.3, "rotJitterDeg": 20, "scaleMin": 0.85, "scaleMax": 1.2, "omitChance": 0 }
+        },
+        {
+          "name": "cross_2",
+          "propId": "grave_cross",
+          "offset": [-0.3, 0, 1.4],
+          "yaw": -0.22,
+          "rot": [-0.08, -0.22, 0.08],
+          "scale": 0.95,
+          "seed": 4,
+          "variation": { "posJitter": 0.3, "rotJitterDeg": 20, "scaleMin": 0.85, "scaleMax": 1.2, "omitChance": 0.1 }
+        },
+        {
+          "name": "cross_3",
+          "propId": "grave_cross",
+          "offset": [1.3, 0, 0.5],
+          "yaw": 0.38,
+          "rot": [0.05, 0.38, 0.14],
+          "scale": 1.1,
+          "seed": 7,
+          "variation": { "posJitter": 0.3, "rotJitterDeg": 20, "scaleMin": 0.85, "scaleMax": 1.2, "omitChance": 0.15 }
+        },
+        {
+          "name": "cross_4",
+          "propId": "grave_cross",
+          "offset": [2.1, 0, -0.7],
+          "yaw": -0.45,
+          "rot": [-0.05, -0.45, -0.15],
+          "scale": 0.9,
+          "seed": 9,
+          "variation": { "posJitter": 0.35, "rotJitterDeg": 25, "scaleMin": 0.8, "scaleMax": 1.15, "omitChance": 0.25 }
+        },
+        {
+          "name": "grave_wire",
+          "propId": "barbed_wire",
+          "offset": [0.3, 0, 2.5],
+          "yaw": 0.12,
+          "rot": [0, 0.12, 0],
+          "scale": 0.75,
+          "seed": 2,
+          "variation": { "posJitter": 0.25, "rotJitterDeg": 15, "scaleMin": 0.85, "scaleMax": 1.1, "omitChance": 0.3 }
+        }
       ]
     },
     {
       "id": "supply_dump",
       "eventType": "command_post",
       "label": "Supply Dump",
+      "era": "WW1",
+      "allowedBiomes": ["all"],
+      "tier": "building",
+      "footprintRadius": 5,
+      "maxSlope": 0.3,
+      "placementZone": "near_trench",
+      "minSpacing": 28,
       "parts": [
-        { "propId": "sandbags", "offset": [-1.4, 0], "yaw": 0.1, "scale": 1.1 },
-        { "propId": "sandbags", "offset": [1.4, 0.2], "yaw": -0.15, "scale": 1.05 },
-        { "propId": "trench_wall", "offset": [0, -1.8], "yaw": 0, "scale": 0.85 },
-        { "propId": "shell_casings", "offset": [0.2, 1.2], "yaw": 0.8, "scale": 1.2 }
+        {
+          "name": "sandbags_1",
+          "propId": "sandbags",
+          "offset": [-1.4, 0, 0],
+          "yaw": 0.1,
+          "rot": [0, 0.1, 0],
+          "scale": 1.1,
+          "seed": 1,
+          "variation": { "posJitter": 0.2, "rotJitterDeg": 10, "scaleMin": 0.9, "scaleMax": 1.15, "omitChance": 0 }
+        },
+        {
+          "name": "sandbags_2",
+          "propId": "sandbags",
+          "offset": [1.4, 0, 0.2],
+          "yaw": -0.15,
+          "rot": [0, -0.15, 0],
+          "scale": 1.05,
+          "seed": 3,
+          "variation": { "posJitter": 0.2, "rotJitterDeg": 10, "scaleMin": 0.9, "scaleMax": 1.15, "omitChance": 0.1 }
+        },
+        {
+          "name": "trench_back",
+          "propId": "trench_wall",
+          "offset": [0, 0, -1.8],
+          "yaw": 0,
+          "rot": [0, 0, 0],
+          "scale": 0.85,
+          "seed": 1,
+          "variation": { "posJitter": 0.15, "rotJitterDeg": 8, "scaleMin": 0.9, "scaleMax": 1.1, "omitChance": 0 }
+        },
+        {
+          "name": "casings_pile",
+          "propId": "shell_casings",
+          "offset": [0.2, 0, 1.2],
+          "yaw": 0.8,
+          "rot": [0, 0.8, 0],
+          "scale": 1.2,
+          "seed": 2,
+          "variation": { "posJitter": 0.3, "rotJitterDeg": 30, "scaleMin": 0.85, "scaleMax": 1.25, "omitChance": 0.2 }
+        }
       ]
     },
     {
       "id": "field_hospital",
       "eventType": "support_line",
       "label": "Field Hospital",
+      "era": "WW1",
+      "allowedBiomes": ["all"],
+      "tier": "building",
+      "footprintRadius": 5,
+      "maxSlope": 0.3,
+      "placementZone": "near_trench",
+      "minSpacing": 30,
       "parts": [
-        { "propId": "trench_wall", "offset": [-2.2, 0], "yaw": 1.57, "scale": 0.9 },
-        { "propId": "trench_wall", "offset": [2.2, 0], "yaw": 1.57, "scale": 0.9 },
-        { "propId": "sandbags", "offset": [0, 1.5], "yaw": 0, "scale": 1.0 },
-        { "propId": "arc_tube", "offset": [0.6, -0.8], "yaw": 0.3, "scale": 0.9 }
+        {
+          "name": "wall_left",
+          "propId": "trench_wall",
+          "offset": [-2.2, 0, 0],
+          "yaw": 1.57,
+          "rot": [0, 1.57, 0],
+          "scale": 0.9,
+          "seed": 1,
+          "variation": { "posJitter": 0.15, "rotJitterDeg": 8, "scaleMin": 0.9, "scaleMax": 1.1, "omitChance": 0 }
+        },
+        {
+          "name": "wall_right",
+          "propId": "trench_wall",
+          "offset": [2.2, 0, 0],
+          "yaw": 1.57,
+          "rot": [0, 1.57, 0],
+          "scale": 0.9,
+          "seed": 2,
+          "variation": { "posJitter": 0.15, "rotJitterDeg": 8, "scaleMin": 0.9, "scaleMax": 1.1, "omitChance": 0 }
+        },
+        {
+          "name": "sandbags_front",
+          "propId": "sandbags",
+          "offset": [0, 0, 1.5],
+          "yaw": 0,
+          "rot": [0, 0, 0],
+          "scale": 1,
+          "seed": 4,
+          "variation": { "posJitter": 0.2, "rotJitterDeg": 10, "scaleMin": 0.9, "scaleMax": 1.15, "omitChance": 0.1 }
+        },
+        {
+          "name": "arc_lamp",
+          "propId": "arc_tube",
+          "offset": [0.6, 0, -0.8],
+          "yaw": 0.3,
+          "rot": [0, 0.3, 0],
+          "scale": 0.9,
+          "seed": 1,
+          "variation": { "posJitter": 0.2, "rotJitterDeg": 20, "scaleMin": 0.85, "scaleMax": 1.1, "omitChance": 0.15 }
+        }
       ]
     },
     {
       "id": "arc_tech_death_site",
       "eventType": "arctech_engagement",
       "label": "Arc-Tech Death Site",
+      "era": "arc-tech",
+      "allowedBiomes": ["all"],
+      "tier": "building",
+      "footprintRadius": 8,
+      "maxSlope": 0.35,
+      "placementZone": "clearing",
+      "minSpacing": 34,
       "parts": [
-        { "propId": "wrecked_hulk", "offset": [0, 0], "yaw": 0.4, "scale": 0.85 },
-        { "propId": "arc_coil", "offset": [-3.8, 2.2], "yaw": -0.5, "scale": 1.05 },
-        { "propId": "arc_tube", "offset": [3.5, -2.0], "yaw": 0.9, "scale": 1.0 }
+        {
+          "name": "hulk_center",
+          "propId": "wrecked_hulk",
+          "offset": [0, 0, 0],
+          "yaw": 0.4,
+          "rot": [0, 0.4, 0],
+          "scale": 0.85,
+          "seed": 1,
+          "variation": { "posJitter": 0.25, "rotJitterDeg": 25, "scaleMin": 0.85, "scaleMax": 1.15, "omitChance": 0 }
+        },
+        {
+          "name": "coil_debris",
+          "propId": "arc_coil",
+          "offset": [-3.8, 0, 2.2],
+          "yaw": -0.5,
+          "rot": [0.1, -0.5, 0.1],
+          "scale": 1.05,
+          "seed": 2,
+          "variation": { "posJitter": 0.35, "rotJitterDeg": 30, "scaleMin": 0.85, "scaleMax": 1.15, "omitChance": 0.15 }
+        },
+        {
+          "name": "tube_debris",
+          "propId": "arc_tube",
+          "offset": [3.5, 0, -2.0],
+          "yaw": 0.9,
+          "rot": [-0.08, 0.9, 0],
+          "scale": 1,
+          "seed": 3,
+          "variation": { "posJitter": 0.35, "rotJitterDeg": 30, "scaleMin": 0.85, "scaleMax": 1.15, "omitChance": 0.2 }
+        }
+      ]
+    },
+    {
+      "id": "stairs_to_nowhere",
+      "eventType": "cliff_landmark",
+      "label": "Stairs to Nowhere",
+      "era": "ancient",
+      "allowedBiomes": ["shattered_basalt_spires"],
+      "tier": "building",
+      "footprintRadius": 7,
+      "maxSlope": 0.4,
+      "placementZone": "cliff_base",
+      "minSpacing": 36,
+      "parts": [
+        {
+          "name": "basalt_columns",
+          "propId": "basalt_column_group",
+          "offset": [0, 0, -1.8],
+          "yaw": 0.2,
+          "rot": [0, 0.2, 0],
+          "scale": 0.9,
+          "seed": 4,
+          "variation": { "posJitter": 0.2, "rotJitterDeg": 25, "scaleMin": 0.85, "scaleMax": 1.15, "omitChance": 0 }
+        },
+        {
+          "name": "stairs_climb",
+          "propId": "ruin_stairs",
+          "offset": [0.4, 0, 2.1],
+          "yaw": 0.08,
+          "rot": [0, 0.08, 0],
+          "scale": 1.05,
+          "seed": 2,
+          "variation": { "posJitter": 0.2, "rotJitterDeg": 10, "scaleMin": 0.95, "scaleMax": 1.15, "omitChance": 0 }
+        },
+        {
+          "name": "ancient_block_base",
+          "propId": "ancient_stone_block",
+          "offset": [-2.6, 0, 1.4],
+          "yaw": 0.6,
+          "rot": [0, 0.6, 0],
+          "scale": 0.85,
+          "seed": 5,
+          "variation": { "posJitter": 0.3, "rotJitterDeg": 30, "scaleMin": 0.75, "scaleMax": 1.1, "omitChance": 0.25 }
+        }
       ]
     }
   ]

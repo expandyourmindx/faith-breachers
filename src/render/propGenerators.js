@@ -1165,6 +1165,190 @@ export function buildMgNestGeometry(params = {}, seed = 1, { lod = 'full' } = {}
 }
 
 // ---------------------------------------------------------------------------
+// 10. GRAVE CROSS (Trench War - grave_cross)
+// ---------------------------------------------------------------------------
+export function buildGraveCrossGeometry(params = {}, seed = 1, { lod = 'full' } = {}) {
+  const rng = createPropRng(seed);
+  const isDist = lod === 'distant';
+  const height = params.height ?? 1.55;
+  const tiltDeg = params.tiltDeg ?? 12;
+  const style = Math.round(params.style ?? 1); // 0=simple, 1=orthodox/double-bar
+
+  const parts = [];
+  const tiltRad = (tiltDeg * Math.PI) / 180;
+  const rx = rng.range(-tiltRad, tiltRad);
+  const rz = rng.range(-tiltRad, tiltRad);
+  const col = rng.pick(['#523d2d', '#443326', '#614a37', '#5c5852']);
+
+  // Main post
+  const post = new THREE.BoxGeometry(0.11, height, 0.09);
+  parts.push(bakePart(post, { color: col, pos: [0, height * 0.48, 0], rot: [rx, 0, rz], rng }));
+  post.dispose();
+
+  // Crossbar
+  const barW = height * 0.56;
+  const bar = new THREE.BoxGeometry(barW, 0.09, 0.08);
+  parts.push(bakePart(bar, { color: col, pos: [0, height * 0.72, 0.01], rot: [rx, 0, rz + rng.range(-0.08, 0.08)], rng }));
+  bar.dispose();
+
+  if (!isDist && style >= 1) {
+    // Lower slanted footrest bar (Orthodox style from Grave Sites.jpg)
+    const foot = new THREE.BoxGeometry(barW * 0.72, 0.075, 0.07);
+    parts.push(bakePart(foot, { color: col, pos: [0, height * 0.36, 0.01], rot: [rx, 0, rz + 0.36], rng }));
+    foot.dispose();
+  }
+
+  // Small earth/ash mound at base
+  if (!isDist) {
+    const mound = new THREE.CylinderGeometry(0.28, 0.42, 0.16, 5);
+    parts.push(bakePart(mound, { color: '#332c27', pos: [0, 0.07, 0], scale: [1, 1, 1.6], rng }));
+    mound.dispose();
+  }
+
+  return mergeBakedParts(parts);
+}
+
+// ---------------------------------------------------------------------------
+// 11. RUIN STAIRS (Ancient / Industrial - ruin_stairs)
+// ---------------------------------------------------------------------------
+export function buildRuinStairsGeometry(params = {}, seed = 1, { lod = 'full' } = {}) {
+  const rng = createPropRng(seed);
+  const isDist = lod === 'distant';
+  const stepCount = isDist ? 5 : Math.max(4, Math.min(18, Math.round(params.stepCount ?? 12)));
+  const width = params.width ?? 1.8;
+  const height = params.height ?? 5.5;
+  const length = params.length ?? 6.2;
+  const hasRail = !isDist && (params.hasRail ?? 1) >= 0.5;
+
+  const parts = [];
+  const stepH = height / stepCount;
+  const stepD = length / stepCount;
+
+  // Stringer / underside spine
+  const diag = Math.hypot(height, length);
+  const pitch = Math.atan2(height, length);
+  const spine = new THREE.BoxGeometry(width * 0.92, 0.24, diag);
+  parts.push(
+    bakePart(spine, {
+      color: '#524c46',
+      pos: [0, height * 0.5 - 0.12, 0],
+      rot: [pitch, 0, 0],
+      rng,
+    })
+  );
+  spine.dispose();
+
+  for (let i = 0; i < stepCount; i++) {
+    const t = (i + 0.5) / stepCount;
+    const sy = t * height;
+    const sz = (0.5 - t) * length;
+    const sg = new THREE.BoxGeometry(width * rng.range(0.96, 1.04), stepH * 0.65, stepD * 1.15);
+    parts.push(
+      bakePart(sg, {
+        color: rng.pick(['#8a8378', '#787268', '#999186']),
+        pos: [rng.range(-0.03, 0.03), sy, sz],
+        rot: [rng.range(-0.03, 0.03), 0, rng.range(-0.03, 0.03)],
+        jitter: isDist ? 0 : 0.03,
+        jitterSeed: seed * 19 + i,
+        rng,
+      })
+    );
+    sg.dispose();
+  }
+
+  // Broken industrial handrails (Stairs Leading somewhere.jpg)
+  if (hasRail) {
+    for (const side of [-1, 1]) {
+      const rx = side * (width * 0.46);
+      const postCount = 4;
+      for (let p = 0; p < postCount; p++) {
+        const t = p / (postCount - 1);
+        const py = t * height + 0.48;
+        const pz = (0.5 - t) * length;
+        const pg = new THREE.BoxGeometry(0.06, 0.96, 0.06);
+        parts.push(bakePart(pg, { color: '#5e3a28', pos: [rx, py, pz], rot: [0, 0, rng.range(-0.06, 0.06)], rng }));
+        pg.dispose();
+      }
+      const railG = new THREE.BoxGeometry(0.05, 0.05, diag * 0.92);
+      parts.push(
+        bakePart(railG, {
+          color: '#6b422d',
+          pos: [rx, height * 0.5 + 0.94, 0],
+          rot: [pitch, 0, 0],
+          rng,
+        })
+      );
+      railG.dispose();
+    }
+  }
+
+  return mergeBakedParts(parts);
+}
+
+// ---------------------------------------------------------------------------
+// 12. BURNED TREE (Foliage - Hanging Tree.jpg silhouette)
+// ---------------------------------------------------------------------------
+export function buildBurnedTreeGeometry(params = {}, seed = 1, { lod = 'full' } = {}) {
+  const rng = createPropRng(seed);
+  const isDist = lod === 'distant';
+  const height = params.height ?? 7.5;
+  const trunkRadius = params.trunkRadius ?? 0.42;
+  const branchCount = isDist ? 3 : Math.max(3, Math.min(9, Math.round(params.branchCount ?? 6)));
+
+  const parts = [];
+  // Gnarled root flare
+  if (!isDist) {
+    for (let r = 0; r < 4; r++) {
+      const a = (r / 4) * Math.PI * 2 + rng.range(-0.3, 0.3);
+      const rg = new THREE.ConeGeometry(trunkRadius * 0.55, trunkRadius * 2.6, 5);
+      parts.push(
+        bakePart(rg, {
+          color: '#382c24',
+          pos: [Math.cos(a) * trunkRadius * 0.9, trunkRadius * 0.5, Math.sin(a) * trunkRadius * 0.9],
+          rot: [Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9],
+          rng,
+        })
+      );
+      rg.dispose();
+    }
+  }
+
+  // Tapered main trunk
+  const trunk = new THREE.CylinderGeometry(trunkRadius * 0.25, trunkRadius, height * 0.72, isDist ? 5 : 6);
+  parts.push(
+    bakePart(trunk, {
+      color: '#3c3028',
+      pos: [0, height * 0.36, 0],
+      rot: [rng.range(-0.06, 0.06), 0, rng.range(-0.06, 0.06)],
+      jitter: isDist ? 0 : 0.06,
+      jitterSeed: seed + 5,
+      rng,
+    })
+  );
+  trunk.dispose();
+
+  // Bare twisted branches
+  for (let b = 0; b < branchCount; b++) {
+    const a = (b / branchCount) * Math.PI * 2 + rng.range(-0.25, 0.25);
+    const by = height * rng.range(0.48, 0.74);
+    const blen = height * rng.range(0.28, 0.45);
+    const br = new THREE.ConeGeometry(trunkRadius * 0.24, blen, 4);
+    br.translate(0, blen * 0.5, 0);
+    parts.push(
+      bakePart(br, {
+        color: rng.pick(['#332821', '#45372d']),
+        pos: [Math.cos(a) * trunkRadius * 0.25, by, Math.sin(a) * trunkRadius * 0.25],
+        rot: [Math.sin(a) * rng.range(0.65, 1.15), a, -Math.cos(a) * rng.range(0.65, 1.15)],
+        rng,
+      })
+    );
+    br.dispose();
+  }
+
+  return mergeBakedParts(parts);
+}
+
+// ---------------------------------------------------------------------------
 // GENERATOR REGISTRY
 // ---------------------------------------------------------------------------
 export const PROP_GENERATORS = {
@@ -1177,6 +1361,9 @@ export const PROP_GENERATORS = {
   sandbags: buildSandbagWallGeometry,
   barbed_wire: buildBarbedWireGeometry,
   mg_nest: buildMgNestGeometry,
+  grave_cross: buildGraveCrossGeometry,
+  ruin_stairs: buildRuinStairsGeometry,
+  burned_tree: buildBurnedTreeGeometry,
 };
 
 export function buildParametricPropObject(entry, { seed = 1, lod = 'full', paramOverrides = null } = {}) {

@@ -128,6 +128,14 @@ export function serializePropsManifest(rawManifest) {
 }
 
 export async function savePropsManifestToProject(jsonText) {
+  return savePropsFileToProject('props.json', jsonText);
+}
+
+export async function saveVignettesManifestToProject(jsonText) {
+  return savePropsFileToProject('vignettes.json', jsonText);
+}
+
+async function savePropsFileToProject(fileName, jsonText) {
   if (!isSaveToProjectSupported()) {
     throw new Error('File System Access API is not supported in this browser.');
   }
@@ -138,7 +146,7 @@ export async function savePropsManifestToProject(jsonText) {
   } catch {
     throw new Error('Selected folder does not contain a "props" directory. Please pick the project root.');
   }
-  const fileHandle = await propsDir.getFileHandle('props.json', { create: true });
+  const fileHandle = await propsDir.getFileHandle(fileName, { create: true });
   const writable = await fileHandle.createWritable();
   await writable.write(jsonText);
   await writable.close();

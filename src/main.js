@@ -32,7 +32,8 @@ async function init() {
     loadVignettesManifest(),
   ]);
   let currentSeed = resolveSeed();
-  let world = await generateWorldAsync({ config, seed: currentSeed, propsManifest, vignettesManifest });
+  const debugForceVignette = new URLSearchParams(window.location.search).get('tryVignette') || null;
+  let world = await generateWorldAsync({ config, seed: currentSeed, propsManifest, vignettesManifest, debugForceVignette });
 
   // Host side. Single player = a host session with zero guests.
   const sim = createSim({ config, seed: currentSeed, world });
@@ -67,7 +68,7 @@ async function init() {
 
   async function rebuildWorld(newSeed = currentSeed) {
     currentSeed = newSeed;
-    world = await generateWorldAsync({ config, seed: currentSeed, propsManifest, vignettesManifest });
+    world = await generateWorldAsync({ config, seed: currentSeed, propsManifest, vignettesManifest, debugForceVignette });
     sim.setWorld(world);
     input.setView(world.spawn.yaw, 0);
     client.sendCommand(CommandType.LOOK, { yaw: world.spawn.yaw, pitch: 0 });

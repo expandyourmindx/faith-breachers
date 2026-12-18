@@ -250,10 +250,16 @@
       "file": null,
       "era": "WW1",
       "type": "foliage",
+      "tier": "building",
       "biome": "all",
       "sizeRange": [0.8, 1.4],
       "collisionShape": { "kind": "cylinder", "radius": 0.45, "height": 7.5 },
       "emitterType": "none",
+      "params": {
+        "height": { "value": 7.5, "min": 4.0, "max": 12.0, "step": 0.5, "description": "Tree height (m)" },
+        "trunkRadius": { "value": 0.42, "min": 0.2, "max": 0.8, "step": 0.02, "description": "Base trunk radius (m)" },
+        "branchCount": { "value": 6, "min": 3, "max": 9, "step": 1, "description": "Number of bare limbs" }
+      },
       "placeholder": {
         "parts": [
           { "shape": "cone", "size": [0.55, 7.2, 0.55], "offset": [0, 3.6, 0], "color": "#42352c" },
@@ -564,6 +570,40 @@
         "wallRows": { "value": 3, "min": 2, "max": 4, "step": 1, "description": "Sandbag ring height in rows" },
         "casingCount": { "value": 12, "min": 0, "max": 20, "step": 1, "description": "Piled brass shell casings" },
         "barrelYawDeg": { "value": 0, "min": -35, "max": 35, "step": 1, "description": "Machine gun aim yaw (deg)" }
+      }
+    },
+    {
+      "id": "grave_cross",
+      "file": null,
+      "era": "WW1",
+      "type": "debris",
+      "tier": "human",
+      "biome": "all",
+      "sizeRange": [0.8, 1.3],
+      "collisionShape": { "kind": "none" },
+      "emitterType": "none",
+      "params": {
+        "height": { "value": 1.55, "min": 0.9, "max": 2.4, "step": 0.05, "description": "Cross height (m)" },
+        "tiltDeg": { "value": 12, "min": 0, "max": 35, "step": 1, "description": "Max tilt angle (deg)" },
+        "style": { "value": 1, "min": 0, "max": 1, "step": 1, "description": "0=simple, 1=double-bar" }
+      }
+    },
+    {
+      "id": "ruin_stairs",
+      "file": null,
+      "era": "ancient",
+      "type": "ruin",
+      "tier": "building",
+      "biome": "all",
+      "sizeRange": [0.85, 1.25],
+      "collisionShape": { "kind": "box", "width": 1.8, "height": 2.5, "depth": 6.2 },
+      "emitterType": "none",
+      "params": {
+        "stepCount": { "value": 12, "min": 4, "max": 18, "step": 1, "description": "Number of stair treads" },
+        "width": { "value": 1.8, "min": 1.0, "max": 3.2, "step": 0.1, "description": "Stair width (m)" },
+        "height": { "value": 5.5, "min": 2.0, "max": 11.0, "step": 0.5, "description": "Total rise (m)" },
+        "length": { "value": 6.2, "min": 2.5, "max": 12.0, "step": 0.5, "description": "Total run (m)" },
+        "hasRail": { "value": 1, "min": 0, "max": 1, "step": 1, "description": "Include rusted handrail (0/1)" }
       }
     }
   ]

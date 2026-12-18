@@ -2,13 +2,13 @@ import { generateWorld } from './world.js';
 
 // Runs world generation off the main thread so the page never freezes.
 self.onmessage = (e) => {
-  const { id, seed, configValues, propsManifest, vignettesManifest } = e.data;
+  const { id, seed, configValues, propsManifest, vignettesManifest, debugForceVignette = null } = e.data;
   const config = {
     get(path) {
       return configValues[path];
     },
   };
-  const world = generateWorld({ config, seed, propsManifest, vignettesManifest });
+  const world = generateWorld({ config, seed, propsManifest, vignettesManifest, debugForceVignette });
   const transfer = [
     world.heights.buffer,
     world.hardness.buffer,

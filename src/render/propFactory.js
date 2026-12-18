@@ -17,10 +17,14 @@ export async function loadPropsManifest() {
   return Array.isArray(data?.props) ? data.props : [];
 }
 
-export async function loadVignettesManifest() {
+export async function loadVignettesManifestRaw() {
   const res = await fetch('/props/vignettes.json', { cache: 'no-store' });
-  if (!res.ok) return [];
-  const data = await res.json();
+  if (!res.ok) return { _doc: '', vignettes: [] };
+  return await res.json();
+}
+
+export async function loadVignettesManifest() {
+  const data = await loadVignettesManifestRaw();
   return Array.isArray(data?.vignettes) ? data.vignettes : [];
 }
 
