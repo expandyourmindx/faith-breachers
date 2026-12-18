@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Faith Breachers — Prop Workshop</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #14181e;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #e5e7eb;
+    }
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+    }
+    #ref-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 4;
+    }
+    #ref-overlay.visible {
+      display: flex;
+    }
+    #ref-overlay img {
+      max-width: 82vw;
+      max-height: 82vh;
+      object-fit: contain;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.65);
+    }
+    #hud {
+      position: fixed;
+      left: 14px;
+      top: 14px;
+      z-index: 10;
+      background: rgba(15, 18, 24, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 6px;
+      padding: 10px 14px;
+      font-size: 12px;
+      line-height: 1.55;
+      pointer-events: none;
+      min-width: 240px;
+    }
+    #hud .title {
+      font-weight: 700;
+      color: #f59e0b;
+      margin-bottom: 4px;
+      font-size: 13px;
+    }
+    #hud .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    #hud .label {
+      color: #9ca3af;
+    }
+    #hud .val {
+      color: #f3f4f6;
+      font-weight: 600;
+    }
+    #hud .warn {
+      color: #f87171;
+    }
+    #hud .ok {
+      color: #34d399;
+    }
+    #help-bar {
+      position: fixed;
+      left: 14px;
+      bottom: 14px;
+      z-index: 10;
+      background: rgba(15, 18, 24, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 11px;
+      color: #cbd5e1;
+      pointer-events: none;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js",
+        "three/addons/": "/vendor/three/addons/",
+        "lil-gui": "/vendor/lil-gui/lil-gui.esm.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+  <div id="ref-overlay"><img id="ref-img" alt="Reference overlay"></div>
+  <div id="hud">
+    <div class="title" id="hud-prop">Prop Workshop</div>
+    <div class="row"><span class="label">Tier</span><span class="val" id="hud-tier">-</span></div>
+    <div class="row"><span class="label">LOD</span><span class="val" id="hud-lod">full</span></div>
+    <div class="row"><span class="label">Triangles</span><span class="val" id="hud-tris">-</span></div>
+    <div class="row"><span class="label">Draw Calls</span><span class="val" id="hud-calls">-</span></div>
+    <div class="row"><span class="label">Dimensions</span><span class="val" id="hud-size">-</span></div>
+    <div class="row"><span class="label">Camera</span><span class="val" id="hud-cam">orbit</span></div>
+    <div class="row"><span class="label">Lighting</span><span class="val" id="hud-light">basalt</span></div>
+    <div class="row"><span class="label">Reference</span><span class="val" id="hud-ref">none</span></div>
+  </div>
+  <div id="help-bar">
+    [E] Player Eye / Orbit &nbsp;|&nbsp; [G] 9-Grid &nbsp;|&nbsp; [H] 2m Human &nbsp;|&nbsp; [R] Reference Overlay &nbsp;|&nbsp; [L / F10] Review / Basalt Light &nbsp;|&nbsp; [N] Next Seed
+  </div>
+  <script type="module" src="/workshop/workshop.js"></script>
+</body>
+</html>

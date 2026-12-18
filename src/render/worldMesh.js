@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { resolveActivePreset } from './atmosphere.js';
-import { buildPartGeometry, createPropObject } from './propFactory.js?v=2';
+import { buildPartGeometry, createPropObject, getParametricPropGeometry, hasParametricGenerator } from './propFactory.js?v=3';
+import { buildShardSpireGeometry } from './propGenerators.js';
 
 function hash01(i) {
   let x = (i ^ 0x9e3779b9) >>> 0;
@@ -276,6 +277,30 @@ function buildInstancedProps(world, propsManifest) {
   for (const [propId, list] of grouped) {
     const entry = byId.get(propId);
     if (!entry) continue;
+
+    if (hasParametricGenerator(propId)) {
+      const geom = getParametricPropGeometry(entry, { seed: 1, lod: 'full' });
+      const mat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.88,
+        metalness: 0.06,
+        flatShading: true,
+      });
+      const inst = new THREE.InstancedMesh(geom, mat, list.length);
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        parentObj.position.set(p.x, p.y, p.z);
+        parentObj.rotation.set(p.tiltX ?? 0, p.yaw ?? 0, p.tiltZ ?? 0, 'YXZ');
+        parentObj.scale.setScalar(p.scale ?? 1);
+        parentObj.updateMatrix();
+        inst.setMatrixAt(i, parentObj.matrix);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      group.add(inst);
+      continue;
+    }
+
     const ph = entry.placeholder ?? { shape: 'box', dimensions: [1, 1, 1], color: '#888888' };
     const parts =
       Array.isArray(ph.parts) && ph.parts.length > 0
@@ -401,9 +426,18 @@ function buildHeroLandforms(world, config) {
 
   // 2. Chunked Shard Spires (4 spatial quadrants).
   if (hero.spires?.length) {
-    const spireGeom = new THREE.ConeGeometry(1, 1, 5);
-    spireGeom.translate(0, 0.5, 0);
-    const spireMat = new THREE.MeshStandardMaterial({ roughness: 0.86, flatShading: true });
+    const spireGeom = buildShardSpireGeometry(
+      { segments: 5, sides: 6, height: 1, baseRadius: 1, leanDeg: 10, twistDeg: 20, jaggedness: 0.24, tipChip: 0.65 },
+      7,
+      { lod: 'full' }
+    );
+    const spireMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, flatShading: true });
+    const spireTints = [
+      new THREE.Color('#ffffff'),
+      new THREE.Color('#e6e2de'),
+      new THREE.Color('#d4cec9'),
+      new THREE.Color('#c8b8ae'),
+    ];
     const chunks = [[], [], [], []];
     for (const s of hero.spires) {
       const q = (s.x >= cx0 ? 1 : 0) | (s.z >= cz0 ? 2 : 0);
@@ -419,7 +453,7 @@ function buildHeroLandforms(world, config) {
         dummy.scale.set(s.radius, s.height, s.radius * 0.82);
         dummy.updateMatrix();
         inst.setMatrixAt(i, dummy.matrix);
-        inst.setColorAt(i, basaltColors[(s.colorIdx ?? 0) % basaltColors.length]);
+        inst.setColorAt(i, spireTints[(s.colorIdx ?? 0) % spireTints.length]);
       }
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;

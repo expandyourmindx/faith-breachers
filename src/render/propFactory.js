@@ -1,13 +1,19 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { PROP_GENERATORS, buildParametricPropObject } from './propGenerators.js';
 
 const loader = new GLTFLoader();
 const modelCache = new Map();
+const kitProbeCache = new Map();
 
-export async function loadPropsManifest() {
+export async function loadPropsManifestRaw() {
   const res = await fetch('/props/props.json', { cache: 'no-store' });
   if (!res.ok) throw new Error(`Failed to load /props/props.json: HTTP ${res.status}`);
-  const data = await res.json();
+  return await res.json();
+}
+
+export async function loadPropsManifest() {
+  const data = await loadPropsManifestRaw();
   return Array.isArray(data?.props) ? data.props : [];
 }
 
@@ -90,13 +96,73 @@ function buildPlaceholderObject(entry) {
   return group;
 }
 
-export async function createPropObject(entry) {
-  if (entry?.file) {
-    if (!modelCache.has(entry.file)) {
-      modelCache.set(entry.file, loader.loadAsync(entry.file));
+async function resolveKitGlbUrl(entry) {
+  if (entry?.file) return entry.file;
+  if (!entry?.id) return null;
+  if (kitProbeCache.has(entry.id)) return kitProbeCache.get(entry.id);
+  const candidate = `/props/kits/${entry.id}/${entry.id}.glb`;
+  try {
+    const res = await fetch(candidate, { method: 'HEAD', cache: 'no-store' });
+    const found = res.ok ? candidate : null;
+    kitProbeCache.set(entry.id, found);
+    return found;
+  } catch {
+    kitProbeCache.set(entry.id, null);
+    return null;
+  }
+}
+
+function applyKitParameters(obj, entry, options = {}) {
+  const params = entry?.params ?? {};
+  const overrides = options.paramOverrides ?? {};
+  const scale = overrides.scale ?? params.scale?.value ?? 1;
+  const leanDeg = overrides.leanDeg ?? params.leanDeg?.value ?? 0;
+  const breakage = overrides.breakage ?? params.breakage?.value ?? 0;
+  obj.scale.multiplyScalar(scale);
+  if (leanDeg) {
+    obj.rotation.z += (leanDeg * Math.PI) / 180;
+  }
+  if (breakage > 0) {
+    let idx = 0;
+    obj.traverse((child) => {
+      if (child.isMesh) {
+        idx++;
+        if ((idx % 5) / 5 < breakage * 0.5) {
+          child.rotation.x += breakage * 0.25;
+        }
+      }
+    });
+  }
+  return obj;
+}
+
+export function hasParametricGenerator(propId) {
+  return Boolean(PROP_GENERATORS[propId]);
+}
+
+export function getParametricPropGeometry(entry, { seed = 1, lod = 'full', paramOverrides = null } = {}) {
+  const gen = PROP_GENERATORS[entry.id];
+  if (!gen) return null;
+  const params = {};
+  if (entry.params) {
+    for (const [k, def] of Object.entries(entry.params)) {
+      params[k] = paramOverrides?.[k] !== undefined ? paramOverrides[k] : def.value;
     }
-    const gltf = await modelCache.get(entry.file);
-    return gltf.scene.clone();
+  }
+  return gen(params, seed, { lod });
+}
+
+export async function createPropObject(entry, options = {}) {
+  const glbUrl = await resolveKitGlbUrl(entry);
+  if (glbUrl) {
+    if (!modelCache.has(glbUrl)) {
+      modelCache.set(glbUrl, loader.loadAsync(glbUrl));
+    }
+    const gltf = await modelCache.get(glbUrl);
+    return applyKitParameters(gltf.scene.clone(), entry, options);
+  }
+  if (entry?.id && PROP_GENERATORS[entry.id]) {
+    return buildParametricPropObject(entry, options);
   }
   return buildPlaceholderObject(entry);
 }

@@ -122,3 +122,24 @@ export async function saveSystemToProject(systemName, jsonText) {
   await writable.write(jsonText);
   await writable.close();
 }
+
+export function serializePropsManifest(rawManifest) {
+  return JSON.stringify(rawManifest, null, 2).replace(/\r\n/g, '\n') + '\n';
+}
+
+export async function savePropsManifestToProject(jsonText) {
+  if (!isSaveToProjectSupported()) {
+    throw new Error('File System Access API is not supported in this browser.');
+  }
+  const root = await getProjectRootHandle();
+  let propsDir;
+  try {
+    propsDir = await root.getDirectoryHandle('props', { create: false });
+  } catch {
+    throw new Error('Selected folder does not contain a "props" directory. Please pick the project root.');
+  }
+  const fileHandle = await propsDir.getFileHandle('props.json', { create: true });
+  const writable = await fileHandle.createWritable();
+  await writable.write(jsonText);
+  await writable.close();
+}

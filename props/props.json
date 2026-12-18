@@ -1,4 +1,10 @@
 {
+  "tierBudgets": {
+    "human": { "full": 300, "distant": 80 },
+    "building": { "full": 1500, "distant": 350 },
+    "monumental": { "full": 5000, "distant": 900 },
+    "colossal": { "full": 12000, "distant": 1800 }
+  },
   "props": [
     {
       "id": "obelisk",
@@ -98,10 +104,20 @@
       "file": null,
       "era": "WW1",
       "type": "cover",
+      "tier": "human",
       "biome": "all",
       "sizeRange": [0.85, 1.2],
       "collisionShape": { "kind": "box", "width": 2.2, "height": 0.9, "depth": 0.8 },
       "emitterType": "none",
+      "params": {
+        "rows": { "value": 3, "min": 2, "max": 5, "step": 1, "description": "Number of stacked sandbag rows" },
+        "bagsPerRow": { "value": 4, "min": 2, "max": 7, "step": 1, "description": "Bags along the bottom row" },
+        "bagWidth": { "value": 0.78, "min": 0.5, "max": 1.1, "step": 0.02, "description": "Width of an individual sandbag (m)" },
+        "bagHeight": { "value": 0.28, "min": 0.18, "max": 0.4, "step": 0.01, "description": "Height of an individual sandbag (m)" },
+        "bagDepth": { "value": 0.48, "min": 0.3, "max": 0.7, "step": 0.02, "description": "Depth of an individual sandbag (m)" },
+        "sag": { "value": 0.14, "min": 0.0, "max": 0.3, "step": 0.02, "description": "Center sag and pinch on each bag" },
+        "variation": { "value": 0.08, "min": 0.0, "max": 0.25, "step": 0.01, "description": "Random placement and tilt jitter" }
+      },
       "placeholder": {
         "parts": [
           { "shape": "box", "size": [0.95, 0.3, 0.65], "offset": [-0.55, 0.15, 0], "color": "#b4a178" },
@@ -117,10 +133,19 @@
       "file": null,
       "era": "WW1",
       "type": "obstacle",
+      "tier": "human",
       "biome": "all",
       "sizeRange": [0.8, 1.3],
       "collisionShape": { "kind": "none" },
       "emitterType": "none",
+      "params": {
+        "postCount": { "value": 3, "min": 2, "max": 6, "step": 1, "description": "Number of crossed picket posts" },
+        "strandCount": { "value": 4, "min": 2, "max": 5, "step": 1, "description": "Number of wire strands between posts" },
+        "length": { "value": 3.4, "min": 1.8, "max": 6.0, "step": 0.1, "description": "Total run length (m)" },
+        "height": { "value": 1.25, "min": 0.7, "max": 1.9, "step": 0.05, "description": "Post height (m)" },
+        "sag": { "value": 0.16, "min": 0.0, "max": 0.4, "step": 0.02, "description": "Catenary sag per span (m)" },
+        "breakChance": { "value": 0.25, "min": 0.0, "max": 0.8, "step": 0.05, "description": "Probability a strand is snapped" }
+      },
       "placeholder": {
         "parts": [
           { "shape": "cylinder", "size": [0.08, 1.4, 0.08], "offset": [-1.2, 0.68, 0], "rotation": [0.15, 0, -0.18], "color": "#6b442d" },
@@ -300,6 +325,14 @@
       "sizeRange": [0.95, 1.15],
       "collisionShape": { "kind": "box", "width": 22.0, "height": 34.0, "depth": 8.0 },
       "emitterType": "none",
+      "params": {
+        "width": { "value": 24, "min": 14, "max": 40, "step": 1, "description": "Facade width (m)" },
+        "height": { "value": 32, "min": 18, "max": 56, "step": 1, "description": "Total facade height (m)" },
+        "depth": { "value": 10, "min": 6, "max": 18, "step": 0.5, "description": "Facade depth (m)" },
+        "columnCount": { "value": 6, "min": 4, "max": 8, "step": 2, "description": "Number of front columns" },
+        "brokenColumns": { "value": 2, "min": 0, "max": 4, "step": 1, "description": "Number of snapped/fallen columns" },
+        "pedimentDamage": { "value": 0.45, "min": 0.0, "max": 1.0, "step": 0.05, "description": "How much of one pediment wing collapsed" }
+      },
       "placeholder": {
         "parts": [
           { "shape": "box", "size": [22.0, 2.4, 8.0], "offset": [0, 1.2, 0], "color": "#a8a296" },
@@ -324,6 +357,13 @@
       "sizeRange": [0.95, 1.15],
       "collisionShape": { "kind": "box", "width": 24.0, "height": 36.0, "depth": 6.0 },
       "emitterType": "none",
+      "params": {
+        "width": { "value": 24, "min": 14, "max": 42, "step": 1, "description": "Outer span width (m)" },
+        "height": { "value": 34, "min": 20, "max": 60, "step": 1, "description": "Total arch height (m)" },
+        "depth": { "value": 6.5, "min": 4.0, "max": 12.0, "step": 0.5, "description": "Arch thickness (m)" },
+        "blockCourses": { "value": 7, "min": 4, "max": 10, "step": 1, "description": "Weathered block courses per pier" },
+        "rubbleCount": { "value": 8, "min": 0, "max": 14, "step": 1, "description": "Fallen rubble blocks at pier bases" }
+      },
       "placeholder": {
         "parts": [
           { "shape": "box", "size": [5.5, 30.0, 5.5], "offset": [-8.5, 15.0, 0], "color": "#beb8aa" },
@@ -432,6 +472,98 @@
           { "shape": "cylinder", "size": [3.6, 0.5, 3.6], "offset": [0, 18.5, 0], "rotation": [0.85, 0.4, 0], "color": "#c27240" },
           { "shape": "octahedron", "size": [1.4, 1.8, 1.4], "offset": [0, 24.5, 0], "color": "#7ef9ff", "emissive": "#7ef9ff" }
         ]
+      }
+    },
+    {
+      "id": "shard_spire",
+      "file": null,
+      "era": "geology",
+      "type": "hero_landform",
+      "tier": "monumental",
+      "biome": "shattered_basalt_spires",
+      "sizeRange": [0.7, 1.6],
+      "collisionShape": { "kind": "cylinder", "radius": 3.5, "height": 28 },
+      "emitterType": "none",
+      "params": {
+        "segments": { "value": 5, "min": 3, "max": 6, "step": 1, "description": "Stacked tapering segments" },
+        "sides": { "value": 6, "min": 5, "max": 7, "step": 1, "description": "Polygon sides per segment" },
+        "height": { "value": 28, "min": 8, "max": 80, "step": 1, "description": "Total spire height (m)" },
+        "baseRadius": { "value": 3.8, "min": 1.4, "max": 10.0, "step": 0.2, "description": "Base radius (m)" },
+        "leanDeg": { "value": 14, "min": 0, "max": 32, "step": 1, "description": "Overall lean angle (deg)" },
+        "twistDeg": { "value": 22, "min": 0, "max": 45, "step": 1, "description": "Twist per stacked segment (deg)" },
+        "jaggedness": { "value": 0.28, "min": 0.0, "max": 0.6, "step": 0.02, "description": "Vertex fracture jitter" },
+        "offsetAmount": { "value": 0.55, "min": 0.0, "max": 1.2, "step": 0.05, "description": "Sideways segment offset" },
+        "tipChip": { "value": 0.65, "min": 0.0, "max": 1.0, "step": 0.05, "description": "Chipped bevel on the spire tip" }
+      }
+    },
+    {
+      "id": "basalt_column_group",
+      "file": null,
+      "era": "geology",
+      "type": "hero_landform",
+      "tier": "building",
+      "biome": "shattered_basalt_spires",
+      "sizeRange": [0.7, 1.5],
+      "collisionShape": { "kind": "cylinder", "radius": 3.8, "height": 11 },
+      "emitterType": "none",
+      "params": {
+        "columnCount": { "value": 9, "min": 4, "max": 16, "step": 1, "description": "Hex columns in the cluster" },
+        "height": { "value": 11, "min": 3, "max": 28, "step": 0.5, "description": "Tallest organ-pipe column height (m)" },
+        "columnRadius": { "value": 1.05, "min": 0.5, "max": 2.4, "step": 0.05, "description": "Base hex column radius (m)" },
+        "bevelAmount": { "value": 0.35, "min": 0.0, "max": 0.8, "step": 0.05, "description": "Broken/beveled top cap ratio" },
+        "toppledCount": { "value": 3, "min": 0, "max": 6, "step": 1, "description": "Toppled hex segments at base" }
+      }
+    },
+    {
+      "id": "ridge_crown_strip",
+      "file": null,
+      "era": "geology",
+      "type": "hero_landform",
+      "tier": "building",
+      "biome": "shattered_basalt_spires",
+      "sizeRange": [0.8, 1.4],
+      "collisionShape": { "kind": "box", "width": 24, "height": 10, "depth": 4.2 },
+      "emitterType": "none",
+      "params": {
+        "spikeCount": { "value": 9, "min": 4, "max": 16, "step": 1, "description": "Number of sawtooth spikes" },
+        "length": { "value": 24, "min": 10, "max": 50, "step": 1, "description": "Strip length along ridgeline (m)" },
+        "height": { "value": 10, "min": 4, "max": 24, "step": 0.5, "description": "Peak spike height (m)" },
+        "width": { "value": 4.2, "min": 2.0, "max": 9.0, "step": 0.2, "description": "Base ridge width (m)" },
+        "leanDeg": { "value": 18, "min": 0, "max": 35, "step": 1, "description": "Spike lean angle (deg)" }
+      }
+    },
+    {
+      "id": "carved_statue",
+      "file": null,
+      "era": "ancient",
+      "type": "monumental_ruin",
+      "tier": "monumental",
+      "biome": "all",
+      "sizeRange": [0.9, 1.2],
+      "collisionShape": { "kind": "cylinder", "radius": 6.5, "height": 36 },
+      "emitterType": "none",
+      "params": {
+        "height": { "value": 36, "min": 16, "max": 70, "step": 1, "description": "Total statue height (m)" },
+        "shoulderWidth": { "value": 13.5, "min": 6.0, "max": 24.0, "step": 0.5, "description": "Shoulder span (m)" },
+        "headTiltDeg": { "value": 10, "min": 0, "max": 24, "step": 1, "description": "Sideways hood tilt (deg)" },
+        "hunch": { "value": 0.35, "min": 0.0, "max": 0.7, "step": 0.05, "description": "Forward hunch of shoulders and hood" }
+      }
+    },
+    {
+      "id": "mg_nest",
+      "file": null,
+      "era": "WW1",
+      "type": "fortification",
+      "tier": "building",
+      "biome": "all",
+      "sizeRange": [0.9, 1.15],
+      "collisionShape": { "kind": "cylinder", "radius": 1.6, "height": 1.2 },
+      "emitterType": "none",
+      "params": {
+        "radius": { "value": 1.55, "min": 1.1, "max": 2.4, "step": 0.05, "description": "Sandbag ring radius (m)" },
+        "wallRows": { "value": 3, "min": 2, "max": 4, "step": 1, "description": "Sandbag ring height in rows" },
+        "casingCount": { "value": 12, "min": 0, "max": 20, "step": 1, "description": "Piled brass shell casings" },
+        "barrelYawDeg": { "value": 0, "min": -35, "max": 35, "step": 1, "description": "Machine gun aim yaw (deg)" }
       }
     }
   ]
