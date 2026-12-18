@@ -50,9 +50,9 @@ function collectConfigSnapshot(config) {
   return out;
 }
 
-export function generateWorldAsync({ config, seed, propsManifest = [] }) {
+export function generateWorldAsync({ config, seed, propsManifest = [], vignettesManifest = [] }) {
   if (typeof Worker === 'undefined') {
-    return Promise.resolve(generateWorld({ config, seed, propsManifest }));
+    return Promise.resolve(generateWorld({ config, seed, propsManifest, vignettesManifest }));
   }
   if (!worker) {
     worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -73,6 +73,6 @@ export function generateWorldAsync({ config, seed, propsManifest = [] }) {
     };
     worker.addEventListener('message', onMsg);
     worker.addEventListener('error', onErr);
-    worker.postMessage({ id, seed, configValues, propsManifest });
+    worker.postMessage({ id, seed, configValues, propsManifest, vignettesManifest });
   });
 }

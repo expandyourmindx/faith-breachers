@@ -1,0 +1,82 @@
+{
+  "_doc": "Authored vignette templates. Each template has: id, eventType (sector_held | sector_broke | artillery_battery | command_post | support_line | no_mans_land | arctech_engagement), label, and parts: [{ propId, offset: [dx, dz], yaw, scale }].",
+  "vignettes": [
+    {
+      "id": "last_stand",
+      "eventType": "sector_held",
+      "label": "Last Stand",
+      "parts": [
+        { "propId": "trench_wall", "offset": [0, 0], "yaw": 0, "scale": 0.95 },
+        { "propId": "sandbags", "offset": [-1.8, 0.9], "yaw": 0.25, "scale": 1.0 },
+        { "propId": "sandbags", "offset": [1.8, 0.8], "yaw": -0.2, "scale": 0.95 },
+        { "propId": "shell_casings", "offset": [-0.5, -1.1], "yaw": 0.6, "scale": 1.2 },
+        { "propId": "shell_casings", "offset": [0.7, -1.0], "yaw": -0.4, "scale": 1.1 }
+      ]
+    },
+    {
+      "id": "abandoned_battery",
+      "eventType": "artillery_battery",
+      "label": "Abandoned Battery",
+      "parts": [
+        { "propId": "broken_bastion_wall", "offset": [0, 0], "yaw": 0, "scale": 0.65 },
+        { "propId": "sandbags", "offset": [-2.8, 1.4], "yaw": 0.4, "scale": 1.1 },
+        { "propId": "sandbags", "offset": [2.8, 1.4], "yaw": -0.4, "scale": 1.1 },
+        { "propId": "shell_casings", "offset": [-1.2, -1.8], "yaw": 0.1, "scale": 1.3 },
+        { "propId": "shell_casings", "offset": [1.3, -1.9], "yaw": 1.1, "scale": 1.3 }
+      ]
+    },
+    {
+      "id": "breach_point",
+      "eventType": "sector_broke",
+      "label": "Breach Point",
+      "parts": [
+        { "propId": "barbed_wire", "offset": [-2.6, 0.4], "yaw": 0.35, "scale": 1.0 },
+        { "propId": "barbed_wire", "offset": [2.7, -0.3], "yaw": -0.45, "scale": 1.0 },
+        { "propId": "sandbags", "offset": [0.4, -1.6], "yaw": 0.8, "scale": 0.95 },
+        { "propId": "arc_coil", "offset": [-0.6, 1.2], "yaw": 0.5, "scale": 0.9 }
+      ]
+    },
+    {
+      "id": "field_grave",
+      "eventType": "no_mans_land",
+      "label": "Field Grave",
+      "parts": [
+        { "propId": "ancient_stone_block", "offset": [0, 0], "yaw": 0.15, "scale": 0.55 },
+        { "propId": "barbed_wire", "offset": [0.9, 0.3], "yaw": 1.5, "scale": 0.55 },
+        { "propId": "shell_casings", "offset": [-0.8, 0.7], "yaw": 0.4, "scale": 0.9 }
+      ]
+    },
+    {
+      "id": "supply_dump",
+      "eventType": "command_post",
+      "label": "Supply Dump",
+      "parts": [
+        { "propId": "sandbags", "offset": [-1.4, 0], "yaw": 0.1, "scale": 1.1 },
+        { "propId": "sandbags", "offset": [1.4, 0.2], "yaw": -0.15, "scale": 1.05 },
+        { "propId": "trench_wall", "offset": [0, -1.8], "yaw": 0, "scale": 0.85 },
+        { "propId": "shell_casings", "offset": [0.2, 1.2], "yaw": 0.8, "scale": 1.2 }
+      ]
+    },
+    {
+      "id": "field_hospital",
+      "eventType": "support_line",
+      "label": "Field Hospital",
+      "parts": [
+        { "propId": "trench_wall", "offset": [-2.2, 0], "yaw": 1.57, "scale": 0.9 },
+        { "propId": "trench_wall", "offset": [2.2, 0], "yaw": 1.57, "scale": 0.9 },
+        { "propId": "sandbags", "offset": [0, 1.5], "yaw": 0, "scale": 1.0 },
+        { "propId": "arc_tube", "offset": [0.6, -0.8], "yaw": 0.3, "scale": 0.9 }
+      ]
+    },
+    {
+      "id": "arc_tech_death_site",
+      "eventType": "arctech_engagement",
+      "label": "Arc-Tech Death Site",
+      "parts": [
+        { "propId": "wrecked_hulk", "offset": [0, 0], "yaw": 0.4, "scale": 0.85 },
+        { "propId": "arc_coil", "offset": [-3.8, 2.2], "yaw": -0.5, "scale": 1.05 },
+        { "propId": "arc_tube", "offset": [3.5, -2.0], "yaw": 0.9, "scale": 1.0 }
+      ]
+    }
+  ]
+}

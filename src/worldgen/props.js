@@ -66,12 +66,13 @@ function isExcluded(x, z, { site, pois, paths, trailWidth }) {
   return false;
 }
 
-function makePlacement(entry, x, z, scale, yaw, sink, tiltX, tiltZ, geo) {
+function makePlacement(entry, x, z, scale, yaw, sink, tiltX, tiltZ, geo, eventTag) {
   const y = geo.heightAt(x, z) - sink;
   return {
     propId: entry.id,
     era: entry.era,
     type: entry.type,
+    event: eventTag,
     x,
     y,
     z,
@@ -109,54 +110,55 @@ function buildCollider(entry, p) {
   };
 }
 
-export function generatePropsAndVignettes({ config, rng, geo, site, battle, pois, paths, manifest }) {
+export function generatePropsAndVignettes({
+  config,
+  rng,
+  geo,
+  site,
+  battle,
+  pois,
+  paths,
+  manifest,
+  vignettesManifest = [],
+}) {
   if (!Array.isArray(manifest) || manifest.length === 0) {
-    return { placements: [], colliders: [], emitters: [] };
+    return { placements: [], colliders: [], emitters: [], vignettes: [], ancientCount: 0 };
   }
 
-  const propStream = rng.stream('worldgen.props');
+  const ancientStream = rng.stream('worldgen.era.ancient');
+  const trenchPropStream = rng.stream('worldgen.era.trench.props');
+  const arcPropStream = rng.stream('worldgen.era.arctech.props');
   const vignetteStream = rng.stream('worldgen.vignettes');
   const firstViewStream = rng.stream('worldgen.firstview');
 
   const trailWidth = readNum(config, 'world.battle.trailWidth', 3.5);
-  const scatterBudget = Math.round(readNum(config, 'world.props.scatterCount', 200));
   const largeBudget = Math.round(readNum(config, 'world.props.largePropCount', 14));
-  const vignetteCount = Math.round(readNum(config, 'world.props.vignetteCount', 16));
-
   const exclusions = { site, pois, paths, trailWidth };
+
+  const byId = new Map(manifest.map((p) => [p.id, p]));
   const placements = [];
   const colliders = [];
   const emitters = [];
+  const placedVignettes = [];
+  let largePlaced = 0;
 
-  const ancientSmall = selectByTags(manifest, { era: 'ancient', type: 'ruin' });
-  const ancientLarge = selectByTags(manifest, { era: 'ancient', type: 'large_ruin' });
-  const trenchProps = [
-    ...selectByTags(manifest, { era: 'WW1', type: 'fortification' }),
-    ...selectByTags(manifest, { era: 'WW1', type: 'cover' }),
-    ...selectByTags(manifest, { era: 'WW1', type: 'obstacle' }),
-  ];
-  const ww1Large = selectByTags(manifest, { era: 'WW1', type: 'large_fortification' });
-  const treePool = selectByTags(manifest, { era: 'WW1', type: 'foliage' });
-  const arcSmall = selectByTags(manifest, { era: 'arc-tech', type: 'wreckage' });
-  const arcLarge = selectByTags(manifest, { era: 'arc-tech', type: 'large_wreck' });
-  const largePool = [...ancientLarge, ...ww1Large, ...arcLarge];
-  const debrisPool = selectByTags(manifest, { era: 'WW1', type: 'debris' });
-  const cradleEntry = pickFrom(selectByTags(manifest, { type: 'cradle' }), propStream);
-  const obeliskEntry = pickFrom(selectByTags(manifest, { type: 'landmark' }), propStream);
-
-  function addPlacement(entry, x, z, stream, yawOverride = null) {
+  function addPlacement(entry, x, z, stream, yawOverride = null, scaleOverride = null, eventTag = 'battle') {
     if (!entry) return false;
+    if (geo.isWater(x, z) || isExcluded(x, z, exclusions)) return false;
     const [sMin, sMax] = entry.sizeRange ?? [1, 1];
-    const scale = stream.range(sMin, sMax);
+    const scale = scaleOverride ?? stream.range(sMin, sMax);
     const yaw = yawOverride ?? stream.range(-PI, PI);
     const { sink, tiltX, tiltZ } = eraSinkAndTilt(entry.era, stream, config);
-    const p = makePlacement(entry, x, z, scale, yaw, sink, tiltX, tiltZ, geo);
+    const p = makePlacement(entry, x, z, scale, yaw, sink, tiltX, tiltZ, geo, eventTag);
     placements.push(p);
     const col = buildCollider(entry, p);
     if (col) colliders.push(col);
     if (p.emitterType) emitters.push({ type: p.emitterType, x: p.x, y: p.y, z: p.z });
     return true;
   }
+
+  const cradleEntry = pickFrom(selectByTags(manifest, { type: 'cradle' }), trenchPropStream);
+  const obeliskEntry = pickFrom(selectByTags(manifest, { type: 'landmark' }), ancientStream);
 
   if (obeliskEntry) {
     const col = buildCollider(obeliskEntry, { ...site.obelisk.pos, scale: 1, yaw: 0 });
@@ -165,7 +167,6 @@ export function generatePropsAndVignettes({ config, rng, geo, site, battle, pois
       emitters.push({ type: obeliskEntry.emitterType, ...site.obelisk.pos });
     }
   }
-
   for (const poi of pois) {
     if (!cradleEntry) continue;
     const col = buildCollider(cradleEntry, { ...poi.pos, scale: 1, yaw: poi.yaw });
@@ -175,137 +176,223 @@ export function generatePropsAndVignettes({ config, rng, geo, site, battle, pois
     }
   }
 
-  // 1. First view: one LARGE framing prop at 12-19u inside the starting view cone,
-  //    plus a large midground silhouette at 48-78u.
+  const ancientSmall = selectByTags(manifest, { era: 'ancient', type: 'ruin' });
+  const ancientLarge = selectByTags(manifest, { era: 'ancient', type: 'large_ruin' });
+  const sandbags = byId.get('sandbags');
+  const trenchWall = byId.get('trench_wall');
+  const barbedWire = byId.get('barbed_wire');
+  const casings = byId.get('shell_casings');
+  const bastionWall = byId.get('broken_bastion_wall');
+  const burnedTree = byId.get('burned_tree');
+  const arcCoil = byId.get('arc_coil');
+  const arcTube = byId.get('arc_tube');
+  const wreckedHulk = byId.get('wrecked_hulk');
+
+  // --- First View framing (reacting to geology + battle) ---
   const sp = site.spawn.pos;
   const fwdX = -approxSin(site.spawn.yaw);
   const fwdZ = -approxCos(site.spawn.yaw);
   const rightX = approxCos(site.spawn.yaw);
   const rightZ = -approxSin(site.spawn.yaw);
-
-  for (const [dMin, dMax, latMin, latMax, pool] of [
-    [13, 19, 4.5, 8.0, largePool.length ? largePool : trenchProps],
-    [48, 76, 8, 16, largePool.length ? largePool : ancientSmall],
+  const fgPool = [bastionWall, wreckedHulk, ...ancientLarge].filter(Boolean);
+  for (const [dMin, dMax, latMin, latMax] of [
+    [13, 19, 4.5, 8.0],
+    [48, 76, 8, 16],
   ]) {
     for (let attempt = 0; attempt < 14; attempt++) {
       const dist = firstViewStream.range(dMin, dMax);
       const side = (attempt % 2 === 0 ? 1 : -1) * firstViewStream.range(latMin, latMax);
       const x = sp.x + fwdX * dist + rightX * side;
       const z = sp.z + fwdZ * dist + rightZ * side;
-      if (!geo.isWater(x, z) && !isExcluded(x, z, exclusions)) {
-        addPlacement(pickFrom(pool, firstViewStream), x, z, firstViewStream, site.spawn.yaw + 0.45);
+      if (addPlacement(pickFrom(fgPool, firstViewStream), x, z, firstViewStream, site.spawn.yaw + 0.45, null, 'first_view')) {
         break;
       }
     }
   }
 
+  // --- ERA 1: ANCIENT RUINS (hard-rock outcrops & high ground, ignoring battle lines) ---
   const ringCx = site.playableCenter.x;
   const ringCz = site.playableCenter.z;
-  const ringR = site.playableRadius * 0.92;
-
-  // 2. Story vignettes inside the playable ring.
-  for (let v = 0; v < vignetteCount; v++) {
+  const ringR = site.playableRadius * 0.9;
+  let ancientCount = 0;
+  for (let c = 0; c < 14; c++) {
     let cx = 0;
     let cz = 0;
-    let ok = false;
-    for (let attempt = 0; attempt < 15; attempt++) {
-      const ang = vignetteStream.range(0, TWO_PI);
-      const r = Math.sqrt(vignetteStream.next()) * ringR;
+    let found = false;
+    for (let a = 0; a < 10; a++) {
+      const ang = ancientStream.range(0, TWO_PI);
+      const r = Math.sqrt(ancientStream.next()) * ringR;
       cx = ringCx + approxCos(ang) * r;
       cz = ringCz + approxSin(ang) * r;
-      if (!geo.isWater(cx, cz) && !isExcluded(cx, cz, exclusions)) {
-        ok = true;
+      const hard = sampleHardness(geo, cx, cz);
+      const mat = geo.materialAt(cx, cz)?.dominant ?? 'soil';
+      if ((hard >= 0.56 || mat === 'bedrock' || mat === 'scree') && !geo.isWater(cx, cz) && !isExcluded(cx, cz, exclusions)) {
+        found = true;
         break;
       }
     }
-    if (!ok) continue;
-    const anchorPool = v % 2 === 0 ? trenchProps : [...ancientSmall, ...arcSmall];
-    addPlacement(pickFrom(anchorPool, vignetteStream), cx, cz, vignetteStream);
-    const companions = vignetteStream.int(2, 3);
-    for (let c = 0; c < companions; c++) {
-      const ang = vignetteStream.range(0, TWO_PI);
-      const r = vignetteStream.range(1.6, 4.2);
-      const px = cx + approxCos(ang) * r;
-      const pz = cz + approxSin(ang) * r;
-      if (!geo.isWater(px, pz) && !isExcluded(px, pz, exclusions)) {
-        const subPool = c === 0 ? debrisPool : trenchProps;
-        addPlacement(pickFrom(subPool.length ? subPool : trenchProps, vignetteStream), px, pz, vignetteStream);
+    if (!found) continue;
+    if (largePlaced < largeBudget && ancientLarge.length) {
+      if (addPlacement(pickFrom(ancientLarge, ancientStream), cx, cz, ancientStream, null, null, 'ancient_outcrop')) {
+        largePlaced++;
+        ancientCount++;
+      }
+    }
+    const members = ancientStream.int(2, 4);
+    for (let m = 0; m < members; m++) {
+      const ang = ancientStream.range(0, TWO_PI);
+      const d = ancientStream.range(3.0, 11.0);
+      if (addPlacement(pickFrom(ancientSmall, ancientStream), cx + approxCos(ang) * d, cz + approxSin(ang) * d, ancientStream, null, null, 'ancient_outcrop')) {
+        ancientCount++;
       }
     }
   }
 
-  let placed = 0;
-  let largePlaced = 0;
-
-  // 3a. Trench lines: sandbags, trench walls, barbed wire flanking trenches.
-  for (const tr of battle?.trenches ?? []) {
-    if (placed >= scatterBudget) break;
-    const steps = 6;
-    for (let s = 0; s < steps && placed < scatterBudget; s++) {
-      const t = s / (steps - 1);
+  // --- ERA 2: TRENCH WAR AS EVIDENCE ---
+  // 2a. Front & support trench parapets: sandbags & trench walls facing the enemy.
+  for (const tr of [...(battle.frontTrenches ?? []), ...(battle.supportTrenches ?? [])]) {
+    const len = hypot2(tr.bx - tr.ax, tr.bz - tr.az);
+    const steps = Math.max(3, Math.floor(len / 7));
+    for (let s = 0; s < steps; s++) {
+      const t = (s + 0.5) / steps;
       const bx = tr.ax + (tr.bx - tr.ax) * t;
       const bz = tr.az + (tr.bz - tr.az) * t;
-      const side = propStream.next() < 0.5 ? 1 : -1;
-      const px = bx - approxSin(tr.angle ?? 0) * side * propStream.range(3.8, 5.5);
-      const pz = bz + approxCos(tr.angle ?? 0) * side * propStream.range(3.8, 5.5);
-      if (geo.isWater(px, pz) || isExcluded(px, pz, exclusions)) continue;
-      if (addPlacement(pickFrom(trenchProps, propStream), px, pz, propStream, tr.angle ?? 0)) placed++;
+      const px = bx + battle.attackerDir.x * 3.8;
+      const pz = bz + battle.attackerDir.z * 3.8;
+      const entry = s % 3 === 0 ? trenchWall : sandbags;
+      addPlacement(entry, px, pz, trenchPropStream, battle.attYaw, null, 'trench_parapet');
     }
   }
 
-  // 3b. No Man's Land & crater wreckage: shell casings, arc-tech coils/tubes, large hulks.
-  for (const cr of battle?.craters ?? []) {
-    if (placed >= scatterBudget) break;
-    if (propStream.next() > 0.48) continue;
-    const count = propStream.int(2, 4);
-    for (let k = 0; k < count && placed < scatterBudget; k++) {
-      const ang = propStream.range(0, TWO_PI);
-      const r = cr.radius * propStream.range(0.85, 1.45);
-      const px = cr.x + approxCos(ang) * r;
-      const pz = cr.z + approxSin(ang) * r;
-      if (geo.isWater(px, pz) || isExcluded(px, pz, exclusions)) continue;
-      const useLarge = k === 0 && largePlaced < largeBudget && propStream.next() < 0.25 && arcLarge.length;
-      const smallChoice = cr.inNoMansLand && k % 2 === 1 && debrisPool.length ? debrisPool : arcSmall;
-      const entry = useLarge ? pickFrom(arcLarge, propStream) : pickFrom(smallChoice, propStream);
-      if (addPlacement(entry, px, pz, propStream)) {
-        placed++;
-        if (useLarge) largePlaced++;
+  // 2b. Wire belts parallel to front line (cut at broke sectors).
+  for (const belt of battle.wireBelts ?? []) {
+    const len = hypot2(belt.bx - belt.ax, belt.bz - belt.az);
+    const steps = Math.max(4, Math.floor(len / 5.5));
+    for (let s = 0; s < steps; s++) {
+      const t = (s + 0.5) / steps;
+      if (!belt.intact && t > 0.32 && t < 0.68) continue; // breached gap in wire!
+      const wx = belt.ax + (belt.bx - belt.ax) * t;
+      const wz = belt.az + (belt.bz - belt.az) * t;
+      addPlacement(barbedWire, wx, wz, trenchPropStream, belt.angle, null, 'wire_belt');
+    }
+  }
+
+  // 2c. MG nests & shell casings.
+  for (const nest of battle.mgNests ?? []) {
+    addPlacement(sandbags, nest.x + battle.attackerDir.x * 1.8, nest.z + battle.attackerDir.z * 1.8, trenchPropStream, nest.yaw, 1.1, 'mg_nest');
+    addPlacement(casings, nest.x - battle.attackerDir.x * 1.0, nest.z - battle.attackerDir.z * 1.0, trenchPropStream, null, 1.2, 'mg_nest');
+  }
+
+  // 2d. Artillery batteries (guns pointing at target + ammo dumps/casings).
+  for (const bat of battle.artilleryBatteries ?? []) {
+    for (const gun of bat.guns) {
+      if (largePlaced < largeBudget && addPlacement(bastionWall, gun.x, gun.z, trenchPropStream, gun.yaw, 0.72, 'artillery_gun')) {
+        largePlaced++;
+      }
+      addPlacement(sandbags, gun.x + battle.attackerDir.x * 3.2, gun.z + battle.attackerDir.z * 3.2, trenchPropStream, gun.yaw, 1.05, 'artillery_gun');
+      addPlacement(casings, gun.x - battle.attackerDir.x * 2.5, gun.z - battle.attackerDir.z * 2.5, trenchPropStream, null, 1.3, 'artillery_ammo');
+    }
+  }
+
+  // 2e. Attack axes: wrecks & debris oriented along movement direction.
+  for (const axis of battle.attackAxes ?? []) {
+    const pts = axis.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const count = axis.outcome === 'broke' ? 5 : 4;
+      for (let k = 0; k < count; k++) {
+        const t = (k + 0.3) / count;
+        const px = a.x + (b.x - a.x) * t + trenchPropStream.range(-4, 4);
+        const pz = a.z + (b.z - a.z) * t + trenchPropStream.range(-4, 4);
+        const entry = k === 0 && axis.outcome === 'held' ? barbedWire : casings;
+        addPlacement(entry, px, pz, trenchPropStream, axis.dirAngle, null, 'attack_axis');
       }
     }
   }
 
-  // 3c. Geology-driven clusters: hard-rock outcrops get ancient ruins; lowland/soil gets burned trees.
-  const clusterCount = 16;
-  for (let c = 0; c < clusterCount && placed < scatterBudget; c++) {
-    const angC = propStream.range(0, TWO_PI);
-    const rC = Math.sqrt(propStream.next()) * ringR;
-    const cx = ringCx + approxCos(angC) * rC;
-    const cz = ringCz + approxSin(angC) * rC;
-    if (geo.isWater(cx, cz) || isExcluded(cx, cz, exclusions)) continue;
+  // 2f. Shelled woodland around Blasted Timber Grove & lowland near water.
+  const grovePoi = pois.find((p) => p.type === 'blasted_timber_grove');
+  if (grovePoi && burnedTree) {
+    for (let t = 0; t < 12; t++) {
+      const ang = (t * TWO_PI) / 12 + trenchPropStream.range(-0.2, 0.2);
+      const r = trenchPropStream.range(grovePoi.clearingRadius + 3, grovePoi.clearingRadius + 24);
+      addPlacement(burnedTree, grovePoi.pos.x + approxCos(ang) * r, grovePoi.pos.z + approxSin(ang) * r, trenchPropStream, null, null, 'shelled_grove');
+    }
+  }
 
-    const hard = sampleHardness(geo, cx, cz);
-    const mat = geo.materialAt(cx, cz)?.dominant ?? 'soil';
-    const isHardOutcrop = hard >= 0.58 || mat === 'bedrock' || mat === 'scree';
-
-    if (largePlaced < largeBudget && largePool.length) {
-      const lPool = isHardOutcrop ? ancientLarge : ww1Large;
-      if (addPlacement(pickFrom(lPool.length ? lPool : largePool, propStream), cx, cz, propStream)) {
-        placed++;
+  // --- ERA 3: ARC-TECH ENGAGEMENT (on top of trench war's remains) ---
+  for (const ds of battle.arctech?.deathSites ?? []) {
+    if (largePlaced < largeBudget && wreckedHulk) {
+      if (addPlacement(wreckedHulk, ds.x, ds.z, arcPropStream, ds.yaw, null, 'arctech_wreck')) {
         largePlaced++;
       }
     }
-
-    const members = propStream.int(5, 9);
-    for (let m = 0; m < members && placed < scatterBudget; m++) {
-      const ang = propStream.range(0, TWO_PI);
-      const dist = propStream.range(3.0, 14.0);
-      const px = cx + approxCos(ang) * dist;
-      const pz = cz + approxSin(ang) * dist;
-      if (geo.isWater(px, pz) || isExcluded(px, pz, exclusions)) continue;
-      const pool = isHardOutcrop ? ancientSmall : [...treePool, ...trenchProps];
-      if (addPlacement(pickFrom(pool, propStream), px, pz, propStream)) placed++;
+    for (let k = 0; k < 3; k++) {
+      const ang = arcPropStream.range(0, TWO_PI);
+      const r = arcPropStream.range(3.5, 9.5);
+      addPlacement(k % 2 === 0 ? arcCoil : arcTube, ds.x + approxCos(ang) * r, ds.z + approxSin(ang) * r, arcPropStream, null, null, 'arctech_wreck');
     }
   }
 
-  return { placements, colliders, emitters };
+  // --- VIGNETTES AS AUTHORED TEMPLATES (placed only at matching battle events) ---
+  const byEvent = new Map();
+  for (const tpl of vignettesManifest) {
+    if (!byEvent.has(tpl.eventType)) byEvent.set(tpl.eventType, []);
+    byEvent.get(tpl.eventType).push(tpl);
+  }
+
+  function placeVignetteAt(eventType, x, z, yaw) {
+    const tpls = byEvent.get(eventType);
+    if (!tpls?.length) return;
+    const tpl = pickFrom(tpls, vignetteStream);
+    if (geo.isWater(x, z) || isExcluded(x, z, exclusions)) return;
+    const cosY = approxCos(yaw);
+    const sinY = approxSin(yaw);
+    let anyPlaced = false;
+    for (const part of tpl.parts ?? []) {
+      const entry = byId.get(part.propId);
+      if (!entry) continue;
+      const ox = part.offset?.[0] ?? 0;
+      const oz = part.offset?.[1] ?? 0;
+      const wx = x + ox * cosY - oz * sinY;
+      const wz = z + ox * sinY + oz * cosY;
+      if (addPlacement(entry, wx, wz, vignetteStream, yaw + (part.yaw ?? 0), part.scale ?? 1, `vignette:${tpl.id}`)) {
+        anyPlaced = true;
+      }
+    }
+    if (anyPlaced) {
+      placedVignettes.push({ id: tpl.id, eventType, label: tpl.label, x, z });
+    }
+  }
+
+  for (const sec of battle.sectors ?? []) {
+    const ev = sec.outcome === 'held' ? 'sector_held' : 'sector_broke';
+    placeVignetteAt(ev, sec.x + battle.defendedDir.x * 5, sec.z + battle.defendedDir.z * 5, battle.attYaw);
+  }
+  for (const bat of battle.artilleryBatteries ?? []) {
+    placeVignetteAt('artillery_battery', bat.x, bat.z, bat.yaw);
+  }
+  for (const cp of battle.commandPosts ?? []) {
+    placeVignetteAt('command_post', cp.x, cp.z, cp.yaw);
+  }
+  if (battle.supportTrenches?.length) {
+    const st = battle.supportTrenches[Math.floor(battle.supportTrenches.length * 0.5)];
+    placeVignetteAt('support_line', (st.ax + st.bx) * 0.5, (st.az + st.bz) * 0.5, st.angle ?? 0);
+  }
+  if (battle.noMansLandCenter) {
+    placeVignetteAt('no_mans_land', battle.noMansLandCenter.x, battle.noMansLandCenter.z, battle.lineAngle);
+  }
+  if (battle.arctech?.deathSites?.length) {
+    const ds = battle.arctech.deathSites[0];
+    placeVignetteAt('arctech_engagement', ds.x, ds.z, ds.yaw);
+  }
+
+  return {
+    placements,
+    colliders,
+    emitters,
+    vignettes: placedVignettes,
+    ancientCount,
+  };
 }

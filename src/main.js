@@ -6,7 +6,7 @@ import { createHostSession, HOST_PLAYER_ID } from './net/session.js';
 import { createSnapshotBuffer, interpolateSnapshots } from './net/snapshots.js';
 import { createRenderer } from './render/renderer.js';
 import { createRenderState, applySnapshot } from './render/renderState.js';
-import { loadPropsManifest } from './render/propFactory.js';
+import { loadPropsManifest, loadVignettesManifest } from './render/propFactory.js';
 import { createInput } from './input/input.js';
 import { createDebugTools } from './debug/debug.js';
 import { attachPropViewer } from './debug/propViewer.js';
@@ -27,9 +27,12 @@ function resolveSeed() {
 
 async function init() {
   await config.load();
-  const propsManifest = await loadPropsManifest();
+  const [propsManifest, vignettesManifest] = await Promise.all([
+    loadPropsManifest(),
+    loadVignettesManifest(),
+  ]);
   let currentSeed = resolveSeed();
-  let world = await generateWorldAsync({ config, seed: currentSeed, propsManifest });
+  let world = await generateWorldAsync({ config, seed: currentSeed, propsManifest, vignettesManifest });
 
   // Host side. Single player = a host session with zero guests.
   const sim = createSim({ config, seed: currentSeed, world });
@@ -64,7 +67,7 @@ async function init() {
 
   async function rebuildWorld(newSeed = currentSeed) {
     currentSeed = newSeed;
-    world = await generateWorldAsync({ config, seed: currentSeed, propsManifest });
+    world = await generateWorldAsync({ config, seed: currentSeed, propsManifest, vignettesManifest });
     sim.setWorld(world);
     input.setView(world.spawn.yaw, 0);
     client.sendCommand(CommandType.LOOK, { yaw: world.spawn.yaw, pitch: 0 });

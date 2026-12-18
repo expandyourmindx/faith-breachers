@@ -11,6 +11,13 @@ export async function loadPropsManifest() {
   return Array.isArray(data?.props) ? data.props : [];
 }
 
+export async function loadVignettesManifest() {
+  const res = await fetch('/props/vignettes.json', { cache: 'no-store' });
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data?.vignettes) ? data.vignettes : [];
+}
+
 export function buildPartGeometry(shape, size = [1, 1, 1]) {
   const [w = 1, h = 1, d = 1] = size;
   switch (shape) {

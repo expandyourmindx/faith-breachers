@@ -311,6 +311,12 @@
 
     async function run() {
       await config.load();
+      const [propsRes, vigRes] = await Promise.all([
+        fetch('/props/props.json', { cache: 'no-store' }),
+        fetch('/props/vignettes.json', { cache: 'no-store' }),
+      ]);
+      const propsManifest = propsRes.ok ? (await propsRes.json()).props ?? [] : [];
+      const vignettesManifest = vigRes.ok ? (await vigRes.json()).vignettes ?? [] : [];
       const cliffTan = approxTanDeg(config.get('world.geology.walkability.cliffSlopeDeg') ?? 48);
       let done = 0;
       const total = TOPOLOGIES.length * SEEDS_PER_TOPO.length;
@@ -322,7 +328,7 @@
             get: (path) => (path === 'world.terrain.topology' ? topo : config.get(path)),
             getTrees: () => config.getTrees(),
           };
-          const world = await generateWorldAsync({ config: scopedConfig, seed });
+          const world = await generateWorldAsync({ config: scopedConfig, seed, propsManifest, vignettesManifest });
           const m = world.metrics;
 
           const card = document.createElement('div');
@@ -343,7 +349,8 @@
             `site score: ${m.siteScore.toFixed(2)} | route: ${m.routeLength.toFixed(0)}u (${m.routeTimeSec.toFixed(1)}s / ${m.firstWaveSeconds.toFixed(0)}s ${m.timingOk ? 'OK' : 'SLOW'})\n` +
             `exit: ${world.portals.exit.distanceFromObelisk.toFixed(0)}u straight | ${world.routes.obeliskToExit.length.toFixed(0)}u route (${world.portals.exit.dashTimeSec.toFixed(1)}s dash, ${world.portals.exit.angleOffApproachDeg.toFixed(0)}deg)\n` +
             `obVis: ${m.obeliskVisible ? 'YES' : 'NO'} | exitVis: ${world.portals.exit.visibleFromHoldout ? 'YES' : 'NO'} | cp: ${m.chokepointCount} | rerolls: ${m.rerollCount}\n` +
-            `relief: ${m.relief.toFixed(1)}u (${m.minHeight.toFixed(1)}..${m.maxHeight.toFixed(1)}) | time: ${t.totalMs.toFixed(0)}ms | chk: ${m.checksumHex}`;
+            `relief: ${m.relief.toFixed(1)}u (${m.minHeight.toFixed(1)}..${m.maxHeight.toFixed(1)}) | time: ${t.totalMs.toFixed(0)}ms | chk: ${m.checksumHex}\n` +
+            `log: ${world.battleLog}`;
 
           card.append(hdr, canvas, meta);
           gridEl.appendChild(card);

@@ -171,10 +171,12 @@ export function createDebugTools({ client, session, transport, config, seed, ele
       const siteLine = sb
         ? `site: score ${sb.total.toFixed(2)} [prom ${sb.obeliskProminence.toFixed(2)} hold ${sb.holdoutWalkable.toFixed(2)} walk ${sb.ringWalkable.toFixed(2)} elev ${sb.elevationVariety.toFixed(2)} wat ${sb.waterBalance.toFixed(2)} bnd ${sb.boundaryDrama.toFixed(2)} chk ${sb.chokepointScore.toFixed(2)}] | route ${m.routeLength.toFixed(0)}u (${m.routeTimeSec.toFixed(1)}s / ${m.firstWaveSeconds.toFixed(0)}s ${m.timingOk ? 'OK' : 'SLOW'}) | obVis:${m.obeliskVisible ? 'Y' : 'N'} cp:${m.chokepointCount}`
         : '';
+      const logLine = currentWorld?.battleLog ? `battle: ${currentWorld.battleLog}` : '';
       const lines = [
         `FAITH BREACHERS debug          seed ${currentSeed}   ${currentWorld?.topology ?? ''}`,
         geoLine,
         siteLine,
+        ...(logLine ? [logLine] : []),
         `tick ${client.serverTick}   render tick ${fmt(renderState.tick, 1)}   entities ${renderState.entities.size}`,
         `fps ${fmt(fps, 0)}   frame cpu ${fmt(frameMs)} ms   calls ${info.calls}   tris ${info.triangles}`,
         `render: ${renderFromSnapshots ? 'SNAPSHOTS 15/s interpolated' : 'live sim'}   freeFly [${freeFly.active ? 'on' : 'off'}]   map [${debugMap.mode}]   labels [${debugLabels.enabled ? 'on' : 'off'}]   review [${renderer.getReviewLight() ? 'on' : 'off'}]   guests: [${session.guests.join(', ')}]`,

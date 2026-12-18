@@ -203,19 +203,30 @@ export function generatePoisAndPaths({ config, rng, geo, site, battle }) {
       const localRelief = y - avgNeigh;
       const frontDist = distToSegment2D(x, z, fl.x1, fl.z1, fl.x2, fl.z2);
 
+      const heldSec = battle.sectors?.find((s) => s.outcome === 'held') ?? battle.center;
+      const brokeSec = battle.sectors?.find((s) => s.outcome === 'broke') ?? battle.arctech?.deathSites?.[0] ?? battle.center;
+      const isBehindLine =
+        battle.defendedDir && battle.center
+          ? (x - battle.center.x) * battle.defendedDir.x + (z - battle.center.z) * battle.defendedDir.z > 10
+          : true;
+
       let geoScore = 0;
       if (def.type === 'relic_relay_emplacement') {
-        geoScore = clamp01((y - geo.metrics.minHeight) / Math.max(8, geo.metrics.relief)) * 0.6 + clamp01((localRelief + 2) / 10) * 0.4;
+        const elev = clamp01((y - geo.metrics.minHeight) / Math.max(8, geo.metrics.relief));
+        const prom = clamp01((localRelief + 2) / 10);
+        geoScore = elev * 0.45 + prom * 0.3 + (isBehindLine ? 0.25 : 0);
       } else if (def.type === 'shattered_trench_redoubt') {
-        geoScore = clamp01(1 - frontDist / 130) * 0.55 + clamp01((localRelief + 3) / 10) * 0.45;
+        const dHeld = heldSec ? hypot2(x - heldSec.x, z - heldSec.z) : frontDist;
+        geoScore = clamp01(1 - dHeld / 140) * 0.6 + clamp01((localRelief + 3) / 10) * 0.4;
       } else if (def.type === 'blasted_timber_grove') {
         const wDist = nearestWaterDist(geo, x, z, 70);
         const lowScore = 1 - clamp01((y - geo.metrics.minHeight) / Math.max(8, geo.metrics.relief));
         geoScore = (1 - clamp01(wDist / 65)) * 0.6 + lowScore * 0.4;
       } else {
-        // fallen_siege_construct: valley in the battle zone
+        // fallen_siege_construct: arc-tech walker died at a breakthrough point.
+        const dBroke = brokeSec ? hypot2(x - brokeSec.x, z - brokeSec.z) : frontDist;
         const valleyScore = clamp01((-localRelief + 2) / 10);
-        geoScore = (1 - clamp01(frontDist / 140)) * 0.55 + valleyScore * 0.45;
+        geoScore = clamp01(1 - dBroke / 140) * 0.65 + valleyScore * 0.35;
       }
 
       const visDirs = checkPoiVisibility(geo, x, y, z, def.tallHeight, visDist);

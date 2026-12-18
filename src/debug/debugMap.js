@@ -1,4 +1,4 @@
-const MODES = ['off', 'materials', 'topology', 'sites', 'routes', 'hardness', 'water', 'erosion', 'deposition', 'wetness'];
+const MODES = ['off', 'materials', 'topology', 'sites', 'routes', 'battle', 'hardness', 'water', 'erosion', 'deposition', 'wetness'];
 const SIZE = 220;
 
 const MAT_RGB = [
@@ -153,7 +153,13 @@ export function createDebugMap() {
           ? `\n<span style="color:#4ade80">●.XX</span> Site cand (>=bar)\n` +
             `<span style="color:#f87171">●.XX</span> Site cand (<bar)\n` +
             `<span style="color:#93c5fd">■.XX</span> Spawn cand (LOS)`
-          : '');
+          : mode === 'battle'
+            ? `\n<span style="color:#38bdf8">■</span> Defender side / <span style="color:#f87171">■</span> Attacker\n` +
+              `<span style="color:#ef4444">━</span> Front / <span style="color:#fca5a5">━</span> Support & comm\n` +
+              `<span style="color:#fb923c">━</span> Jump-off / <span style="color:#fbbf24">┄</span> Attack axes\n` +
+              `<span style="color:#4ade80">●H</span> Held / <span style="color:#f43f5e">●B</span> Broke sector\n` +
+              `<span style="color:#facc15">▲</span> Artillery / <span style="color:#22d3ee">●</span> Vignette`
+            : '');
       ctx.drawImage(offscreen, 0, 0, SIZE, SIZE);
 
       // Playable boundary ring & gas bands (centered on Obelisk)
@@ -240,6 +246,105 @@ export function createDebugMap() {
           });
           ctx.stroke();
         }
+      }
+
+      // Battle simulation layer (defenders/attackers, trenches, attack axes, sectors, artillery, vignettes)
+      if (mode === 'battle' && world.battle) {
+        const b = world.battle;
+        ctx.save();
+
+        // Defenders vs Attackers side shading around frontLine
+        if (b.center && b.defendedDir) {
+          const [cx, cz] = toPx(world, b.center.x, b.center.z);
+          const nx = b.defendedDir.x;
+          const nz = b.defendedDir.z;
+          const tx = -nz;
+          const tz = nx;
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+          ctx.beginPath();
+          ctx.moveTo(cx - tx * SIZE, cz - tz * SIZE);
+          ctx.lineTo(cx + tx * SIZE, cz + tz * SIZE);
+          ctx.lineTo(cx + tx * SIZE + nx * SIZE, cz + tz * SIZE + nz * SIZE);
+          ctx.lineTo(cx - tx * SIZE + nx * SIZE, cz - tz * SIZE + nz * SIZE);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = 'rgba(248, 113, 113, 0.14)';
+          ctx.beginPath();
+          ctx.moveTo(cx - tx * SIZE, cz - tz * SIZE);
+          ctx.lineTo(cx + tx * SIZE, cz + tz * SIZE);
+          ctx.lineTo(cx + tx * SIZE - nx * SIZE, cz + tz * SIZE - nz * SIZE);
+          ctx.lineTo(cx - tx * SIZE - nx * SIZE, cz - tz * SIZE - nz * SIZE);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        const drawSegList = (list, color, width) => {
+          if (!list?.length) return;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          for (const tr of list) {
+            const [ax, az] = toPx(world, tr.ax, tr.az);
+            const [bx, bz] = toPx(world, tr.bx, tr.bz);
+            ctx.beginPath();
+            ctx.moveTo(ax, az);
+            ctx.lineTo(bx, bz);
+            ctx.stroke();
+          }
+        };
+        drawSegList(b.frontTrenches, '#ef4444', 1.8);
+        drawSegList(b.supportTrenches, '#fca5a5', 1.3);
+        drawSegList(b.commTrenches, '#fda4af', 1.0);
+        drawSegList(b.jumpOffTrenches, '#fb923c', 1.3);
+
+        // Attack axes
+        for (const ax of b.attackAxes ?? []) {
+          ctx.strokeStyle = ax.outcome === 'broke' ? '#f87171' : '#fbbf24';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([3, 2]);
+          ctx.beginPath();
+          ax.points.forEach((pt, idx) => {
+            const [px, pz] = toPx(world, pt.x, pt.z);
+            if (idx === 0) ctx.moveTo(px, pz);
+            else ctx.lineTo(px, pz);
+          });
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+
+        // Sector outcomes
+        ctx.font = '8px monospace';
+        for (const sec of b.sectors ?? []) {
+          const [sx, sz] = toPx(world, sec.x, sec.z);
+          ctx.fillStyle = sec.outcome === 'held' ? '#4ade80' : '#f43f5e';
+          ctx.beginPath();
+          ctx.arc(sx, sz, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillText(sec.outcome === 'held' ? 'H' : 'B', sx + 4, sz - 2);
+        }
+
+        // Artillery positions (yellow triangles)
+        for (const bat of b.artilleryBatteries ?? []) {
+          const [bx, bz] = toPx(world, bat.x, bat.z);
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.moveTo(bx, bz - 4);
+          ctx.lineTo(bx - 3.5, bz + 3);
+          ctx.lineTo(bx + 3.5, bz + 3);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Vignettes (cyan dots)
+        for (const v of world.vignettes ?? []) {
+          const [vx, vz] = toPx(world, v.x, v.z);
+          ctx.fillStyle = '#22d3ee';
+          ctx.beginPath();
+          ctx.arc(vx, vz, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
       }
 
       // Battlefront line (dashed red)

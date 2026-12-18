@@ -4,8 +4,9 @@ import { measureRingStats, selectSiteAndRoutes } from './site.js';
 import { generateBattleAndScars } from './battle.js';
 import { generatePoisAndPaths } from './pois.js';
 import { generatePropsAndVignettes } from './props.js';
+import { generateBattleLog } from './battleLog.js';
 import { readNum } from './configUtil.js';
-import { approxTanDeg, hashFloat32Array, hashIntArray } from './math.js';
+import { approxTanDeg, hashFloat32Array, hashIntArray, hypot2 } from './math.js';
 
 function resolvePhase1Atmosphere(config) {
   return {
@@ -23,7 +24,7 @@ function resolvePhase1Atmosphere(config) {
 
 // Pure-data world generator. Runs in Node, Web Worker, or main thread.
 // Same seed + config always produces identical world data and checksum.
-export function generateWorld({ config, seed, propsManifest = [] }) {
+export function generateWorld({ config, seed, propsManifest = [], vignettesManifest = [] }) {
   const rng = createRng(seed);
   const geo = runGeologyPipeline({ config, rng });
 
@@ -48,7 +49,40 @@ export function generateWorld({ config, seed, propsManifest = [] }) {
     pois: poiRes.pois,
     paths,
     manifest: propsManifest,
+    vignettesManifest,
   });
+  const battleLog = generateBattleLog({
+    battle,
+    pois: poiRes.pois,
+    ancientCount: propRes.ancientCount,
+  });
+
+  // Measure empty ground % inside the playable ring (> 10u from any prop).
+  let dryRingSample = 0;
+  let emptyRingSample = 0;
+  const rStep = 14;
+  const cx = site.playableCenter.x;
+  const cz = site.playableCenter.z;
+  const rRad = site.playableRadius;
+  for (let dz = -rRad; dz <= rRad; dz += rStep) {
+    for (let dx = -rRad; dx <= rRad; dx += rStep) {
+      if (dx * dx + dz * dz > rRad * rRad) continue;
+      const wx = cx + dx;
+      const wz = cz + dz;
+      if (geo.isWater(wx, wz)) continue;
+      dryRingSample++;
+      let nearProp = false;
+      for (let i = 0; i < propRes.placements.length; i++) {
+        const p = propRes.placements[i];
+        if (hypot2(wx - p.x, wz - p.z) < 10) {
+          nearProp = true;
+          break;
+        }
+      }
+      if (!nearProp) emptyRingSample++;
+    }
+  }
+  const emptyGroundPct = dryRingSample > 0 ? emptyRingSample / dryRingSample : 1;
   const phase2bMs = performance.now() - tBattle0;
 
   const maxWalkTan = approxTanDeg(readNum(config, 'world.geology.walkability.maxWalkableSlopeDeg', 35));
@@ -110,6 +144,9 @@ export function generateWorld({ config, seed, propsManifest = [] }) {
     trenchCount: battle.trenches.length,
     poiCount: poiRes.pois.length,
     placementCount: propRes.placements.length,
+    vignetteCount: propRes.vignettes.length,
+    emptyGroundPct,
+    battleLog,
     colliderCount: propRes.colliders.length,
     emitterCount: propRes.emitters.length,
     timings,
@@ -149,6 +186,8 @@ export function generateWorld({ config, seed, propsManifest = [] }) {
     siteCandidates: site.siteCandidates,
     spawnCandidates: site.spawnCandidates,
     battle,
+    battleLog,
+    vignettes: propRes.vignettes,
     pois: poiRes.pois,
     paths,
     placements: propRes.placements,
