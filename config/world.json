@@ -119,6 +119,16 @@
       "apply": "live"
     }
   },
+  "workshop": {
+    "scenePatchSize": {
+      "value": 60,
+      "min": 15,
+      "max": 60,
+      "step": 5,
+      "description": "Ground patch width and depth in units for Workshop Scene mode.",
+      "apply": "live"
+    }
+  },
   "terrain": {
     "topology": {
       "value": "auto",
