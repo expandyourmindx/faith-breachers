@@ -1,12 +1,14 @@
 import './style.css';
 import * as THREE from 'three';
+import { audioBus } from './audio/events';
 import { AirshipSystem } from './world/airships';
 import { AtmosphereSystem, ATMOSPHERE_PRESETS } from './world/atmosphere';
 import { WorldSampler } from './world/biomes';
 import { ChunkManager } from './world/chunkManager';
+import { DistantArtillerySystem } from './world/distantArtillery';
 import { GasBoundarySystem } from './world/gasBoundary';
 import { createSharedPropAssets } from './world/props';
-import { GAS_START_RADIUS, PLAYABLE_RADIUS, WorldParams } from './world/types';
+import { BiomeId, GAS_START_RADIUS, PLAYABLE_RADIUS, WorldParams } from './world/types';
 import { ExplorerControls } from './ui/controls';
 import { WorldHud } from './ui/hud';
 
@@ -40,6 +42,7 @@ let layout = sampler.initLayout(params);
 const atmosphere = new AtmosphereSystem(scene, params.atmosphere);
 const gasBoundary = new GasBoundarySystem(scene);
 const airships = new AirshipSystem(scene);
+const distantArtillery = new DistantArtillerySystem(scene);
 const propAssets = createSharedPropAssets();
 const chunkManager = new ChunkManager(scene, sampler, propAssets, atmosphere.waterMaterial);
 
@@ -63,6 +66,7 @@ document.body.appendChild(hudRoot);
 const hud = new WorldHud(hudRoot, params, {
   onParamsChange: (rebuildTerrain) => {
     atmosphere.applyPreset(params.atmosphere, params.fogDensity, scene);
+    audioBus.emit('world:atmosphere', { preset: params.atmosphere, fogDensity: params.fogDensity });
     if (rebuildTerrain) {
       layout = sampler.initLayout(params);
       chunkManager.rebuildAll(camera.position, params);
@@ -75,6 +79,7 @@ const hud = new WorldHud(hudRoot, params, {
     chunkManager.setSampler(sampler);
     spawnPlayerWithObeliskSightline();
     chunkManager.rebuildAll(camera.position, params);
+    audioBus.emit('world:seed', { seed: newSeed });
   },
   onTeleportBiome: (biome) => {
     const loc = sampler.findBiomeLocation(biome, camera.position.x, camera.position.z);
@@ -104,6 +109,9 @@ let elapsed = 0;
 let fpsAccum = 0;
 let fpsFrames = 0;
 let currentFps = 60;
+let lastBiome: BiomeId | null = null;
+let lastGasInside = false;
+let lastGasEmitIntensity = 0;
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
@@ -128,7 +136,8 @@ function animate(now: number): void {
   );
   atmosphere.update(dt, elapsed, camera.position);
   gasBoundary.update(dt, elapsed);
-  airships.update(dt, elapsed);
+  airships.update(dt, elapsed, camera.position);
+  distantArtillery.update(dt, camera.position);
   const activeChunks = chunkManager.update(camera.position, params);
 
   const distFromCenter = Math.hypot(camera.position.x, camera.position.z);
@@ -136,8 +145,21 @@ function animate(now: number): void {
     distFromCenter > GAS_START_RADIUS
       ? (distFromCenter - GAS_START_RADIUS) / (PLAYABLE_RADIUS - GAS_START_RADIUS)
       : 0;
+  const gasInside = gasIntensity > 0.05;
+  if (gasInside !== lastGasInside || Math.abs(gasIntensity - lastGasEmitIntensity) > 0.05) {
+    lastGasInside = gasInside;
+    lastGasEmitIntensity = gasIntensity;
+    audioBus.emit('player:gas', { intensity: gasIntensity, inside: gasInside });
+  }
 
   const curSample = sampler.sample(camera.position.x, camera.position.z, params);
+  if (curSample.biomes.dominant !== lastBiome) {
+    lastBiome = curSample.biomes.dominant;
+    audioBus.emit('player:biome', {
+      biome: lastBiome,
+      position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+    });
+  }
   hud.updateTelemetry(
     camera.position.x,
     camera.position.y,

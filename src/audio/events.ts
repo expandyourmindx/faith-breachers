@@ -1,0 +1,82 @@
+import { AtmospherePresetId, BiomeId } from '../world/types';
+
+export type SurfaceType = 'tundra' | 'burned' | 'spikes' | 'trenches' | 'path' | 'bridge' | 'water' | 'stone';
+
+export interface Vec3Like {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface AudioEventMap {
+  /** Fired when the atmosphere preset changes (ideal for swapping music/ambience beds). */
+  'world:atmosphere': { preset: AtmospherePresetId; fogDensity: number };
+  /** Fired when a new world seed is generated. */
+  'world:seed': { seed: string };
+  /** Fired when the player crosses into a different dominant biome. */
+  'player:biome': { biome: BiomeId; position: Vec3Like };
+  /** Fired whenever the player's mustard gas proximity changes meaningfully. */
+  'player:gas': { intensity: number; inside: boolean };
+  /** Fired periodically while walking on the ground (great for footsteps/surface foley). */
+  'player:step': { surface: SurfaceType; position: Vec3Like; speed: number };
+  /** Fired when a zeppelin airship fires a distant shell. */
+  'airship:fire': { position: Vec3Like; target: Vec3Like; distance: number };
+  /** Fired when a zeppelin shell bursts in the distance. */
+  'airship:impact': { position: Vec3Like; distance: number };
+  /** Fired when a heavy artillery shell explodes behind the distant mountain ridge. */
+  'artillery:flash': { position: Vec3Like; azimuth: number; intensity: number; distance: number };
+}
+
+export type AudioEventName = keyof AudioEventMap;
+export type AudioListener<K extends AudioEventName> = (payload: AudioEventMap[K]) => void;
+
+/**
+ * Typed event bus for hooking up custom music, ambience, and SFX.
+ *
+ * Example:
+ *   import { audioBus } from './audio/events';
+ *   audioBus.on('artillery:flash', ({ azimuth, intensity, distance }) => {
+ *     // Trigger delayed low-passed distant boom with stereo pan from azimuth
+ *   });
+ *
+ * Also accessible live in the browser console via `window.__FAITH_AUDIO__`.
+ */
+export class AudioEventBus {
+  private listeners = new Map<string, Set<(payload: unknown) => void>>();
+
+  public on<K extends AudioEventName>(event: K, listener: AudioListener<K>): () => void {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(listener as (payload: unknown) => void);
+    return () => {
+      set?.delete(listener as (payload: unknown) => void);
+    };
+  }
+
+  public off<K extends AudioEventName>(event: K, listener: AudioListener<K>): void {
+    this.listeners.get(event)?.delete(listener as (payload: unknown) => void);
+  }
+
+  public emit<K extends AudioEventName>(event: K, payload: AudioEventMap[K]): void {
+    const set = this.listeners.get(event);
+    if (!set) return;
+    for (const fn of set) {
+      fn(payload);
+    }
+  }
+}
+
+export const audioBus = new AudioEventBus();
+
+declare global {
+  interface Window {
+    __FAITH_AUDIO__?: AudioEventBus;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.__FAITH_AUDIO__ = audioBus;
+}

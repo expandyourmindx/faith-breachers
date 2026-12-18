@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { audioBus } from '../audio/events';
 
 interface ActiveShot {
   mesh: THREE.Mesh;
@@ -186,7 +187,7 @@ export class AirshipSystem {
     }
   }
 
-  private spawnShot(ship: AirshipInstance): void {
+  private spawnShot(ship: AirshipInstance, cameraPos: THREE.Vector3): void {
     // Muzzle flash
     const flashMat = ship.muzzleFlash.material as THREE.MeshBasicMaterial;
     flashMat.opacity = 1.0;
@@ -217,9 +218,15 @@ export class AirshipSystem {
       duration: 1.6 + Math.random() * 0.8,
       isImpact: false,
     });
+
+    audioBus.emit('airship:fire', {
+      position: { x: origin.x, y: origin.y, z: origin.z },
+      target: { x: end.x, y: end.y, z: end.z },
+      distance: origin.distanceTo(cameraPos),
+    });
   }
 
-  public update(dt: number, elapsed: number): void {
+  public update(dt: number, elapsed: number, cameraPos: THREE.Vector3): void {
     for (const ship of this.ships) {
       ship.orbitAngle += ship.orbitSpeed * dt;
 
@@ -245,7 +252,7 @@ export class AirshipSystem {
       // Very occasionally fire off into the distance
       ship.fireTimer -= dt;
       if (ship.fireTimer <= 0) {
-        this.spawnShot(ship);
+        this.spawnShot(ship, cameraPos);
         ship.fireTimer = 9.0 + Math.random() * 11.0;
       }
     }
@@ -271,6 +278,11 @@ export class AirshipSystem {
           shot.age = 0;
           shot.duration = 0.75;
           shot.isImpact = true;
+
+          audioBus.emit('airship:impact', {
+            position: { x: shot.end.x, y: shot.end.y, z: shot.end.z },
+            distance: shot.end.distanceTo(cameraPos),
+          });
         } else {
           // Shallow arcing projectile
           shot.mesh.position.lerpVectors(shot.start, shot.end, t);
