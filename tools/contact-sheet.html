@@ -218,6 +218,32 @@
       };
       drawRoute(world.routes?.spawnToObelisk?.points, '#fbbf24', 1.6);
       drawRoute(world.routes?.obeliskToExit?.points, '#fb923c', 1.3);
+      for (const poi of world.pois ?? []) {
+        drawRoute(poi.trail, '#d6b37c', 1.0);
+      }
+
+      // Battlefront line (dashed red)
+      if (world.battle?.frontLine) {
+        const fl = world.battle.frontLine;
+        const [x1, z1] = toPx(fl.x1, fl.z1);
+        const [x2, z2] = toPx(fl.x2, fl.z2);
+        ctx.save();
+        ctx.strokeStyle = '#f87171';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x1, z1);
+        ctx.lineTo(x2, z2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // POIs (magenta)
+      for (const poi of world.pois ?? []) {
+        const [px, pz] = toPx(poi.pos.x, poi.pos.z);
+        ctx.fillStyle = '#e879f9';
+        ctx.fillRect(px - 2.5, pz - 2.5, 5, 5);
+      }
 
       // Chokepoints on main route (red X)
       ctx.strokeStyle = '#f43f5e';
@@ -314,10 +340,10 @@
           const t = m.timings;
           meta.textContent =
             `water: ${(m.waterPct * 100).toFixed(1)}% (ring ${(m.ringWaterPct * 100).toFixed(1)}%) | walk(dry): ${(m.walkablePct * 100).toFixed(1)}% | cliffs: ${(m.cliffPct * 100).toFixed(1)}%\n` +
-            `site score: ${m.siteScore.toFixed(2)} | route: ${m.routeLength.toFixed(0)}u (${m.routeTimeSec.toFixed(1)}s / ${m.firstWaveSeconds.toFixed(0)}s ${m.timingOk ? 'OK' : 'SLOW'}) | exit: ${world.routes.obeliskToExit.length.toFixed(0)}u\n` +
-            `obelisk visible: ${m.obeliskVisible ? 'YES' : 'NO'} | chokepoints: ${m.chokepointCount} | rerolls: ${m.rerollCount}\n` +
-            `relief: ${m.relief.toFixed(1)}u (${m.minHeight.toFixed(1)}..${m.maxHeight.toFixed(1)}) | wf: ${m.waterfallCount}\n` +
-            `time: ${t.totalMs.toFixed(0)}ms [site ${(t.siteMs ?? 0).toFixed(0)}ms] | chk: ${m.checksumHex}`;
+            `site score: ${m.siteScore.toFixed(2)} | route: ${m.routeLength.toFixed(0)}u (${m.routeTimeSec.toFixed(1)}s / ${m.firstWaveSeconds.toFixed(0)}s ${m.timingOk ? 'OK' : 'SLOW'})\n` +
+            `exit: ${world.portals.exit.distanceFromObelisk.toFixed(0)}u straight | ${world.routes.obeliskToExit.length.toFixed(0)}u route (${world.portals.exit.dashTimeSec.toFixed(1)}s dash, ${world.portals.exit.angleOffApproachDeg.toFixed(0)}deg)\n` +
+            `obVis: ${m.obeliskVisible ? 'YES' : 'NO'} | exitVis: ${world.portals.exit.visibleFromHoldout ? 'YES' : 'NO'} | cp: ${m.chokepointCount} | rerolls: ${m.rerollCount}\n` +
+            `relief: ${m.relief.toFixed(1)}u (${m.minHeight.toFixed(1)}..${m.maxHeight.toFixed(1)}) | time: ${t.totalMs.toFixed(0)}ms | chk: ${m.checksumHex}`;
 
           card.append(hdr, canvas, meta);
           gridEl.appendChild(card);

@@ -1,8 +1,11 @@
 import { createRng } from '../core/rng.js';
 import { runGeologyPipeline } from './geology/pipeline.js';
-import { selectSiteAndRoutes } from './site.js';
+import { measureRingStats, selectSiteAndRoutes } from './site.js';
+import { generateBattleAndScars } from './battle.js';
+import { generatePoisAndPaths } from './pois.js';
+import { generatePropsAndVignettes } from './props.js';
 import { readNum } from './configUtil.js';
-import { hashFloat32Array, hashIntArray } from './math.js';
+import { approxTanDeg, hashFloat32Array, hashIntArray } from './math.js';
 
 function resolvePhase1Atmosphere(config) {
   return {
@@ -20,12 +23,47 @@ function resolvePhase1Atmosphere(config) {
 
 // Pure-data world generator. Runs in Node, Web Worker, or main thread.
 // Same seed + config always produces identical world data and checksum.
-export function generateWorld({ config, seed }) {
+export function generateWorld({ config, seed, propsManifest = [] }) {
   const rng = createRng(seed);
   const geo = runGeologyPipeline({ config, rng });
+
   const tSite0 = performance.now();
   const site = selectSiteAndRoutes({ config, rng, geo });
   const siteMs = performance.now() - tSite0;
+
+  const tBattle0 = performance.now();
+  const battle = generateBattleAndScars({ config, rng, geo, site });
+  const poiRes = generatePoisAndPaths({ config, rng, geo, site, battle });
+  const paths = [
+    site.routes.spawnToObelisk.points,
+    site.routes.obeliskToExit.points,
+    ...poiRes.trails,
+  ];
+  const propRes = generatePropsAndVignettes({
+    config,
+    rng,
+    geo,
+    site,
+    battle,
+    pois: poiRes.pois,
+    paths,
+    manifest: propsManifest,
+  });
+  const phase2bMs = performance.now() - tBattle0;
+
+  const maxWalkTan = approxTanDeg(readNum(config, 'world.geology.walkability.maxWalkableSlopeDeg', 35));
+  const cliffTan = approxTanDeg(readNum(config, 'world.geology.walkability.cliffSlopeDeg', 48));
+  const finalRingStats = measureRingStats(
+    geo,
+    site.obelisk.pos.x,
+    site.obelisk.pos.z,
+    site.playableRadius,
+    site.gasBands.holdoutRingRadius,
+    maxWalkTan,
+    cliffTan,
+    geo.topology === 'flooded_arc_mire'
+  );
+
   const atmosphere = resolvePhase1Atmosphere(config);
 
   let checksum = hashFloat32Array(geo.heights);
@@ -41,15 +79,17 @@ export function generateWorld({ config, seed }) {
   const timings = {
     ...geo.metrics.timings,
     siteMs,
-    totalMs: geo.metrics.timings.totalMs + siteMs,
+    phase2bMs,
+    totalMs: geo.metrics.timings.totalMs + siteMs + phase2bMs,
   };
 
   const metrics = {
     ...geo.metrics,
-    walkablePct: site.ringStats.walkablePct,
-    dryWalkablePct: site.ringStats.walkablePct,
-    cliffPct: site.ringStats.cliffPct,
-    ringWaterPct: site.ringStats.waterPct,
+    waterPct: battle.waterPctAfterScarring,
+    walkablePct: finalRingStats.walkablePct,
+    dryWalkablePct: finalRingStats.walkablePct,
+    cliffPct: finalRingStats.cliffPct,
+    ringWaterPct: finalRingStats.waterPct,
     siteScore: site.obelisk.siteScore,
     siteBreakdown: site.obelisk.siteBreakdown,
     routeLength: site.routes.spawnToObelisk.length,
@@ -60,6 +100,14 @@ export function generateWorld({ config, seed }) {
     chokepointCount: site.routes.spawnToObelisk.chokepoints.length,
     rerollCount: site.rerollCount,
     rerollReasons: site.rerollReasons,
+    battleCrossesRoute: battle.crossesRoute,
+    battleAnchorType: battle.anchorType,
+    craterCount: battle.craters.length,
+    trenchCount: battle.trenches.length,
+    poiCount: poiRes.pois.length,
+    placementCount: propRes.placements.length,
+    colliderCount: propRes.colliders.length,
+    emitterCount: propRes.emitters.length,
     timings,
     checksum: checksum >>> 0,
     checksumHex,
@@ -96,12 +144,12 @@ export function generateWorld({ config, seed }) {
     routes: site.routes,
     siteCandidates: site.siteCandidates,
     spawnCandidates: site.spawnCandidates,
-    battle: null,
-    pois: [],
-    paths: site.paths,
-    placements: [],
-    colliders: [],
-    emitters: [],
+    battle,
+    pois: poiRes.pois,
+    paths,
+    placements: propRes.placements,
+    colliders: propRes.colliders,
+    emitters: propRes.emitters,
     atmosphere,
     checksum: checksum >>> 0,
     checksumHex,

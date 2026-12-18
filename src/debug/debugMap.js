@@ -253,13 +253,18 @@ export function createDebugMap() {
         ctx.fill();
       }
 
-      // Exit Portal marker
+      // Exit Portal marker + dash time
       if (world.portals?.exit) {
         const [ex, ez] = toPx(world, world.portals.exit.pos.x, world.portals.exit.pos.z);
         ctx.fillStyle = '#fb923c';
         ctx.beginPath();
         ctx.arc(ex, ez, 3.2, 0, Math.PI * 2);
         ctx.fill();
+        if (world.portals.exit.dashTimeSec != null) {
+          ctx.fillStyle = '#fed7aa';
+          ctx.font = '8px monospace';
+          ctx.fillText(`${world.portals.exit.dashTimeSec.toFixed(0)}s`, ex + 4, ez + 3);
+        }
       }
 
       // Entry Portal & spawn facing arrow

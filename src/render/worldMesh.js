@@ -256,6 +256,115 @@ function buildWaterfalls(world) {
   return group;
 }
 
+function buildInstancedProps(world, propsManifest) {
+  const placements = world.placements ?? [];
+  if (!placements.length || !Array.isArray(propsManifest) || !propsManifest.length) return null;
+  const byId = new Map(propsManifest.map((p) => [p.id, p]));
+  const grouped = new Map();
+  for (const p of placements) {
+    if (!grouped.has(p.propId)) grouped.set(p.propId, []);
+    grouped.get(p.propId).push(p);
+  }
+
+  const group = new THREE.Group();
+  const dummy = new THREE.Object3D();
+
+  for (const [propId, list] of grouped) {
+    const entry = byId.get(propId);
+    if (!entry) continue;
+    const ph = entry.placeholder ?? { shape: 'box', dimensions: [1, 1, 1], color: '#888888' };
+    const [w = 1, h = 1, d = 1] = ph.dimensions ?? [1, 1, 1];
+    let geom;
+    switch (ph.shape) {
+      case 'cylinder':
+        geom = new THREE.CylinderGeometry(w, w, h, 8);
+        break;
+      case 'cone':
+        geom = new THREE.ConeGeometry(w, h, 7);
+        break;
+      default:
+        geom = new THREE.BoxGeometry(w, h, d);
+        break;
+    }
+    geom.translate(0, h * 0.5, 0);
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: ph.color ?? '#888888',
+      roughness: 0.85,
+      flatShading: true,
+      emissive: ph.emissive ? new THREE.Color(ph.emissive) : new THREE.Color(0x000000),
+      emissiveIntensity: ph.emissive ? 0.35 : 0,
+    });
+
+    const inst = new THREE.InstancedMesh(geom, mat, list.length);
+    inst.rotation.order = 'YXZ';
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(p.tiltX ?? 0, p.yaw ?? 0, p.tiltZ ?? 0, 'YXZ');
+      dummy.scale.setScalar(p.scale ?? 1);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    group.add(inst);
+  }
+  return group;
+}
+
+function buildPoiLandmarks(world, propsManifest) {
+  const pois = world.pois ?? [];
+  if (!pois.length) return null;
+  const group = new THREE.Group();
+  const cradleEntry = Array.isArray(propsManifest) ? propsManifest.find((p) => p.type === 'cradle') : null;
+
+  for (const poi of pois) {
+    const pGroup = new THREE.Group();
+    pGroup.position.set(poi.pos.x, poi.pos.y, poi.pos.z);
+    pGroup.rotation.y = poi.yaw ?? 0;
+
+    // Tall unique landmark element + beacon tip (never a sky-beam).
+    const h = poi.tallHeight ?? 22;
+    const spireGeom =
+      poi.type === 'relic_relay_emplacement'
+        ? new THREE.CylinderGeometry(0.35, 1.2, h, 6)
+        : poi.type === 'blasted_timber_grove'
+          ? new THREE.ConeGeometry(2.2, h, 6)
+          : new THREE.BoxGeometry(2.4, h, 2.4);
+    spireGeom.translate(0, h * 0.5, 0);
+    const spireMat = new THREE.MeshStandardMaterial({
+      color: '#464d56',
+      roughness: 0.85,
+      flatShading: true,
+    });
+    pGroup.add(new THREE.Mesh(spireGeom, spireMat));
+
+    const tipGeom = new THREE.OctahedronGeometry(1.1, 0);
+    const tipMat = new THREE.MeshBasicMaterial({ color: poi.lightColor ?? '#7ef9ff' });
+    const tip = new THREE.Mesh(tipGeom, tipMat);
+    tip.position.y = h + 1.0;
+    pGroup.add(tip);
+
+    if (cradleEntry) {
+      const ph = cradleEntry.placeholder ?? { dimensions: [1.1, 2.2, 1.1], color: '#7b5e3b', emissive: '#66d9ff' };
+      const cGeom = new THREE.CylinderGeometry(ph.dimensions[0], ph.dimensions[0], ph.dimensions[1], 8);
+      cGeom.translate(0, ph.dimensions[1] * 0.5, 0);
+      const cMat = new THREE.MeshStandardMaterial({
+        color: ph.color,
+        emissive: ph.emissive,
+        emissiveIntensity: 0.4,
+        flatShading: true,
+      });
+      const cradle = new THREE.Mesh(cGeom, cMat);
+      cradle.position.set(3.5, 0, 0);
+      pGroup.add(cradle);
+    }
+
+    group.add(pGroup);
+  }
+  return group;
+}
+
 export async function createWorldGroup(world, propsManifest, config) {
   const group = new THREE.Group();
   const terrain = buildGeologyTerrainMesh(world, config);
@@ -295,6 +404,11 @@ export async function createWorldGroup(world, propsManifest, config) {
       group.add(xp);
     }
   }
+
+  const propGroup = buildInstancedProps(world, propsManifest);
+  if (propGroup) group.add(propGroup);
+  const poiGroup = buildPoiLandmarks(world, propsManifest);
+  if (poiGroup) group.add(poiGroup);
 
   function dispose() {
     terrain.disposeExtra();

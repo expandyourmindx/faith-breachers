@@ -6,3 +6,7 @@
 - Run `git status` before every commit and stage files by name. Never use `git add -A` without checking what it picks up.
 - Never force push, rewrite history, or run `git reset --hard` without asking the user first.
 - Any JSON the game or tools write (`config`, `emitters.json`, `props.json`) uses 2-space indent, keeps existing key order, uses LF line endings, ends with a trailing newline, and changes only the fields being edited. Save to Project must follow this so diffs show only what was tuned.
+
+## Still to design / notes
+
+- Step 11: the Exit Portal stays hidden until the holdout relic spawns.

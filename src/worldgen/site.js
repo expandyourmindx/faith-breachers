@@ -24,7 +24,7 @@ function sampleSlopeAt(geo, x, z) {
   return slopes ? slopes[iz * (res + 1) + ix] : 0;
 }
 
-function measureRingStats(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire) {
+export function measureRingStats(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire) {
   const { worldSize, gridResolution: res, heights, slopes, lakeMask, riverMask } = geo;
   const stride = res + 1;
   const half = worldSize * 0.5;
@@ -295,6 +295,128 @@ function scoreSpawnFirstView(geo, sx, sz, yaw, obX, obZ, eyeHeight) {
   return { viewScore, obeliskVisible, losMid, losTop };
 }
 
+function scoreExitRoute(geo, res, maxRouteTan, exitDashMin, exitDashMax) {
+  let minH = 1e9;
+  let maxH = -1e9;
+  let waterHits = 0;
+  for (const pt of res.points) {
+    const h = geo.heightAt(pt.x, pt.z);
+    if (h < minH) minH = h;
+    if (h > maxH) maxH = h;
+    if (geo.isWater(pt.x, pt.z)) waterHits++;
+  }
+  const elevVariety = clamp01((maxH - minH) / 18);
+  const waterBonus = waterHits > 0 ? 0.25 : 0;
+  const cps = detectChokepoints({ geo, points: res.points, maxSlopeTan: maxRouteTan });
+  const chokeBonus = cps.length > 0 ? 0.25 : 0;
+  const midTime = (exitDashMin + exitDashMax) * 0.5;
+  const halfSpan = Math.max(1, (exitDashMax - exitDashMin) * 0.5);
+  const timeScore = clamp01(1 - Math.abs(res.travelTimeSec - midTime) / halfSpan);
+  return elevVariety * 0.35 + waterBonus + chokeBonus + timeScore * 0.15;
+}
+
+function findBestExitPortal({
+  geo,
+  portalStream,
+  obeliskPos,
+  spawnPos,
+  ringRadius,
+  holdoutRadius,
+  maxWalkTan,
+  maxRouteTan,
+  moveSpeed,
+  waterSpeedMult,
+  eyeHeight,
+  exitCandCount,
+  exitDashMin,
+  exitDashMax,
+  exitMinAngleDeg,
+}) {
+  const approachAngle = approxAtan2(spawnPos.z - obeliskPos.z, spawnPos.x - obeliskPos.x);
+  const minAngleRad = exitMinAngleDeg * DEG_TO_RAD;
+  const validArc = Math.max(0.2, TWO_PI - minAngleRad * 2);
+
+  const minStraight = Math.min(ringRadius - 30, holdoutRadius + exitDashMin * moveSpeed * 0.58);
+  const maxStraight = Math.min(ringRadius - 14, holdoutRadius + exitDashMax * moveSpeed * 1.02);
+  const loDist = Math.min(minStraight, maxStraight - 10);
+  const hiDist = Math.max(loDist + 10, maxStraight);
+
+  const passing = [];
+  const totalSamples = exitCandCount * 4;
+
+  for (let i = 0; i < totalSamples && passing.length < exitCandCount; i++) {
+    const ang =
+      minAngleRad <= 0
+        ? portalStream.range(0, TWO_PI)
+        : wrapAngle(approachAngle + minAngleRad + portalStream.range(0, validArc));
+    const dist = portalStream.range(loDist, hiDist);
+    const ex = obeliskPos.x + approxCos(ang) * dist;
+    const ez = obeliskPos.z + approxSin(ang) * dist;
+
+    if (geo.isWater(ex, ez)) continue;
+    if (sampleSlopeAt(geo, ex, ez) > maxWalkTan * 0.75) continue;
+
+    const ey = geo.heightAt(ex, ez);
+    // Visible from Obelisk holdout area (check from Obelisk and from holdout edge toward exit).
+    const dirX = approxCos(ang);
+    const dirZ = approxSin(ang);
+    const edgeX = obeliskPos.x + dirX * holdoutRadius;
+    const edgeZ = obeliskPos.z + dirZ * holdoutRadius;
+    const edgeY = geo.heightAt(edgeX, edgeZ);
+
+    const visFromOb = hasLineOfSight({
+      geo,
+      ax: obeliskPos.x,
+      ay: obeliskPos.y + eyeHeight,
+      az: obeliskPos.z,
+      bx: ex,
+      by: ey + 3.2,
+      bz: ez,
+    });
+    const visFromEdge = hasLineOfSight({
+      geo,
+      ax: edgeX,
+      ay: edgeY + eyeHeight,
+      az: edgeZ,
+      bx: ex,
+      by: ey + 3.2,
+      bz: ez,
+    });
+    if (!visFromOb && !visFromEdge) continue;
+
+    const res = findAStarPath({
+      geo,
+      startX: edgeX,
+      startZ: edgeZ,
+      goalX: ex,
+      goalZ: ez,
+      maxSlopeTan: maxRouteTan,
+      moveSpeed,
+      waterSpeedMultiplier: waterSpeedMult,
+      maxExpansions: 28000,
+    });
+    if (!res.reachable) continue;
+    if (res.travelTimeSec < exitDashMin || res.travelTimeSec > exitDashMax) continue;
+
+    const angleOffDeg = Math.abs(wrapAngle(ang - approachAngle)) / DEG_TO_RAD;
+    const score = scoreExitRoute(geo, res, maxRouteTan, exitDashMin, exitDashMax);
+    passing.push({
+      pos: { x: ex, y: ey, z: ez },
+      distanceFromObelisk: dist,
+      dashTimeSec: res.travelTimeSec,
+      routeLength: res.length,
+      angleOffApproachDeg: angleOffDeg,
+      visibleFromHoldout: true,
+      route: res,
+      score,
+    });
+  }
+
+  if (passing.length === 0) return null;
+  passing.sort((a, b) => b.score - a.score);
+  return passing[0];
+}
+
 export function selectSiteAndRoutes({ config, rng, geo }) {
   const siteStream = rng.stream('worldgen.site');
   const spawnStream = rng.stream('worldgen.spawn');
@@ -311,7 +433,16 @@ export function selectSiteAndRoutes({ config, rng, geo }) {
   const [obMin, obMax] = readRange(config, 'world.obeliskDistanceMin', 'world.obeliskDistanceMax', 150, 300);
   const [offMin, offMax] = readRange(config, 'world.spawnFacingOffsetMin', 'world.spawnFacingOffsetMax', 15, 40);
   const [flatMin, flatMax] = readRange(config, 'world.portalFlattenRadiusMin', 'world.portalFlattenRadiusMax', 6, 8);
-  const [exitMin, exitMax] = readRange(config, 'world.site.exitPortalDistanceMin', 'world.site.exitPortalDistanceMax', 14, 26);
+  const [exitDashMin, exitDashMax] = readRange(
+    config,
+    'world.site.exitDashTimeMin',
+    'world.site.exitDashTimeMax',
+    20,
+    35
+  );
+  const exitMinAngleDeg = readNum(config, 'world.site.exitMinApproachAngleDeg', 60);
+  const exitCandCount = Math.max(4, Math.round(readNum(config, 'world.site.exitCandidates', 18)));
+  const exitFlattenRadius = readNum(config, 'world.site.exitFlattenRadius', 6);
 
   const maxWalkDeg = readNum(config, 'world.geology.walkability.maxWalkableSlopeDeg', 35);
   const cliffDeg = readNum(config, 'world.geology.walkability.cliffSlopeDeg', 48);
@@ -360,11 +491,12 @@ export function selectSiteAndRoutes({ config, rng, geo }) {
   const qualified = siteCandidates.filter((c) => c.score >= qualityThreshold);
   const pool = qualified.length > 0 ? qualified : siteCandidates.slice(0, Math.min(3, siteCandidates.length));
 
-  // 2. Pick a site from the qualified pool with the rng stream, then place Spawn + A* route.
+  // 2. Pick a site from the qualified pool, place Spawn + A* route, and place Exit Portal.
   let chosenSite = null;
   let chosenSpawn = null;
   let spawnCandidates = [];
   let mainRoute = null;
+  let chosenExit = null;
   let rerollCount = 0;
   const rerollReasons = [];
 
@@ -427,94 +559,126 @@ export function selectSiteAndRoutes({ config, rng, geo }) {
       }
     }
 
-    if (routeFound && pickedCand) {
-      chosenSite = site;
-      chosenSpawn = pickedCand;
-      spawnCandidates = cands;
-      mainRoute = routeFound;
-      break;
+    if (!routeFound || !pickedCand) {
+      rerollCount++;
+      rerollReasons.push(cands.length === 0 ? 'no_walkable_spawn' : 'spawn_to_obelisk_unreachable');
+      continue;
     }
 
-    rerollCount++;
-    rerollReasons.push(cands.length === 0 ? 'no_walkable_spawn' : 'spawn_to_obelisk_unreachable');
+    const exitCand = findBestExitPortal({
+      geo,
+      portalStream,
+      obeliskPos: { x: site.x, y: site.y, z: site.z },
+      spawnPos: { x: pickedCand.x, y: pickedCand.y, z: pickedCand.z },
+      ringRadius,
+      holdoutRadius,
+      maxWalkTan,
+      maxRouteTan,
+      moveSpeed,
+      waterSpeedMult,
+      eyeHeight,
+      exitCandCount,
+      exitDashMin,
+      exitDashMax,
+      exitMinAngleDeg,
+    });
+
+    if (!exitCand) {
+      rerollCount++;
+      rerollReasons.push('no_valid_exit_portal');
+      continue;
+    }
+
+    chosenSite = site;
+    chosenSpawn = pickedCand;
+    spawnCandidates = cands;
+    mainRoute = routeFound;
+    chosenExit = exitCand;
+    break;
   }
 
   // Ultimate safety fallback if all rerolls failed.
-  if (!chosenSite || !chosenSpawn || !mainRoute) {
+  if (!chosenSite || !chosenSpawn || !mainRoute || !chosenExit) {
     chosenSite = pool[0];
-    const sx = chosenSite.x + effObMin;
-    const sz = chosenSite.z;
-    const toObYaw = approxAtan2(chosenSite.x - sx, chosenSite.z - sz);
-    const yaw = wrapAngle(toObYaw + PI + offMin * DEG_TO_RAD);
-    chosenSpawn = {
-      x: sx,
-      y: geo.heightAt(sx, sz),
-      z: sz,
-      yaw,
-      facingOffsetDeg: offMin,
-      dist: effObMin,
-      angle: 0,
-      viewScore: 0,
-      obeliskVisible: false,
-    };
-    mainRoute = {
-      reachable: false,
-      points: [{ x: sx, z: sz }, { x: chosenSite.x, z: chosenSite.z }],
-      length: effObMin,
-      travelTimeSec: effObMin / Math.max(0.1, moveSpeed),
-      expansions: 0,
-    };
+    if (!chosenSpawn || !mainRoute) {
+      const sx = chosenSite.x + effObMin;
+      const sz = chosenSite.z;
+      const toObYaw = approxAtan2(chosenSite.x - sx, chosenSite.z - sz);
+      const yaw = wrapAngle(toObYaw + PI + offMin * DEG_TO_RAD);
+      chosenSpawn = {
+        x: sx,
+        y: geo.heightAt(sx, sz),
+        z: sz,
+        yaw,
+        facingOffsetDeg: offMin,
+        dist: effObMin,
+        angle: 0,
+        viewScore: 0,
+        obeliskVisible: false,
+      };
+      mainRoute = {
+        reachable: false,
+        points: [{ x: sx, z: sz }, { x: chosenSite.x, z: chosenSite.z }],
+        length: effObMin,
+        travelTimeSec: effObMin / Math.max(0.1, moveSpeed),
+        expansions: 0,
+      };
+    }
+    if (!chosenExit) {
+      const approachAng = approxAtan2(chosenSpawn.z - chosenSite.z, chosenSpawn.x - chosenSite.x);
+      const fallbackAng = wrapAngle(approachAng + PI);
+      const fallbackDist = Math.min(ringRadius - 16, holdoutRadius + (exitDashMin + exitDashMax) * 0.5 * moveSpeed);
+      const ex = chosenSite.x + approxCos(fallbackAng) * fallbackDist;
+      const ez = chosenSite.z + approxSin(fallbackAng) * fallbackDist;
+      const edgeX = chosenSite.x + approxCos(fallbackAng) * holdoutRadius;
+      const edgeZ = chosenSite.z + approxSin(fallbackAng) * holdoutRadius;
+      const res = findAStarPath({
+        geo,
+        startX: edgeX,
+        startZ: edgeZ,
+        goalX: ex,
+        goalZ: ez,
+        maxSlopeTan: maxRouteTan * 1.4,
+        moveSpeed,
+        waterSpeedMultiplier: waterSpeedMult,
+        maxExpansions: 28000,
+      });
+      chosenExit = {
+        pos: { x: ex, y: geo.heightAt(ex, ez), z: ez },
+        distanceFromObelisk: fallbackDist,
+        dashTimeSec: res.reachable ? res.travelTimeSec : (fallbackDist - holdoutRadius) / moveSpeed,
+        routeLength: res.reachable ? res.length : fallbackDist - holdoutRadius,
+        angleOffApproachDeg: 180,
+        visibleFromHoldout: hasLineOfSight({
+          geo,
+          ax: chosenSite.x,
+          ay: chosenSite.y + eyeHeight,
+          az: chosenSite.z,
+          bx: ex,
+          by: geo.heightAt(ex, ez) + 3.2,
+          bz: ez,
+        }),
+        route: res.reachable
+          ? res
+          : {
+              reachable: false,
+              points: [{ x: edgeX, z: edgeZ }, { x: ex, z: ez }],
+              length: fallbackDist - holdoutRadius,
+              travelTimeSec: (fallbackDist - holdoutRadius) / moveSpeed,
+            },
+      };
+    }
   }
 
-  // 3. Flatten only 6-8 units around Entry Portal.
+  // 3. Flatten only 6-8 units around Entry Portal and Exit Portal.
   const portalFlattenRadius = spawnStream.range(flatMin, flatMax);
   const flatY = flattenPortalArea(geo, chosenSpawn.x, chosenSpawn.z, portalFlattenRadius);
   chosenSpawn.y = flatY;
 
-  // 4. Place Exit Portal near Obelisk on walkable ground, verified with A*.
-  let exitPos = null;
-  let exitRoute = null;
-  for (let attempt = 0; attempt < 18; attempt++) {
-    const ang = portalStream.range(0, TWO_PI);
-    const dist = portalStream.range(exitMin, exitMax);
-    const ex = chosenSite.x + approxCos(ang) * dist;
-    const ez = chosenSite.z + approxSin(ang) * dist;
-    if (geo.isWater(ex, ez)) continue;
-    if (sampleSlopeAt(geo, ex, ez) > maxWalkTan * 0.7) continue;
-    const res = findAStarPath({
-      geo,
-      startX: chosenSite.x,
-      startZ: chosenSite.z,
-      goalX: ex,
-      goalZ: ez,
-      maxSlopeTan: maxRouteTan,
-      moveSpeed,
-      waterSpeedMultiplier: waterSpeedMult,
-      maxExpansions: 8000,
-    });
-    if (res.reachable) {
-      exitPos = { x: ex, y: geo.heightAt(ex, ez), z: ez };
-      exitRoute = res;
-      break;
-    }
-    if (attempt === 0) {
-      rerollCount++;
-      rerollReasons.push('exit_portal_retry');
-    }
-  }
-
-  if (!exitPos) {
-    const ex = chosenSite.x + exitMin;
-    const ez = chosenSite.z;
-    exitPos = { x: ex, y: geo.heightAt(ex, ez), z: ez };
-    exitRoute = {
-      reachable: true,
-      points: [{ x: chosenSite.x, z: chosenSite.z }, { x: ex, z: ez }],
-      length: exitMin,
-      travelTimeSec: exitMin / Math.max(0.1, moveSpeed),
-      expansions: 0,
-    };
-  }
+  const exitFlatY = flattenPortalArea(geo, chosenExit.pos.x, chosenExit.pos.z, exitFlattenRadius);
+  chosenExit.pos.y = exitFlatY;
+  const exitPos = chosenExit.pos;
+  const exitRoute = chosenExit.route;
 
   // 5. Gas bands & timing check.
   const bands = [];
@@ -568,7 +732,12 @@ export function selectSiteAndRoutes({ config, rng, geo }) {
       },
       exit: {
         pos: exitPos,
-        distanceFromObelisk: hypot2(exitPos.x - chosenSite.x, exitPos.z - chosenSite.z),
+        flattenRadius: exitFlattenRadius,
+        distanceFromObelisk: chosenExit.distanceFromObelisk,
+        dashTimeSec: chosenExit.dashTimeSec,
+        routeLength: chosenExit.routeLength,
+        angleOffApproachDeg: chosenExit.angleOffApproachDeg,
+        visibleFromHoldout: chosenExit.visibleFromHoldout,
       },
     },
     gasBands: {
@@ -593,6 +762,7 @@ export function selectSiteAndRoutes({ config, rng, geo }) {
         points: exitRoute.points,
         length: exitRoute.length,
         travelTimeSec: exitRoute.travelTimeSec,
+        dashTimeSec: chosenExit.dashTimeSec,
       },
     },
     paths: [mainRoute.points, exitRoute.points],

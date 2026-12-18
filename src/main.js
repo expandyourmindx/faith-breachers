@@ -29,7 +29,7 @@ async function init() {
   await config.load();
   const propsManifest = await loadPropsManifest();
   let currentSeed = resolveSeed();
-  let world = await generateWorldAsync({ config, seed: currentSeed });
+  let world = await generateWorldAsync({ config, seed: currentSeed, propsManifest });
 
   // Host side. Single player = a host session with zero guests.
   const sim = createSim({ config, seed: currentSeed, world });
@@ -64,7 +64,7 @@ async function init() {
 
   async function rebuildWorld(newSeed = currentSeed) {
     currentSeed = newSeed;
-    world = await generateWorldAsync({ config, seed: currentSeed });
+    world = await generateWorldAsync({ config, seed: currentSeed, propsManifest });
     sim.setWorld(world);
     input.setView(world.spawn.yaw, 0);
     client.sendCommand(CommandType.LOOK, { yaw: world.spawn.yaw, pitch: 0 });

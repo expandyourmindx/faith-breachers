@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateWorld } from '../src/worldgen/world.js';
-import { TOPOLOGIES } from '../src/worldgen/terrain.js';
+import { TOPOLOGIES } from '../src/worldgen/geology/uplift.js';
 import { isOnTrail } from '../src/worldgen/battle.js';
 import { loadNodeConfig } from './lib/nodeConfig.mjs';
 
