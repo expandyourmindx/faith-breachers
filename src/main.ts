@@ -1,5 +1,6 @@
 import './style.css';
 import * as THREE from 'three';
+import { AirshipSystem } from './world/airships';
 import { AtmosphereSystem, ATMOSPHERE_PRESETS } from './world/atmosphere';
 import { WorldSampler } from './world/biomes';
 import { ChunkManager } from './world/chunkManager';
@@ -38,6 +39,7 @@ let sampler = new WorldSampler(params.seed);
 let layout = sampler.initLayout(params);
 const atmosphere = new AtmosphereSystem(scene, params.atmosphere);
 const gasBoundary = new GasBoundarySystem(scene);
+const airships = new AirshipSystem(scene);
 const propAssets = createSharedPropAssets();
 const chunkManager = new ChunkManager(scene, sampler, propAssets, atmosphere.waterMaterial);
 
@@ -126,6 +128,7 @@ function animate(now: number): void {
   );
   atmosphere.update(dt, elapsed, camera.position);
   gasBoundary.update(dt, elapsed);
+  airships.update(dt, elapsed);
   const activeChunks = chunkManager.update(camera.position, params);
 
   const distFromCenter = Math.hypot(camera.position.x, camera.position.z);
