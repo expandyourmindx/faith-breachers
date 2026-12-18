@@ -72,6 +72,7 @@ function makePlacement(entry, x, z, scale, yaw, sink, tiltX, tiltZ, geo, eventTa
     propId: entry.id,
     era: entry.era,
     type: entry.type,
+    tier: entry.tier ?? (entry.type?.startsWith('large_') ? 'building' : 'human'),
     event: eventTag,
     x,
     y,
@@ -140,7 +141,14 @@ export function generatePropsAndVignettes({
   const largeBudget = Math.round(readNum(config, 'world.props.largePropCount', 14));
   const exclusions = { site, pois, paths, trailWidth };
 
-  const byId = new Map(manifest.map((p) => [p.id, p]));
+  const allowedStr = config.get(`biomes.${geo.topology}.propKit.allowedPropIds`);
+  const allowedSet =
+    typeof allowedStr === 'string' && allowedStr.trim().length > 0
+      ? new Set(allowedStr.split(',').map((s) => s.trim()).filter(Boolean))
+      : null;
+  const kitManifest = allowedSet ? manifest.filter((p) => allowedSet.has(p.id)) : manifest;
+
+  const byId = new Map(kitManifest.map((p) => [p.id, p]));
   const placements = [];
   const colliders = [];
   const emitters = [];
@@ -162,8 +170,8 @@ export function generatePropsAndVignettes({
     return true;
   }
 
-  const cradleEntry = pickFrom(selectByTags(manifest, { type: 'cradle' }), trenchPropStream);
-  const obeliskEntry = pickFrom(selectByTags(manifest, { type: 'landmark' }), ancientStream);
+  const cradleEntry = pickFrom(selectByTags(kitManifest, { type: 'cradle' }), trenchPropStream);
+  const obeliskEntry = pickFrom(selectByTags(kitManifest, { type: 'landmark' }), ancientStream);
 
   if (obeliskEntry) {
     const col = buildCollider(obeliskEntry, { ...site.obelisk.pos, scale: 1, yaw: 0 });
@@ -181,8 +189,9 @@ export function generatePropsAndVignettes({
     }
   }
 
-  const ancientSmall = selectByTags(manifest, { era: 'ancient', type: 'ruin' });
-  const ancientLarge = selectByTags(manifest, { era: 'ancient', type: 'large_ruin' });
+  const ancientSmall = selectByTags(kitManifest, { era: 'ancient', type: 'ruin' });
+  const ancientLarge = selectByTags(kitManifest, { era: 'ancient', type: 'large_ruin' });
+  const ancientMonumental = selectByTags(kitManifest, { era: 'ancient', type: 'monumental_ruin' });
   const sandbags = byId.get('sandbags');
   const trenchWall = byId.get('trench_wall');
   const barbedWire = byId.get('barbed_wire');
@@ -221,6 +230,21 @@ export function generatePropsAndVignettes({
   const ringR = site.playableRadius * 0.9;
   let ancientCount = 0;
   if (includeAncient) {
+    // Place 2 monumental ancient ruins on hard-rock / high ground for true scale contrast.
+    let monPlaced = 0;
+    for (let m = 0; m < 18 && monPlaced < 2 && ancientMonumental.length; m++) {
+      const ang = ancientStream.range(0, TWO_PI);
+      const r = ancientStream.range(ringR * 0.25, ringR * 0.85);
+      const mx = ringCx + approxCos(ang) * r;
+      const mz = ringCz + approxSin(ang) * r;
+      const hard = sampleHardness(geo, mx, mz);
+      if (hard < 0.45 && m < 10) continue;
+      if (addPlacement(pickFrom(ancientMonumental, ancientStream), mx, mz, ancientStream, null, null, 'ancient_monumental')) {
+        monPlaced++;
+        ancientCount++;
+      }
+    }
+
     for (let c = 0; c < 14; c++) {
       let cx = 0;
       let cz = 0;

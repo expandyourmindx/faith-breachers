@@ -4,9 +4,11 @@ import { measureRingStats, selectSiteAndRoutes } from './site.js';
 import { generateBattleAndScars } from './battle.js';
 import { generatePoisAndPaths } from './pois.js';
 import { generatePropsAndVignettes } from './props.js';
+import { generateHeroLandforms } from './heroLandforms.js';
 import { generateBattleLog } from './battleLog.js';
 import { readNum } from './configUtil.js';
 import { approxTanDeg, hashFloat32Array, hashIntArray, hypot2 } from './math.js';
+import { findAStarPath } from './pathfinding.js';
 
 function resolvePhase1Atmosphere(config) {
   return {
@@ -51,6 +53,46 @@ export function generateWorld({ config, seed, propsManifest = [], vignettesManif
     manifest: propsManifest,
     vignettesManifest,
   });
+  const hero = generateHeroLandforms({
+    config,
+    rng,
+    geo,
+    site,
+    pois: poiRes.pois,
+    paths,
+  });
+
+  // Re-verify required A* routes after hero landforms.
+  const maxRouteTan = approxTanDeg(readNum(config, 'world.site.maxRouteSlopeDeg', 35));
+  const moveSpeed = readNum(config, 'player.moveSpeed', 6);
+  const waterMult = readNum(config, 'player.waterSpeedMultiplier', 0.5);
+  const mainCheck = findAStarPath({
+    geo,
+    startX: site.spawn.pos.x,
+    startZ: site.spawn.pos.z,
+    goalX: site.obelisk.pos.x,
+    goalZ: site.obelisk.pos.z,
+    maxSlopeTan: maxRouteTan * 1.4,
+    moveSpeed,
+    waterSpeedMultiplier: waterMult,
+  });
+  site.routes.spawnToObelisk.reachable = mainCheck.reachable;
+
+  const walkableSurfaces = hero.walkableSurfaces;
+  function heightAtWithSurfaces(x, z) {
+    let h = geo.heightAt(x, z);
+    for (let i = 0; i < walkableSurfaces.length; i++) {
+      const s = walkableSurfaces[i];
+      const dx = x - s.x;
+      const dz = z - s.z;
+      if (dx * dx + dz * dz <= s.radius * s.radius && s.topY > h) {
+        h = s.topY;
+      }
+    }
+    return h;
+  }
+
+  const allColliders = [...propRes.colliders, ...hero.colliders];
   const battleLog = generateBattleLog({
     battle,
     pois: poiRes.pois,
@@ -87,11 +129,8 @@ export function generateWorld({ config, seed, propsManifest = [], vignettesManif
 
   const maxWalkTan = approxTanDeg(readNum(config, 'world.geology.walkability.maxWalkableSlopeDeg', 35));
   const cliffTan = approxTanDeg(readNum(config, 'world.geology.walkability.cliffSlopeDeg', 48));
-  const arcMireLandShare = readNum(
-    config,
-    `biomes.${geo.topology}.geology.ringLandShare`,
-    readNum(config, 'world.site.arcMireRingLandShare', 0.62)
-  );
+  const ringWaterMin = readNum(config, `biomes.${geo.topology}.geology.ringWaterMin`, 0.015);
+  const ringLandShare = readNum(config, `biomes.${geo.topology}.geology.ringLandShare`, 0.89);
   const finalRingStats = measureRingStats(
     geo,
     site.obelisk.pos.x,
@@ -100,8 +139,8 @@ export function generateWorld({ config, seed, propsManifest = [], vignettesManif
     site.gasBands.holdoutRingRadius,
     maxWalkTan,
     cliffTan,
-    geo.topology === 'flooded_arc_mire',
-    arcMireLandShare
+    ringWaterMin,
+    ringLandShare
   );
 
   const atmosphere = resolvePhase1Atmosphere(config);
@@ -114,6 +153,9 @@ export function generateWorld({ config, seed, propsManifest = [], vignettesManif
   checksum = hashFloat32Array(geo.talus, checksum);
   checksum = hashFloat32Array(geo.flowAcc, checksum);
   checksum = hashIntArray(geo.stratumIdx, checksum);
+  if (hero.enabled) {
+    checksum = hashIntArray([hero.columns.length, hero.spires.length, hero.skyline.length], checksum);
+  }
   const checksumHex = (checksum >>> 0).toString(16).padStart(8, '0');
 
   const timings = {
@@ -151,7 +193,11 @@ export function generateWorld({ config, seed, propsManifest = [], vignettesManif
     vignetteCount: propRes.vignettes.length,
     emptyGroundPct,
     battleLog,
-    colliderCount: propRes.colliders.length,
+    colliderCount: allColliders.length,
+    heroColumns: hero.columns.length,
+    heroSpires: hero.spires.length,
+    heroSkyline: hero.skyline.length,
+    sizeCounts: hero.sizeCounts,
     emitterCount: propRes.emitters.length,
     timings,
     checksum: checksum >>> 0,
@@ -195,13 +241,15 @@ export function generateWorld({ config, seed, propsManifest = [], vignettesManif
     pois: poiRes.pois,
     paths,
     placements: propRes.placements,
-    colliders: propRes.colliders,
+    heroLandforms: hero,
+    walkableSurfaces,
+    colliders: allColliders,
     emitters: propRes.emitters,
     atmosphere,
     checksum: checksum >>> 0,
     checksumHex,
     metrics,
-    heightAt: geo.heightAt,
+    heightAt: heightAtWithSurfaces,
     isWater: geo.isWater,
     materialAt: geo.materialAt,
   };

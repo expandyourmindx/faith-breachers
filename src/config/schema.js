@@ -43,6 +43,10 @@ export function validateEntry(entry, path) {
     return { ok: true, type: 'color', value: entry.value.toLowerCase() };
   }
 
+  if (typeof entry.value === 'string') {
+    return { ok: true, type: 'string', value: entry.value };
+  }
+
   if (typeof entry.value === 'number') {
     if (!Number.isFinite(entry.value)) {
       return { ok: false, reason: '"value" must be a finite number' };

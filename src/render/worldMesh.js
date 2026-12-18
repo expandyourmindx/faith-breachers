@@ -353,6 +353,157 @@ async function buildPoiLandmarks(world, propsManifest) {
   return group;
 }
 
+function buildHeroLandforms(world, config) {
+  const hero = world.heroLandforms;
+  if (!hero?.enabled) return null;
+
+  const group = new THREE.Group();
+  const cx0 = world.playableCenter?.x ?? 0;
+  const cz0 = world.playableCenter?.z ?? 0;
+  const dummy = new THREE.Object3D();
+  dummy.rotation.order = 'YXZ';
+
+  const basaltColors = [
+    new THREE.Color('#202226'),
+    new THREE.Color('#292b30'),
+    new THREE.Color('#34302f'),
+    new THREE.Color('#3f2f29'),
+  ];
+
+  // 1. Chunked Hexagonal Basalt Columns (4 spatial quadrants for frustum culling).
+  if (hero.columns?.length) {
+    const colGeom = new THREE.CylinderGeometry(1, 1, 1, 6);
+    colGeom.translate(0, 0.5, 0);
+    const colMat = new THREE.MeshStandardMaterial({ roughness: 0.88, flatShading: true });
+    const chunks = [[], [], [], []];
+    for (const c of hero.columns) {
+      const q = (c.x >= cx0 ? 1 : 0) | (c.z >= cz0 ? 2 : 0);
+      chunks[q].push(c);
+    }
+    for (const list of chunks) {
+      if (!list.length) continue;
+      const inst = new THREE.InstancedMesh(colGeom, colMat, list.length);
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        dummy.position.set(c.x, c.y, c.z);
+        dummy.rotation.set(c.tiltX ?? 0, c.yaw ?? 0, c.tiltZ ?? 0, 'YXZ');
+        dummy.scale.set(c.radius, c.height, c.radius);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+        inst.setColorAt(i, basaltColors[(c.colorIdx ?? 0) % basaltColors.length]);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+      group.add(inst);
+    }
+  }
+
+  // 2. Chunked Shard Spires (4 spatial quadrants).
+  if (hero.spires?.length) {
+    const spireGeom = new THREE.ConeGeometry(1, 1, 5);
+    spireGeom.translate(0, 0.5, 0);
+    const spireMat = new THREE.MeshStandardMaterial({ roughness: 0.86, flatShading: true });
+    const chunks = [[], [], [], []];
+    for (const s of hero.spires) {
+      const q = (s.x >= cx0 ? 1 : 0) | (s.z >= cz0 ? 2 : 0);
+      chunks[q].push(s);
+    }
+    for (const list of chunks) {
+      if (!list.length) continue;
+      const inst = new THREE.InstancedMesh(spireGeom, spireMat, list.length);
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i];
+        dummy.position.set(s.x, s.y, s.z);
+        dummy.rotation.set(s.tiltX ?? 0, s.yaw ?? 0, s.tiltZ ?? 0, 'YXZ');
+        dummy.scale.set(s.radius, s.height, s.radius * 0.82);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+        inst.setColorAt(i, basaltColors[(s.colorIdx ?? 0) % basaltColors.length]);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+      group.add(inst);
+    }
+  }
+
+  // 3. Human-scale details at monumental & colossal bases (stairs, doorways, statues).
+  if (hero.humanDetails?.length) {
+    const byKind = { stairs: [], doorway: [], statue: [] };
+    for (const d of hero.humanDetails) {
+      if (byKind[d.kind]) byKind[d.kind].push(d);
+    }
+    const specs = [
+      ['stairs', new THREE.BoxGeometry(2.6, 1.4, 2.2), '#8c867c'],
+      ['doorway', new THREE.BoxGeometry(1.6, 2.8, 0.8), '#14161a'],
+      ['statue', new THREE.BoxGeometry(0.85, 2.6, 0.85), '#a8a296'],
+    ];
+    for (const [kind, geom, col] of specs) {
+      const list = byKind[kind];
+      if (!list.length) continue;
+      geom.translate(0, kind === 'stairs' ? 0.7 : 1.35, 0);
+      const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.9, flatShading: true });
+      const inst = new THREE.InstancedMesh(geom, mat, list.length);
+      for (let i = 0; i < list.length; i++) {
+        const d = list[i];
+        dummy.position.set(d.x, d.y, d.z);
+        dummy.rotation.set(0, d.yaw ?? 0, 0, 'YXZ');
+        dummy.scale.setScalar(d.scale ?? 1);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      group.add(inst);
+    }
+  }
+
+  // 4. Layered Skyline Silhouettes (3-4 layers receding into haze).
+  if (hero.skyline?.length) {
+    const { prefix } = resolveActivePreset(config, world);
+    const horizonCol = new THREE.Color(config?.get(`${prefix}.sky.horizonColor`) ?? '#3a2420');
+    const baseDark = new THREE.Color('#18161a');
+
+    const skySpireGeom = new THREE.ConeGeometry(1, 1, 4);
+    skySpireGeom.translate(0, 0.5, 0);
+    const skyCliffGeom = new THREE.CylinderGeometry(1, 1, 1, 6);
+    skyCliffGeom.translate(0, 0.5, 0);
+
+    const byLayer = new Map();
+    for (const item of hero.skyline) {
+      if (!byLayer.has(item.layer)) byLayer.set(item.layer, { spire: [], cliff: [] });
+      byLayer.get(item.layer)[item.kind === 'cliff' ? 'cliff' : 'spire'].push(item);
+    }
+
+    for (const [layer, buckets] of byLayer) {
+      const tHaze = Math.min(0.85, 0.25 + layer * 0.22);
+      const col = baseDark.clone().lerp(horizonCol, tHaze);
+      const mat = new THREE.MeshBasicMaterial({ color: col, fog: true });
+
+      for (const [kind, geom] of [
+        ['spire', skySpireGeom],
+        ['cliff', skyCliffGeom],
+      ]) {
+        const list = buckets[kind];
+        if (!list.length) continue;
+        const inst = new THREE.InstancedMesh(geom, mat, list.length);
+        for (let i = 0; i < list.length; i++) {
+          const s = list[i];
+          dummy.position.set(s.x, s.y, s.z);
+          dummy.rotation.set(s.tiltX ?? 0, s.yaw ?? 0, s.tiltZ ?? 0, 'YXZ');
+          dummy.scale.set(s.radius, s.height, s.radius);
+          dummy.updateMatrix();
+          inst.setMatrixAt(i, dummy.matrix);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        group.add(inst);
+      }
+    }
+  }
+
+  return group;
+}
+
 export async function createWorldGroup(world, propsManifest, config) {
   const group = new THREE.Group();
   const terrain = buildGeologyTerrainMesh(world, config);
@@ -397,6 +548,8 @@ export async function createWorldGroup(world, propsManifest, config) {
   if (propGroup) group.add(propGroup);
   const poiGroup = await buildPoiLandmarks(world, propsManifest);
   if (poiGroup) group.add(poiGroup);
+  const heroGroup = buildHeroLandforms(world, config);
+  if (heroGroup) group.add(heroGroup);
 
   function dispose() {
     terrain.disposeExtra();

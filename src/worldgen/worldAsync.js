@@ -10,6 +10,7 @@ function attachQueries(world) {
   const half = worldSize * 0.5;
   const stride = res + 1;
 
+  const walkableSurfaces = world.walkableSurfaces ?? [];
   world.heightAt = (x, z) => {
     const gx = clamp01((x + half) / worldSize) * res;
     const gz = clamp01((z + half) / worldSize) * res;
@@ -20,7 +21,16 @@ function attachQueries(world) {
     const i00 = z0 * stride + x0;
     const h0 = heights[i00] + (heights[i00 + 1] - heights[i00]) * tx;
     const h1 = heights[i00 + stride] + (heights[i00 + stride + 1] - heights[i00 + stride]) * tx;
-    return h0 + (h1 - h0) * tz;
+    let h = h0 + (h1 - h0) * tz;
+    for (let i = 0; i < walkableSurfaces.length; i++) {
+      const s = walkableSurfaces[i];
+      const dx = x - s.x;
+      const dz = z - s.z;
+      if (dx * dx + dz * dz <= s.radius * s.radius && s.topY > h) {
+        h = s.topY;
+      }
+    }
+    return h;
   };
 
   world.isWater = (x, z) => {

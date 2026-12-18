@@ -4,10 +4,12 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export function resolveActivePreset(config, world) {
   const ovPreset = config.get('atmosphere.override.preset');
   const ovVar = config.get('atmosphere.override.variant');
-  const preset = ovPreset && ovPreset !== 'auto' ? ovPreset : world?.atmospherePreset ?? 'trench_badlands';
+  const preset = ovPreset && ovPreset !== 'auto' ? ovPreset : world?.atmospherePreset ?? 'shattered_basalt_spires';
   const variant = ovVar && ovVar !== 'auto' ? ovVar : String(world?.atmosphereVariant ?? 0);
   const variantKey = `variant${variant}`;
-  return { preset, variant, variantKey, prefix: `atmosphere.${preset}.${variantKey}` };
+  const biomePrefix = `biomes.${preset}.atmosphere.${variantKey}`;
+  const prefix = config.get(`${biomePrefix}.sky.horizonColor`) !== undefined ? biomePrefix : `atmosphere.${preset}.${variantKey}`;
+  return { preset, variant, variantKey, prefix };
 }
 
 function buildSkyDome() {

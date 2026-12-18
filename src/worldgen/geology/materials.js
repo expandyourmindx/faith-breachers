@@ -103,7 +103,11 @@ export function computeMaterials({ config, uplift, erosion, water }) {
   // 2. Compute smooth normalized weights for all 7 materials per vertex.
   const weights = new Float32Array(total * 7);
   const slopes = new Float32Array(total);
-  const isMire = topology === 'flooded_arc_mire';
+  const bMat = `biomes.${topology}.materials`;
+  const mudWeightScale = readNum(config, `${bMat}.mudWeightScale`, 1.15);
+  const sandWeightScale = readNum(config, `${bMat}.sandWeightScale`, 0.7);
+  const sandSlopeScale = readNum(config, `${bMat}.sandSlopeScale`, 0.8);
+  const soilWeightScale = readNum(config, `${bMat}.soilWeightScale`, 0.28);
 
   for (let iz = 0; iz <= res; iz++) {
     const zD = iz > 0 ? iz - 1 : 0;
@@ -149,20 +153,20 @@ export function computeMaterials({ config, uplift, erosion, water }) {
       const lowMudH = 1 - smoothstep(mudHeightMax * 0.3, mudHeightMax, hAboveW);
       const wetFlow = smoothstep(mudFlowMin * 0.4, mudFlowMin * 1.5, flow);
       const wMud =
-        (nearMudDist * lowMudH * flatMask * (isMire ? 2.2 : 1.15) + wetFlow * flatMask * 0.65) *
+        (nearMudDist * lowMudH * flatMask * mudWeightScale + wetFlow * flatMask * 0.65) *
         (lakeMask[i] === 1 ? 1.5 : 1.0);
 
       const nearSandDist = 1 - smoothstep(sandDistMax * 0.3, sandDistMax, distW);
       const lowSandH = 1 - smoothstep(sandHeightMax * 0.35, sandHeightMax, hAboveW);
       const modSlope = smoothstep(0.04, 0.2, slope) * (1 - smoothstep(0.45, 0.78, slope));
-      const wSand = nearSandDist * lowSandH * (isMire ? 0.35 : 0.7 + 0.8 * modSlope);
+      const wSand = nearSandDist * lowSandH * (sandWeightScale + sandSlopeScale * modSlope);
 
       const wSediment =
         smoothstep(sedimentDepositMin * 0.3, sedimentDepositMin * 1.4, dep) *
         (1 - smoothstep(0.32, 0.65, slope)) *
         1.1;
 
-      const wSoil = (isMire ? 0.14 : 0.28) * (1 - smoothstep(0.24, 0.55, slope));
+      const wSoil = soilWeightScale * (1 - smoothstep(0.24, 0.55, slope));
 
       const sum = wBedrock + wScree + wSediment + wGravel + wSand + wMud + wSoil;
       const inv = sum > 1e-6 ? 1 / sum : 1;

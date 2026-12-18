@@ -32,8 +32,8 @@ export function measureRingStats(
   holdoutRadius,
   maxWalkTan,
   cliffTan,
-  isMire,
-  arcMireLandShare = 0.62
+  ringWaterMin = 0.015,
+  ringLandShare = 0.89
 ) {
   const { worldSize, gridResolution: res, heights, slopes, lakeMask, riverMask } = geo;
   const stride = res + 1;
@@ -117,10 +117,9 @@ export function measureRingStats(
   const boundaryCliffPct = boundaryCells > 0 ? boundarySteep / boundaryCells : 0;
   const midBlockedPct = midCells > 0 ? midBlocked / midCells : 0;
 
-  // For Flooded Arc-Mire, water budget is controlled by arcMireRingLandShare.
-  const mireWaterMax = Math.max(0.1, 1 - arcMireLandShare);
-  const targetWaterLo = isMire ? Math.max(0.05, mireWaterMax * 0.42) : 0.015;
-  const targetWaterHi = isMire ? mireWaterMax : 0.11;
+  const waterMax = Math.max(0.08, 1 - ringLandShare);
+  const targetWaterLo = ringWaterMin;
+  const targetWaterHi = waterMax;
 
   return {
     ringCells,
@@ -140,7 +139,7 @@ export function measureRingStats(
   };
 }
 
-function scoreCandidateSite(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire, arcMireLandShare) {
+function scoreCandidateSite(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, cliffTan, ringWaterMin, ringLandShare) {
   const stats = measureRingStats(
     geo,
     cx,
@@ -149,8 +148,8 @@ function scoreCandidateSite(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, 
     holdoutRadius,
     maxWalkTan,
     cliffTan,
-    isMire,
-    arcMireLandShare
+    ringWaterMin,
+    ringLandShare
   );
   const obH = geo.heightAt(cx, cz);
 
@@ -454,11 +453,8 @@ export function selectSiteAndRoutes({ config, rng, geo }) {
   const spawnCandCount = Math.max(4, Math.round(readNum(config, 'world.site.spawnCandidates', 16)));
   const maxRouteSlopeDeg = readNum(config, 'world.site.maxRouteSlopeDeg', 35);
   const maxRerolls = Math.max(1, Math.round(readNum(config, 'world.site.maxRerolls', 8)));
-  const arcMireLandShare = readNum(
-    config,
-    `biomes.${geo.topology}.geology.ringLandShare`,
-    readNum(config, 'world.site.arcMireRingLandShare', 0.62)
-  );
+  const ringWaterMin = readNum(config, `biomes.${geo.topology}.geology.ringWaterMin`, 0.015);
+  const ringLandShare = readNum(config, `biomes.${geo.topology}.geology.ringLandShare`, 0.89);
 
   const [obMin, obMax] = readRange(config, 'world.obeliskDistanceMin', 'world.obeliskDistanceMax', 150, 300);
   const [offMin, offMax] = readRange(config, 'world.spawnFacingOffsetMin', 'world.spawnFacingOffsetMax', 15, 40);
@@ -489,7 +485,6 @@ export function selectSiteAndRoutes({ config, rng, geo }) {
   const advanceDuration = readNum(config, 'gas.advanceDuration', 45);
   const firstWaveSeconds = holdDuration + advanceDuration;
 
-  const isMire = geo.topology === 'flooded_arc_mire';
   const maxCenterR = Math.max(
     45,
     Math.min((geo.backdropStartRadius ?? 450) * 0.58, geo.worldSize * 0.5 - ringRadius - 24)
@@ -506,14 +501,14 @@ export function selectSiteAndRoutes({ config, rng, geo }) {
     if (geo.isWater(cx, cz)) continue;
     if (sampleSlopeAt(geo, cx, cz) > maxWalkTan * 0.85) continue;
     siteCandidates.push(
-      scoreCandidateSite(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire, arcMireLandShare)
+      scoreCandidateSite(geo, cx, cz, ringRadius, holdoutRadius, maxWalkTan, cliffTan, ringWaterMin, ringLandShare)
     );
   }
 
   // Fallback to center if all random samples landed in water/cliffs.
   if (siteCandidates.length === 0) {
     siteCandidates.push(
-      scoreCandidateSite(geo, 0, 0, ringRadius, holdoutRadius, maxWalkTan, cliffTan, isMire, arcMireLandShare)
+      scoreCandidateSite(geo, 0, 0, ringRadius, holdoutRadius, maxWalkTan, cliffTan, ringWaterMin, ringLandShare)
     );
   }
 
@@ -733,7 +728,8 @@ export function selectSiteAndRoutes({ config, rng, geo }) {
     holdoutRadius,
     maxWalkTan,
     cliffTan,
-    isMire
+    ringWaterMin,
+    ringLandShare
   );
 
   const timingOk = mainRoute.travelTimeSec <= firstWaveSeconds;

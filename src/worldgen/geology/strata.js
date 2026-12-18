@@ -5,6 +5,7 @@ import { TWO_PI, approxCos, approxSin, clamp01 } from '../math.js';
 // Hard layers erode 8-15x slower than soft ones and hold steeper talus cliffs.
 export function createStrata({ config, rng, topology }) {
   const stream = rng.stream('worldgen.geology.strata');
+  const strataProfile = config.get(`biomes.${topology}.geology.strataProfile`) ?? 'caprock_alternating';
   const layerThickness = Math.max(1.5, readNum(config, 'world.geology.strata.layerThickness', 7.5));
   const tiltStrength = readNum(config, 'world.geology.strata.tiltStrength', 0.08);
   const foldAmp = readNum(config, 'world.geology.strata.foldAmplitude', 6.0);
@@ -32,18 +33,18 @@ export function createStrata({ config, rng, topology }) {
     const strataPos = strataPosAt(x, y, z);
     const wave = 0.5 + 0.5 * approxSin(strataPos * TWO_PI);
 
-    if (topology === 'shattered_basalt_spires') {
+    if (strataProfile === 'caprock_alternating') {
       // Hard caprock bands (0.85-0.96) over very soft underlying strata (0.10-0.25).
       return wave > 0.52 ? 0.86 + (wave - 0.52) * 0.22 : 0.10 + wave * 0.28;
     }
-    if (topology === 'trench_badlands') {
+    if (strataProfile === 'soft_sedimentary') {
       // Predominantly soft strata with thin resistant ribs.
       return wave > 0.78 ? 0.62 : 0.14 + wave * 0.26;
     }
-    if (topology === 'impact_caldera') {
+    if (strataProfile === 'fractured_rim') {
       return 0.24 + wave * 0.54;
     }
-    // flooded_arc_mire: soft alluvial silt with harder bedrock highs.
+    // alluvial_silt: soft alluvial silt with harder bedrock highs.
     return y > 1.5 ? clamp01(0.45 + wave * 0.38) : clamp01(0.12 + wave * 0.24);
   }
 

@@ -417,12 +417,7 @@ export function generateBattleAndScars({ config, rng, geo, site }) {
   const step = worldSize / res;
   const stride = res + 1;
 
-  const isMire = geo.topology === 'flooded_arc_mire';
-  const waterBudgetMax = readNum(
-    config,
-    `biomes.${geo.topology}.geology.waterBudgetMax`,
-    isMire ? 0.38 : 0.08
-  );
+  const waterBudgetMax = readNum(config, `biomes.${geo.topology}.geology.waterBudgetMax`, 0.08);
   const totalCells = stride * stride;
   let waterCells = 0;
   for (let i = 0; i < totalCells; i++) {
@@ -497,7 +492,7 @@ export function generateBattleAndScars({ config, rng, geo, site }) {
   // Carve trenches into heights.
   const allTrenches = [...frontTrenches, ...supportTrenches, ...commTrenches, ...jumpOffTrenches];
   const carvedTrenches = [];
-  const depthScale = geo.topology === 'trench_badlands' ? trenchDepth * 1.15 : trenchDepth * 0.72;
+  const depthScale = trenchDepth * readNum(config, `biomes.${geo.topology}.geology.trenchDepthScale`, 0.72);
   for (const tr of allTrenches) {
     if (
       distToSegment2D(spX, spZ, tr.ax, tr.az, tr.bx, tr.bz) < entrySafe + 6 ||

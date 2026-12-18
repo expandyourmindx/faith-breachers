@@ -58,25 +58,11 @@ export function solveDrainageAndWater({ config, uplift }) {
   const waterfallMinDrop = readNum(config, 'world.geology.water.waterfallMinDrop', 2.4);
   const maxWaterfalls = Math.round(readNum(config, 'world.geology.water.maxWaterfalls', 3));
 
-  const isMire = topology === 'flooded_arc_mire';
-  const budgetMin = readNum(
-    config,
-    `biomes.${topology}.geology.waterBudgetMin`,
-    readNum(
-      config,
-      isMire ? 'world.geology.water.mireBudgetMin' : 'world.geology.water.defaultBudgetMin',
-      isMire ? 0.24 : 0.03
-    )
+  const useGlobalWaterTable = Boolean(
+    config.get(`biomes.${topology}.geology.useGlobalWaterTable`) ?? topology === 'flooded_arc_mire'
   );
-  const budgetMax = readNum(
-    config,
-    `biomes.${topology}.geology.waterBudgetMax`,
-    readNum(
-      config,
-      isMire ? 'world.geology.water.mireBudgetMax' : 'world.geology.water.defaultBudgetMax',
-      isMire ? 0.38 : 0.08
-    )
-  );
+  const budgetMin = readNum(config, `biomes.${topology}.geology.waterBudgetMin`, 0.03);
+  const budgetMax = readNum(config, `biomes.${topology}.geology.waterBudgetMax`, 0.08);
 
   const filled = new Float32Array(heights);
   const visited = new Uint8Array(total);
@@ -243,7 +229,7 @@ export function solveDrainageAndWater({ config, uplift }) {
 
   // For Flooded Arc-Mire, also establish a global basin water table if lakes alone are below budgetMin.
   let globalWaterTable = -1e9;
-  if (isMire) {
+  if (useGlobalWaterTable) {
     const sortedH = Float32Array.from(heights).sort();
     const targetIdx = Math.floor(clamp01((budgetMin + budgetMax) * 0.5) * (sortedH.length - 1));
     globalWaterTable = sortedH[targetIdx];
@@ -273,7 +259,7 @@ export function solveDrainageAndWater({ config, uplift }) {
   while (counts.totalWater / total > budgetMax && activeLakes.length > 1) {
     activeLakes.pop();
     rebuildLakeMask();
-    if (isMire && globalWaterTable > -1e8) {
+    if (useGlobalWaterTable && globalWaterTable > -1e8) {
       for (let i = 0; i < total; i++) {
         if (heights[i] < globalWaterTable) lakeMask[i] = 1;
       }
@@ -284,7 +270,7 @@ export function solveDrainageAndWater({ config, uplift }) {
   // If still over budgetMax, lower water levels (binary-like step) or drop lake / raise riverThreshold.
   let guard = 0;
   while (counts.totalWater / total > budgetMax && guard++ < 40) {
-    if (isMire && globalWaterTable > -1e8) {
+    if (useGlobalWaterTable && globalWaterTable > -1e8) {
       globalWaterTable -= 0.8;
       lakeMask.fill(0);
       for (let i = 0; i < total; i++) {
@@ -349,7 +335,7 @@ export function solveDrainageAndWater({ config, uplift }) {
 
   // Build smooth lake descriptors (bounding quad + waterLevel).
   const lakes = [];
-  if (isMire && globalWaterTable > -1e8) {
+  if (useGlobalWaterTable && globalWaterTable > -1e8) {
     lakes.push({
       id: 1,
       waterLevel: globalWaterTable,
