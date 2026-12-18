@@ -15,6 +15,13 @@ export const SYSTEMS = [
   'hub',
 ];
 
+export const BIOME_PACKS = [
+  'shattered_basalt_spires',
+  'trench_badlands',
+  'impact_caldera',
+  'flooded_arc_mire',
+];
+
 class ConfigManager {
   constructor() {
     this._entries = new Map();
@@ -36,9 +43,13 @@ class ConfigManager {
     this._overrides = loadAllOverrides();
     let overridesDirty = false;
 
+    const sources = [
+      ...SYSTEMS.map((system) => ({ system, url: `/config/${system}.json` })),
+      ...BIOME_PACKS.map((id) => ({ system: `biomes.${id}`, url: `/config/biomes/${id}.json` })),
+    ];
+
     await Promise.all(
-      SYSTEMS.map(async (system) => {
-        const url = `/config/${system}.json`;
+      sources.map(async ({ system, url }) => {
         let raw;
         try {
           const res = await fetch(url, { cache: 'no-store' });

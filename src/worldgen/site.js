@@ -454,7 +454,11 @@ export function selectSiteAndRoutes({ config, rng, geo }) {
   const spawnCandCount = Math.max(4, Math.round(readNum(config, 'world.site.spawnCandidates', 16)));
   const maxRouteSlopeDeg = readNum(config, 'world.site.maxRouteSlopeDeg', 35);
   const maxRerolls = Math.max(1, Math.round(readNum(config, 'world.site.maxRerolls', 8)));
-  const arcMireLandShare = readNum(config, 'world.site.arcMireRingLandShare', 0.62);
+  const arcMireLandShare = readNum(
+    config,
+    `biomes.${geo.topology}.geology.ringLandShare`,
+    readNum(config, 'world.site.arcMireRingLandShare', 0.62)
+  );
 
   const [obMin, obMax] = readRange(config, 'world.obeliskDistanceMin', 'world.obeliskDistanceMax', 150, 300);
   const [offMin, offMax] = readRange(config, 'world.spawnFacingOffsetMin', 'world.spawnFacingOffsetMax', 15, 40);

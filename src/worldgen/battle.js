@@ -418,7 +418,11 @@ export function generateBattleAndScars({ config, rng, geo, site }) {
   const stride = res + 1;
 
   const isMire = geo.topology === 'flooded_arc_mire';
-  const waterBudgetMax = isMire ? 0.38 : 0.08;
+  const waterBudgetMax = readNum(
+    config,
+    `biomes.${geo.topology}.geology.waterBudgetMax`,
+    isMire ? 0.38 : 0.08
+  );
   const totalCells = stride * stride;
   let waterCells = 0;
   for (let i = 0; i < totalCells; i++) {

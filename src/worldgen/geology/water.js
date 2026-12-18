@@ -61,13 +61,21 @@ export function solveDrainageAndWater({ config, uplift }) {
   const isMire = topology === 'flooded_arc_mire';
   const budgetMin = readNum(
     config,
-    isMire ? 'world.geology.water.mireBudgetMin' : 'world.geology.water.defaultBudgetMin',
-    isMire ? 0.24 : 0.03
+    `biomes.${topology}.geology.waterBudgetMin`,
+    readNum(
+      config,
+      isMire ? 'world.geology.water.mireBudgetMin' : 'world.geology.water.defaultBudgetMin',
+      isMire ? 0.24 : 0.03
+    )
   );
   const budgetMax = readNum(
     config,
-    isMire ? 'world.geology.water.mireBudgetMax' : 'world.geology.water.defaultBudgetMax',
-    isMire ? 0.38 : 0.08
+    `biomes.${topology}.geology.waterBudgetMax`,
+    readNum(
+      config,
+      isMire ? 'world.geology.water.mireBudgetMax' : 'world.geology.water.defaultBudgetMax',
+      isMire ? 0.38 : 0.08
+    )
   );
 
   const filled = new Float32Array(heights);

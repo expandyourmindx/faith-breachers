@@ -21,14 +21,15 @@ function computeTerrainVertexColors(world, config) {
 
   const { prefix } = resolveActivePreset(config, world);
   const ovOn = Boolean(config?.get(`${prefix}.ground.overrideEnabled`));
+  const bMat = `biomes.${world.topology}.materials`;
 
-  const cBed = readColorArray(config, ovOn ? `${prefix}.ground.bedrockColor` : 'world.materials.colors.bedrock', '#6c6258');
-  const cScree = readColorArray(config, 'world.materials.colors.scree', '#5d554d');
-  const cSed = readColorArray(config, 'world.materials.colors.sediment', '#7d6045');
-  const cGrav = readColorArray(config, 'world.materials.colors.gravel', '#767168');
-  const cSand = readColorArray(config, ovOn ? `${prefix}.ground.sandColor` : 'world.materials.colors.sand', '#cbb07a');
-  const cMud = readColorArray(config, ovOn ? `${prefix}.ground.mudColor` : 'world.materials.colors.mud', '#3b3126');
-  const cSoil = readColorArray(config, ovOn ? `${prefix}.ground.soilColor` : 'world.materials.colors.soil', '#606443');
+  const cBed = readColorArray(config, ovOn ? `${prefix}.ground.bedrockColor` : `${bMat}.bedrockColor`, '#6c6258');
+  const cScree = readColorArray(config, `${bMat}.screeColor`, '#5d554d');
+  const cSed = readColorArray(config, `${bMat}.sedimentColor`, '#7d6045');
+  const cGrav = readColorArray(config, `${bMat}.gravelColor`, '#767168');
+  const cSand = readColorArray(config, ovOn ? `${prefix}.ground.sandColor` : `${bMat}.sandColor`, '#cbb07a');
+  const cMud = readColorArray(config, ovOn ? `${prefix}.ground.mudColor` : `${bMat}.mudColor`, '#3b3126');
+  const cSoil = readColorArray(config, ovOn ? `${prefix}.ground.soilColor` : `${bMat}.soilColor`, '#606443');
 
   const tint = ovOn ? readColorArray(config, `${prefix}.ground.tintColor`, '#ffffff') : [1, 1, 1];
   const tintStr = ovOn ? (config?.get(`${prefix}.ground.tintStrength`) ?? 0) : 0;

@@ -21,16 +21,33 @@ export function generateUplift({ config, rng }) {
   const res = Math.max(32, Math.round(readNum(config, 'world.terrain.gridResolution', 224)));
   const playableRadius = readNum(config, 'world.geology.uplift.playableRadius', 260);
   const backdropStartRadius = readNum(config, 'world.geology.uplift.backdropStartRadius', 450);
-  const relief = readNum(config, 'world.geology.uplift.reliefScale', 42);
-  const backdropHeight = readNum(config, 'world.geology.uplift.backdropHeight', 54);
-
   const stream = rng.stream('worldgen.geology.uplift');
   const configuredTopo = config.get('world.terrain.topology');
+  const enabledTopos = TOPOLOGIES.filter((t) => config.get(`biomes.${t}.enabled`) !== false);
+  const autoPool = enabledTopos.length > 0 ? enabledTopos : ['shattered_basalt_spires'];
   const topology = TOPOLOGIES.includes(configuredTopo)
     ? configuredTopo
-    : TOPOLOGIES[stream.int(0, TOPOLOGIES.length - 1)];
+    : autoPool.length === 1
+      ? autoPool[0]
+      : autoPool[stream.int(0, autoPool.length - 1)];
 
-  const cfgVariant = Math.round(readNum(config, 'world.geology.uplift.variant', -1));
+  const relief = readNum(
+    config,
+    `biomes.${topology}.geology.reliefScale`,
+    readNum(config, 'world.geology.uplift.reliefScale', 42)
+  );
+  const backdropHeight = readNum(
+    config,
+    `biomes.${topology}.geology.backdropHeight`,
+    readNum(config, 'world.geology.uplift.backdropHeight', 54)
+  );
+  const cfgVariant = Math.round(
+    readNum(
+      config,
+      `biomes.${topology}.geology.variant`,
+      readNum(config, 'world.geology.uplift.variant', -1)
+    )
+  );
   const variant = cfgVariant >= 0 && cfgVariant <= 2 ? cfgVariant : stream.int(0, 2);
 
   // Randomized layout transform per seed.

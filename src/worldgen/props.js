@@ -131,6 +131,11 @@ export function generatePropsAndVignettes({
   const vignetteStream = rng.stream('worldgen.vignettes');
   const firstViewStream = rng.stream('worldgen.firstview');
 
+  const includeAncient = config.get(`biomes.${geo.topology}.propKit.includeAncient`) !== false;
+  const includeWW1 = config.get(`biomes.${geo.topology}.propKit.includeWW1`) !== false;
+  const includeArcTech = config.get(`biomes.${geo.topology}.propKit.includeArcTech`) !== false;
+  const vignettesEnabled = config.get(`biomes.${geo.topology}.vignettes.enabled`) !== false;
+
   const trailWidth = readNum(config, 'world.battle.trailWidth', 3.5);
   const largeBudget = Math.round(readNum(config, 'world.props.largePropCount', 14));
   const exclusions = { site, pois, paths, trailWidth };
@@ -215,42 +220,44 @@ export function generatePropsAndVignettes({
   const ringCz = site.playableCenter.z;
   const ringR = site.playableRadius * 0.9;
   let ancientCount = 0;
-  for (let c = 0; c < 14; c++) {
-    let cx = 0;
-    let cz = 0;
-    let found = false;
-    for (let a = 0; a < 10; a++) {
-      const ang = ancientStream.range(0, TWO_PI);
-      const r = Math.sqrt(ancientStream.next()) * ringR;
-      cx = ringCx + approxCos(ang) * r;
-      cz = ringCz + approxSin(ang) * r;
-      const hard = sampleHardness(geo, cx, cz);
-      const mat = geo.materialAt(cx, cz)?.dominant ?? 'soil';
-      if ((hard >= 0.56 || mat === 'bedrock' || mat === 'scree') && !geo.isWater(cx, cz) && !isExcluded(cx, cz, exclusions)) {
-        found = true;
-        break;
+  if (includeAncient) {
+    for (let c = 0; c < 14; c++) {
+      let cx = 0;
+      let cz = 0;
+      let found = false;
+      for (let a = 0; a < 10; a++) {
+        const ang = ancientStream.range(0, TWO_PI);
+        const r = Math.sqrt(ancientStream.next()) * ringR;
+        cx = ringCx + approxCos(ang) * r;
+        cz = ringCz + approxSin(ang) * r;
+        const hard = sampleHardness(geo, cx, cz);
+        const mat = geo.materialAt(cx, cz)?.dominant ?? 'soil';
+        if ((hard >= 0.56 || mat === 'bedrock' || mat === 'scree') && !geo.isWater(cx, cz) && !isExcluded(cx, cz, exclusions)) {
+          found = true;
+          break;
+        }
       }
-    }
-    if (!found) continue;
-    if (largePlaced < largeBudget && ancientLarge.length) {
-      if (addPlacement(pickFrom(ancientLarge, ancientStream), cx, cz, ancientStream, null, null, 'ancient_outcrop')) {
-        largePlaced++;
-        ancientCount++;
+      if (!found) continue;
+      if (largePlaced < largeBudget && ancientLarge.length) {
+        if (addPlacement(pickFrom(ancientLarge, ancientStream), cx, cz, ancientStream, null, null, 'ancient_outcrop')) {
+          largePlaced++;
+          ancientCount++;
+        }
       }
-    }
-    const members = ancientStream.int(2, 4);
-    for (let m = 0; m < members; m++) {
-      const ang = ancientStream.range(0, TWO_PI);
-      const d = ancientStream.range(3.0, 11.0);
-      if (addPlacement(pickFrom(ancientSmall, ancientStream), cx + approxCos(ang) * d, cz + approxSin(ang) * d, ancientStream, null, null, 'ancient_outcrop')) {
-        ancientCount++;
+      const members = ancientStream.int(2, 4);
+      for (let m = 0; m < members; m++) {
+        const ang = ancientStream.range(0, TWO_PI);
+        const d = ancientStream.range(3.0, 11.0);
+        if (addPlacement(pickFrom(ancientSmall, ancientStream), cx + approxCos(ang) * d, cz + approxSin(ang) * d, ancientStream, null, null, 'ancient_outcrop')) {
+          ancientCount++;
+        }
       }
     }
   }
 
   // --- ERA 2: TRENCH WAR AS EVIDENCE ---
-  // 2a. Front & support trench parapets: sandbags & trench walls facing the enemy.
-  for (const tr of [...(battle.frontTrenches ?? []), ...(battle.supportTrenches ?? [])]) {
+  if (includeWW1) {
+    for (const tr of [...(battle.frontTrenches ?? []), ...(battle.supportTrenches ?? [])]) {
     const len = hypot2(tr.bx - tr.ax, tr.bz - tr.az);
     const steps = Math.max(3, Math.floor(len / 7));
     for (let s = 0; s < steps; s++) {
@@ -320,22 +327,26 @@ export function generatePropsAndVignettes({
       addPlacement(burnedTree, grovePoi.pos.x + approxCos(ang) * r, grovePoi.pos.z + approxSin(ang) * r, trenchPropStream, null, null, 'shelled_grove');
     }
   }
+  }
 
   // --- ERA 3: ARC-TECH ENGAGEMENT (on top of trench war's remains) ---
-  for (const ds of battle.arctech?.deathSites ?? []) {
-    if (largePlaced < largeBudget && wreckedHulk) {
-      if (addPlacement(wreckedHulk, ds.x, ds.z, arcPropStream, ds.yaw, null, 'arctech_wreck')) {
-        largePlaced++;
+  if (includeArcTech) {
+    for (const ds of battle.arctech?.deathSites ?? []) {
+      if (largePlaced < largeBudget && wreckedHulk) {
+        if (addPlacement(wreckedHulk, ds.x, ds.z, arcPropStream, ds.yaw, null, 'arctech_wreck')) {
+          largePlaced++;
+        }
       }
-    }
-    for (let k = 0; k < 3; k++) {
-      const ang = arcPropStream.range(0, TWO_PI);
-      const r = arcPropStream.range(3.5, 9.5);
-      addPlacement(k % 2 === 0 ? arcCoil : arcTube, ds.x + approxCos(ang) * r, ds.z + approxSin(ang) * r, arcPropStream, null, null, 'arctech_wreck');
+      for (let k = 0; k < 3; k++) {
+        const ang = arcPropStream.range(0, TWO_PI);
+        const r = arcPropStream.range(3.5, 9.5);
+        addPlacement(k % 2 === 0 ? arcCoil : arcTube, ds.x + approxCos(ang) * r, ds.z + approxSin(ang) * r, arcPropStream, null, null, 'arctech_wreck');
+      }
     }
   }
 
   // --- VIGNETTES AS AUTHORED TEMPLATES (placed only at matching battle events) ---
+  if (vignettesEnabled) {
   const byEvent = new Map();
   for (const tpl of vignettesManifest) {
     if (!byEvent.has(tpl.eventType)) byEvent.set(tpl.eventType, []);
@@ -386,6 +397,7 @@ export function generatePropsAndVignettes({
   if (battle.arctech?.deathSites?.length) {
     const ds = battle.arctech.deathSites[0];
     placeVignetteAt('arctech_engagement', ds.x, ds.z, ds.yaw);
+  }
   }
 
   return {

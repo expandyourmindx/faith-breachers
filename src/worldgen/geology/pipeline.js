@@ -27,7 +27,7 @@ export function runGeologyPipeline({ config, rng }) {
   const t6 = performance.now();
 
   const atmStream = rng.stream('worldgen.atmosphere');
-  const atmospherePreset = uplift.topology;
+  const atmospherePreset = config.get(`biomes.${uplift.topology}.atmosphere.preset`) ?? uplift.topology;
   const atmosphereVariant = atmStream.int(0, 1);
 
   const { heights, worldSize, res, playableRadius, topology, variant } = uplift;

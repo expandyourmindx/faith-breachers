@@ -20,6 +20,15 @@ export function loadNodeConfig(configDir, overrides = {}) {
     if (!file.endsWith('.json')) continue;
     walk(JSON.parse(readFileSync(join(configDir, file), 'utf8')), file.slice(0, -5));
   }
+  const biomesDir = join(configDir, 'biomes');
+  try {
+    for (const file of readdirSync(biomesDir)) {
+      if (!file.endsWith('.json')) continue;
+      walk(JSON.parse(readFileSync(join(biomesDir, file), 'utf8')), `biomes.${file.slice(0, -5)}`);
+    }
+  } catch {
+    // Optional biomes directory.
+  }
   for (const [path, value] of Object.entries(overrides)) values.set(path, value);
 
   return {

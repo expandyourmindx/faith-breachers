@@ -87,7 +87,11 @@ export function generateWorld({ config, seed, propsManifest = [], vignettesManif
 
   const maxWalkTan = approxTanDeg(readNum(config, 'world.geology.walkability.maxWalkableSlopeDeg', 35));
   const cliffTan = approxTanDeg(readNum(config, 'world.geology.walkability.cliffSlopeDeg', 48));
-  const arcMireLandShare = readNum(config, 'world.site.arcMireRingLandShare', 0.62);
+  const arcMireLandShare = readNum(
+    config,
+    `biomes.${geo.topology}.geology.ringLandShare`,
+    readNum(config, 'world.site.arcMireRingLandShare', 0.62)
+  );
   const finalRingStats = measureRingStats(
     geo,
     site.obelisk.pos.x,

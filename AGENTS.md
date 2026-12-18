@@ -1,5 +1,6 @@
 # Standing Rules
 
+- Before any world gen work, read docs/feel-rules.md and the brief for the biome you're working on in docs/biomes/.
 - New mechanics need code. New numbers go in config.
 - Each build step gets its own branch (`step-01-config`, `step-02-sim`, and so on). Merge into `main` only once the step is playable.
 - Commit prefixes: `feat:`, `fix:`, `chore:`, `tune:`. `tune:` commits touch only `/config`. Never mix config and code changes in one commit.
@@ -10,3 +11,4 @@
 ## Still to design / notes
 
 - Step 11: the Exit Portal stays hidden until the holdout relic spawns.
+- Demo ships with Shattered Basalt Spires only. Other biomes are parked until the demo is done.

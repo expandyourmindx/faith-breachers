@@ -111,7 +111,13 @@ export async function saveSystemToProject(systemName, jsonText) {
   } catch {
     throw new Error('Selected folder does not contain a "config" directory. Please pick the project root.');
   }
-  const fileHandle = await configDir.getFileHandle(`${systemName}.json`, { create: true });
+  let targetDir = configDir;
+  let fileName = `${systemName}.json`;
+  if (systemName.startsWith('biomes.')) {
+    targetDir = await configDir.getDirectoryHandle('biomes', { create: true });
+    fileName = `${systemName.slice('biomes.'.length)}.json`;
+  }
+  const fileHandle = await targetDir.getFileHandle(fileName, { create: true });
   const writable = await fileHandle.createWritable();
   await writable.write(jsonText);
   await writable.close();
