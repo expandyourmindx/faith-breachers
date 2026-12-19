@@ -94,16 +94,9 @@ export class SetDressingSystem {
     params: WorldParams
   ): void {
     const layout = sampler.layout!;
-    const dx = layout.obeliskPos.x - layout.spawnPos.x;
-    const dz = layout.obeliskPos.z - layout.spawnPos.z;
-    const totalLen = Math.hypot(dx, dz);
+    const totalLen = layout.totalLength;
     if (totalLen < 35) return;
 
-    const dirX = dx / totalLen;
-    const dirZ = dz / totalLen;
-    // Perpendicular offset: neatly to the right shoulder of the graded path
-    const rightX = -dirZ;
-    const rightZ = dirX;
     const sideOffset = 6.6;
     const spacing = 22;
 
@@ -114,15 +107,18 @@ export class SetDressingSystem {
 
     // Run from 12m past spawn up to 34m before the obelisk center (edge of final-stand arena)
     for (let d = 12; d <= totalLen - 34; d += spacing) {
-      const px = layout.spawnPos.x + dirX * d + rightX * sideOffset;
-      const pz = layout.spawnPos.z + dirZ * d + rightZ * sideOffset;
+      const ps = layout.samplePathAtDist(d);
+      const rightX = -ps.dirZ;
+      const rightZ = ps.dirX;
+      const px = ps.x + rightX * sideOffset;
+      const pz = ps.z + rightZ * sideOffset;
       const s = sampler.sample(px, pz, params);
       // Skip placing a pole directly in water — wires span cleanly over the creek
       if (s.riverFactor > 0.25 || s.height < params.waterLevel + 0.25) continue;
 
       const poleGroup = new THREE.Group();
       poleGroup.position.set(px, s.height - 0.3, pz);
-      const yaw = Math.atan2(dirX, dirZ);
+      const yaw = Math.atan2(ps.dirX, ps.dirZ);
       const leanSeed = hash2D(Math.floor(px), Math.floor(pz), sampler.seedNum + 811);
       poleGroup.rotation.set((leanSeed - 0.5) * 0.09, yaw, (leanSeed - 0.5) * 0.1);
 
@@ -244,25 +240,19 @@ export class SetDressingSystem {
     seed: number
   ): void {
     const layout = sampler.layout!;
-    const dx = layout.obeliskPos.x - layout.spawnPos.x;
-    const dz = layout.obeliskPos.z - layout.spawnPos.z;
-    const totalLen = Math.hypot(dx, dz);
-    if (totalLen < 60) return;
-
-    const dirX = dx / totalLen;
-    const dirZ = dz / totalLen;
-    const leftX = dirZ;
-    const leftZ = -dirX;
+    if (layout.totalLength < 60) return;
 
     const postGeo = new THREE.BoxGeometry(0.11, 1.45, 0.08);
     const crossGeo = new THREE.BoxGeometry(0.75, 0.1, 0.08);
 
-    // 2 small roadside grave pockets along the approach
+    // 2 small roadside grave pockets along the meandering approach
     const fractions = [0.28, 0.62];
     for (let fIdx = 0; fIdx < fractions.length; fIdx++) {
-      const t = fractions[fIdx];
-      const cx = layout.spawnPos.x + dirX * (totalLen * t) + leftX * (8.5 + fIdx * 2.5);
-      const cz = layout.spawnPos.z + dirZ * (totalLen * t) + leftZ * (8.5 + fIdx * 2.5);
+      const ps = layout.samplePathAt(fractions[fIdx]);
+      const leftX = ps.dirZ;
+      const leftZ = -ps.dirX;
+      const cx = ps.x + leftX * (8.5 + fIdx * 2.5);
+      const cz = ps.z + leftZ * (8.5 + fIdx * 2.5);
       const cSample = sampler.sample(cx, cz, params);
       if (cSample.riverFactor > 0.2 || cSample.height < params.waterLevel + 0.3) continue;
 
@@ -277,7 +267,7 @@ export class SetDressingSystem {
 
         const grave = new THREE.Group();
         grave.position.set(gx, s.height - 0.1, gz);
-        grave.rotation.set((rx) * 0.28, Math.atan2(dirX, dirZ) + rx * 0.5, (rz) * 0.24);
+        grave.rotation.set(rx * 0.28, Math.atan2(ps.dirX, ps.dirZ) + rx * 0.5, rz * 0.24);
 
         const post = new THREE.Mesh(postGeo, this.crossMat);
         post.position.y = 0.72;

@@ -1,16 +1,27 @@
 import * as THREE from 'three';
-import { smoothstep } from './noise';
+import { hashSeed, smoothstep } from './noise';
 import { SharedPropAssets } from './props';
-import { WorldParams } from './types';
+import { GAS_START_RADIUS, WorldParams } from './types';
 
 export interface Vec2 {
   x: number;
   z: number;
 }
 
+export interface PathSample {
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  t: number;
+  distAlong: number;
+}
+
 export interface BridgeSpan {
   start: Vec2;
   end: Vec2;
+  dirX: number;
+  dirZ: number;
   deckY: number;
   length: number;
   angle: number;
@@ -28,11 +39,10 @@ export class ObeliskPathLayout {
   public readonly obeliskPos: Vec2;
   public readonly spawnPos: Vec2;
   public readonly pathWidth = 5.2;
+  public readonly pathSamples: PathSample[] = [];
+  public readonly totalLength: number;
   public bridges: BridgeSpan[] = [];
 
-  private pathDirX: number;
-  private pathDirZ: number;
-  private pathLength: number;
   private gradedProfile: Float32Array | null = null;
 
   constructor(baseSample: BaseSamplerFn, params: WorldParams) {
@@ -82,21 +92,121 @@ export class ObeliskPathLayout {
 
     const dx = this.obeliskPos.x - this.spawnPos.x;
     const dz = this.obeliskPos.z - this.spawnPos.z;
-    this.pathLength = Math.hypot(dx, dz);
-    this.pathDirX = dx / (this.pathLength || 1);
-    this.pathDirZ = dz / (this.pathLength || 1);
+    const chordLen = Math.hypot(dx, dz) || 1;
+    const chordDirX = dx / chordLen;
+    const chordDirZ = dz / chordLen;
+    const perpX = -chordDirZ;
+    const perpZ = chordDirX;
+
+    // 3. Build a meandering S-curve Catmull-Rom spline with 3 alternating lateral control points
+    const seed = hashSeed(params.seed || 'faith-breachers');
+    const flip = seed % 2 === 0 ? 1 : -1;
+    const maxSafeR = GAS_START_RADIUS - 22;
+
+    const controlDefs = [
+      { t: 0.24, amp: (24 + ((seed >> 3) % 18)) * flip },
+      { t: 0.52, amp: (28 + ((seed >> 7) % 20)) * -flip },
+      { t: 0.78, amp: (18 + ((seed >> 11) % 16)) * flip },
+    ];
+
+    const ctrlPts: THREE.Vector3[] = [
+      new THREE.Vector3(this.spawnPos.x, 0, this.spawnPos.z),
+    ];
+
+    for (const def of controlDefs) {
+      const baseX = this.spawnPos.x + chordDirX * (chordLen * def.t);
+      const baseZ = this.spawnPos.z + chordDirZ * (chordLen * def.t);
+
+      // Bias away from extreme jagged peaks by comparing +amp vs -amp ground height
+      const candA = { x: baseX + perpX * def.amp, z: baseZ + perpZ * def.amp };
+      const candB = { x: baseX - perpX * def.amp, z: baseZ - perpZ * def.amp };
+      const hA = baseSample(candA.x, candA.z, params).height;
+      const hB = baseSample(candB.x, candB.z, params).height;
+      const chosen = hA <= hB + 2.5 ? candA : candB;
+
+      // Clamp safely inside the mustard gas boundary
+      const r = Math.hypot(chosen.x, chosen.z);
+      if (r > maxSafeR) {
+        chosen.x *= maxSafeR / r;
+        chosen.z *= maxSafeR / r;
+      }
+      ctrlPts.push(new THREE.Vector3(chosen.x, 0, chosen.z));
+    }
+
+    ctrlPts.push(new THREE.Vector3(this.obeliskPos.x, 0, this.obeliskPos.z));
+
+    const curve = new THREE.CatmullRomCurve3(ctrlPts, false, 'centripetal', 0.5);
+    const sampleCount = 160;
+    const rawPts = curve.getSpacedPoints(sampleCount - 1);
+    this.totalLength = curve.getLength();
+
+    let accumDist = 0;
+    for (let i = 0; i < rawPts.length; i++) {
+      const p = rawPts[i];
+      if (i > 0) {
+        accumDist += Math.hypot(p.x - rawPts[i - 1].x, p.z - rawPts[i - 1].z);
+      }
+      const prev = rawPts[Math.max(0, i - 1)];
+      const next = rawPts[Math.min(rawPts.length - 1, i + 1)];
+      const tx = next.x - prev.x;
+      const tz = next.z - prev.z;
+      const tl = Math.hypot(tx, tz) || 1;
+      this.pathSamples.push({
+        x: p.x,
+        z: p.z,
+        dirX: tx / tl,
+        dirZ: tz / tl,
+        t: i / (rawPts.length - 1),
+        distAlong: accumDist,
+      });
+    }
+  }
+
+  public samplePathAt(t: number): PathSample {
+    const idx = Math.max(
+      0,
+      Math.min(this.pathSamples.length - 1, Math.round(t * (this.pathSamples.length - 1)))
+    );
+    return this.pathSamples[idx];
+  }
+
+  public samplePathAtDist(dist: number): PathSample {
+    const t = Math.max(0, Math.min(1, dist / (this.totalLength || 1)));
+    return this.samplePathAt(t);
   }
 
   public getPathInfo(x: number, z: number): PathInfo {
-    const vx = x - this.spawnPos.x;
-    const vz = z - this.spawnPos.z;
-    const proj = vx * this.pathDirX + vz * this.pathDirZ;
-    const t = Math.max(0, Math.min(1, proj / (this.pathLength || 1)));
-    const closestX = this.spawnPos.x + this.pathDirX * t * this.pathLength;
-    const closestZ = this.spawnPos.z + this.pathDirZ * t * this.pathLength;
-    const dist = Math.hypot(x - closestX, z - closestZ);
+    const pts = this.pathSamples;
+    const n = pts.length;
+    if (n === 0) return { t: 0, dist: Infinity, pathFactor: 0 };
 
-    // Slight organic wobble on path edges, straight core for clear sightline
+    // Coarse search every 4th sample, then refine locally for speed & precision
+    let bestIdx = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < n; i += 4) {
+      const dx = x - pts[i].x;
+      const dz = z - pts[i].z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = i;
+      }
+    }
+
+    const start = Math.max(0, bestIdx - 4);
+    const end = Math.min(n - 1, bestIdx + 4);
+    for (let i = start; i <= end; i++) {
+      const dx = x - pts[i].x;
+      const dz = z - pts[i].z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = i;
+      }
+    }
+
+    const dist = Math.sqrt(bestDistSq);
+    const t = pts[bestIdx].t;
     const pathFactor = 1.0 - smoothstep(this.pathWidth * 0.45, this.pathWidth, dist);
     return { t, dist, pathFactor };
   }
@@ -125,18 +235,15 @@ export class ObeliskPathLayout {
     spawnY: number,
     obeliskY: number
   ): void {
-    const count = 144;
+    const count = this.pathSamples.length;
     const raw = new Float32Array(count);
     const isRiver = new Uint8Array(count);
 
     for (let i = 0; i < count; i++) {
-      const t = i / (count - 1);
-      const x = this.spawnPos.x + this.pathDirX * t * this.pathLength;
-      const z = this.spawnPos.z + this.pathDirZ * t * this.pathLength;
-      const s = sampleRaw(x, z, params);
+      const ps = this.pathSamples[i];
+      const s = sampleRaw(ps.x, ps.z, params);
       isRiver[i] = s.riverFactor > 0.2 ? 1 : 0;
-      // Blend toward a clean ramp between spawn and obelisk near the ends
-      const rampY = spawnY + (obeliskY - spawnY) * t;
+      const rampY = spawnY + (obeliskY - spawnY) * ps.t;
       raw[i] = isRiver[i] ? rampY : s.height * 0.55 + rampY * 0.45;
     }
 
@@ -179,39 +286,39 @@ export class ObeliskPathLayout {
   ): void {
     this.bridges = [];
     const step = 1.5;
-    const steps = Math.ceil(this.pathLength / step);
-    const angle = Math.atan2(this.pathDirX, this.pathDirZ);
+    const steps = Math.ceil(this.totalLength / step);
     const waterThreshold = params.waterLevel + 0.15;
 
     let inWater = false;
     let spanStartDist = 0;
 
     for (let i = 0; i <= steps; i++) {
-      const dist = Math.min(i * step, this.pathLength);
-      const x = this.spawnPos.x + this.pathDirX * dist;
-      const z = this.spawnPos.z + this.pathDirZ * dist;
-      const h = sampleHeight(x, z, params);
+      const dist = Math.min(i * step, this.totalLength);
+      const ps = this.samplePathAtDist(dist);
+      const h = sampleHeight(ps.x, ps.z, params);
 
       if (h < waterThreshold && !inWater) {
         inWater = true;
         spanStartDist = Math.max(0, dist - 2.5);
       } else if ((h >= waterThreshold || i === steps) && inWater) {
         inWater = false;
-        const spanEndDist = Math.min(this.pathLength, dist + 2.5);
-        const len = spanEndDist - spanStartDist;
+        const spanEndDist = Math.min(this.totalLength, dist + 2.5);
+        const startPt = this.samplePathAtDist(spanStartDist);
+        const endPt = this.samplePathAtDist(spanEndDist);
+        const dx = endPt.x - startPt.x;
+        const dz = endPt.z - startPt.z;
+        const len = Math.hypot(dx, dz);
         if (len >= 3.0) {
+          const dirX = dx / len;
+          const dirZ = dz / len;
           this.bridges.push({
-            start: {
-              x: this.spawnPos.x + this.pathDirX * spanStartDist,
-              z: this.spawnPos.z + this.pathDirZ * spanStartDist,
-            },
-            end: {
-              x: this.spawnPos.x + this.pathDirX * spanEndDist,
-              z: this.spawnPos.z + this.pathDirZ * spanEndDist,
-            },
+            start: { x: startPt.x, z: startPt.z },
+            end: { x: endPt.x, z: endPt.z },
+            dirX,
+            dirZ,
             deckY: params.waterLevel + 1.15,
             length: len,
-            angle,
+            angle: Math.atan2(dirX, dirZ),
           });
         }
       }
@@ -225,9 +332,9 @@ export class ObeliskPathLayout {
       const cz = (b.start.z + b.end.z) * 0.5;
       const dx = x - cx;
       const dz = z - cz;
-      // Project onto bridge local axes
-      const along = dx * this.pathDirX + dz * this.pathDirZ;
-      const perp = Math.abs(-dx * this.pathDirZ + dz * this.pathDirX);
+      // Project onto this bridge's local curve tangent axes
+      const along = dx * b.dirX + dz * b.dirZ;
+      const perp = Math.abs(-dx * b.dirZ + dz * b.dirX);
       if (Math.abs(along) <= b.length * 0.5 + 0.4 && perp <= halfWidth) {
         return b.deckY;
       }
@@ -245,11 +352,9 @@ export class ObeliskPathLayout {
     // --- 1. MASSIVE OBELISK (74m tall, dwarfing the 2.2m player) ---
     const obGroup = new THREE.Group();
     obGroup.position.set(this.obeliskPos.x, obeliskGroundY, this.obeliskPos.z);
-    // Face the obelisk entrance toward the player spawn
-    const faceAngle = Math.atan2(
-      this.spawnPos.x - this.obeliskPos.x,
-      this.spawnPos.z - this.obeliskPos.z
-    );
+    // Face the obelisk entrance directly toward the incoming curve tangent
+    const endSample = this.samplePathAt(1.0);
+    const faceAngle = Math.atan2(-endSample.dirX, -endSample.dirZ);
     obGroup.rotation.y = faceAngle;
 
     // Stepped monumental plinth
