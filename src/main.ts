@@ -12,6 +12,7 @@ import { ChunkManager } from './world/chunkManager';
 import { DistantArtillerySystem } from './world/distantArtillery';
 import { GasBoundarySystem } from './world/gasBoundary';
 import { createSharedPropAssets } from './world/props';
+import { SetDressingSystem } from './world/setDressing';
 import { ValleyMistSystem } from './world/valleyMist';
 import { BiomeId, GAS_START_RADIUS, PLAYABLE_RADIUS, WorldParams } from './world/types';
 import { ExplorerControls } from './ui/controls';
@@ -63,6 +64,7 @@ const airships = new AirshipSystem(scene);
 const distantArtillery = new DistantArtillerySystem(scene);
 const propAssets = createSharedPropAssets();
 const chunkManager = new ChunkManager(scene, sampler, propAssets, atmosphere.waterMaterial);
+const setDressing = new SetDressingSystem(scene);
 
 // Controls & HUD
 const controls = new ExplorerControls(camera, renderer.domElement);
@@ -90,6 +92,7 @@ const hud = new WorldHud(hudRoot, params, {
     if (rebuildTerrain) {
       layout = sampler.initLayout(params);
       chunkManager.rebuildAll(camera.position, params);
+      setDressing.rebuild(sampler, propAssets, params);
     }
   },
   onSeedChange: (newSeed) => {
@@ -99,6 +102,7 @@ const hud = new WorldHud(hudRoot, params, {
     chunkManager.setSampler(sampler);
     spawnPlayerWithObeliskSightline();
     chunkManager.rebuildAll(camera.position, params);
+    setDressing.rebuild(sampler, propAssets, params);
     audioBus.emit('world:seed', { seed: newSeed });
   },
   onTeleportBiome: (biome) => {
@@ -121,8 +125,9 @@ window.addEventListener('resize', () => {
   composer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// Initial chunk build
+// Initial chunk build + structured set dressing
 chunkManager.update(camera.position, params);
+setDressing.rebuild(sampler, propAssets, params);
 
 // Main Loop
 let lastTime = performance.now();
@@ -160,6 +165,7 @@ function animate(now: number): void {
   gasBoundary.update(dt, elapsed);
   airships.update(dt, elapsed, camera.position);
   distantArtillery.update(dt, camera.position);
+  setDressing.update(dt, elapsed);
   const activeChunks = chunkManager.update(camera.position, params);
 
   const distFromCenter = Math.hypot(camera.position.x, camera.position.z);
