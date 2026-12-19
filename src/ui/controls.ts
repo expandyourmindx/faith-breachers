@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WorldSampler } from '../world/biomes';
+import { CollisionWorld } from '../world/collision';
 import { PLAYABLE_RADIUS, WorldParams } from '../world/types';
 
 export class ExplorerControls {
@@ -87,7 +88,7 @@ export class ExplorerControls {
     this.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, this.pitch - dy * sensitivity));
   };
 
-  public update(dt: number, sampler: WorldSampler, params: WorldParams): void {
+  public update(dt: number, sampler: WorldSampler, params: WorldParams, collisions?: CollisionWorld): void {
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
 
@@ -115,6 +116,9 @@ export class ExplorerControls {
       const targetY = ground + 2.2;
       this.camera.position.y += (targetY - this.camera.position.y) * Math.min(1, dt * 12);
     }
+
+    // Resolve smooth sliding collisions against props, trees, spikes, walls, and POIs
+    collisions?.resolve(this.camera.position, 0.7);
 
     // Clamp player within the mustard gas world boundary
     const distSq = this.camera.position.x * this.camera.position.x + this.camera.position.z * this.camera.position.z;

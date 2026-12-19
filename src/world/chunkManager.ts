@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WorldSampler } from './biomes';
+import { CollisionWorld } from './collision';
 import { hash2D } from './noise';
 import { SharedPropAssets } from './props';
 import { WorldParams } from './types';
@@ -35,6 +36,7 @@ export class ChunkManager {
   private assets: SharedPropAssets;
   private waterMaterial: THREE.Material;
   private terrainMaterial: THREE.MeshStandardMaterial;
+  public readonly collisions = new CollisionWorld();
   private chunks = new Map<string, ChunkData>();
   private landmarks = new Map<string, THREE.Group>();
   private obeliskGroup: THREE.Group | null = null;
@@ -93,6 +95,8 @@ export class ChunkManager {
       this.scene.remove(this.megaStatuesGroup);
       this.megaStatuesGroup = null;
     }
+
+    this.collisions.clear();
   }
 
   private disposeChunk(chunk: ChunkData): void {
@@ -124,12 +128,16 @@ export class ChunkManager {
     if (this.sampler.layout) {
       const obsPos = this.sampler.layout.obeliskPos;
       const obsY = this.sampler.sample(obsPos.x, obsPos.z, params).height;
-      this.obeliskGroup = this.sampler.layout.buildMeshes(this.assets, obsY, params.waterLevel);
+      this.obeliskGroup = this.sampler.layout.buildMeshes(this.assets, obsY, params.waterLevel, this.collisions);
       this.scene.add(this.obeliskGroup);
     }
 
     if (this.sampler.megaStatues) {
-      this.megaStatuesGroup = this.sampler.megaStatues.buildGroup(this.assets, this.sampler.seedNum);
+      this.megaStatuesGroup = this.sampler.megaStatues.buildGroup(
+        this.assets,
+        this.sampler.seedNum,
+        this.collisions
+      );
       this.scene.add(this.megaStatuesGroup);
     }
 
@@ -305,6 +313,7 @@ export class ChunkManager {
         dummy.scale.set(widthScale, heightScale, widthScale);
         dummy.updateMatrix();
         deadTreeMatrices.push(dummy.matrix.clone());
+        this.collisions.addCircle(wx, wz, 0.42 * widthScale, s.height + 9.0 * heightScale);
       } else if (s.biomes.tundra > 0.5 && rx <= 0.65) {
         dummy.position.set(wx, s.height - 0.15, wz);
         dummy.rotation.set((rw - 0.5) * 0.08, rz * Math.PI * 2, (rh - 0.5) * 0.08);
@@ -314,6 +323,7 @@ export class ChunkManager {
         dummy.scale.set(widthScale, heightScale, widthScale);
         dummy.updateMatrix();
         pineMatrices.push(dummy.matrix.clone());
+        this.collisions.addCircle(wx, wz, 0.35 * widthScale, s.height + 7.5 * heightScale);
       }
     }
 
@@ -335,6 +345,7 @@ export class ChunkManager {
         dummy.scale.set(sx, sy, sx);
         dummy.updateMatrix();
         spikeMatrices.push(dummy.matrix.clone());
+        this.collisions.addCircle(wx, wz, 1.85 * sx, s.height + 8.8 * sy);
       }
     }
 
@@ -471,6 +482,7 @@ export class ChunkManager {
         col.position.set(side, 5.2, 0);
         col.rotation.z = (rx - 0.5) * 0.12;
         group.add(col);
+        this.collisions.addCircle(wx + side, wz, 1.25, y + 12.5 + rx * 4);
       }
       const beam = new THREE.Mesh(new THREE.BoxGeometry(11.5, 1.8, 2.6), this.assets.stoneMat);
       beam.position.set(0, 11.2, 0);
@@ -485,9 +497,11 @@ export class ChunkManager {
       // Bombed-Out Temple Ruins (dark, unlit)
       for (let i = -2; i <= 2; i++) {
         if (i === 0) continue;
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 12 - Math.abs(i) * 1.2, 7), this.assets.stoneMat);
+        const colH = 12 - Math.abs(i) * 1.2;
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, colH, 7), this.assets.stoneMat);
         col.position.set(i * 3.4, 5, -4);
         group.add(col);
+        this.collisions.addCircle(wx + i * 3.4, wz - 4, 0.95, y + colH);
       }
       const lintel = new THREE.Mesh(new THREE.BoxGeometry(16, 2.1, 3.2), this.assets.stoneMat);
       lintel.position.set(0, 10.5, -4);

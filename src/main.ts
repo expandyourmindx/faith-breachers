@@ -92,7 +92,7 @@ const hud = new WorldHud(hudRoot, params, {
     if (rebuildTerrain) {
       layout = sampler.initLayout(params);
       chunkManager.rebuildAll(camera.position, params);
-      setDressing.rebuild(sampler, propAssets, params);
+      setDressing.rebuild(sampler, propAssets, params, chunkManager.collisions);
     }
   },
   onSeedChange: (newSeed) => {
@@ -162,7 +162,7 @@ function animate(now: number): void {
     fpsFrames = 0;
   }
 
-  controls.update(dt, sampler, params);
+  controls.update(dt, sampler, params, chunkManager.collisions);
   atmosphere.setBeaconTarget(
     layout.obeliskPos.x,
     220,

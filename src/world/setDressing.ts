@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WorldSampler } from './biomes';
+import { CollisionWorld } from './collision';
 import { hash2D } from './noise';
 import { SharedPropAssets } from './props';
 import { GAS_START_RADIUS, WorldParams } from './types';
@@ -58,15 +59,20 @@ export class SetDressingSystem {
     });
   }
 
-  public rebuild(sampler: WorldSampler, assets: SharedPropAssets, params: WorldParams): void {
+  public rebuild(
+    sampler: WorldSampler,
+    assets: SharedPropAssets,
+    params: WorldParams,
+    collisions?: CollisionWorld
+  ): void {
     this.clear();
     const group = new THREE.Group();
     const layout = sampler.layout;
     const seed = sampler.seedNum;
 
     if (layout) {
-      this.buildSpawnFrame(group, sampler, assets, params, seed);
-      this.buildTelegraphLine(group, sampler, assets, params);
+      this.buildSpawnFrame(group, sampler, assets, params, seed, collisions);
+      this.buildTelegraphLine(group, sampler, assets, params, collisions);
       this.buildGraveClusters(group, sampler, params, seed);
       this.buildBirdFlocks(group, sampler, params);
     }
@@ -98,7 +104,8 @@ export class SetDressingSystem {
     sampler: WorldSampler,
     assets: SharedPropAssets,
     params: WorldParams,
-    seed: number
+    seed: number,
+    collisions?: CollisionWorld
   ): void {
     const layout = sampler.layout!;
     const fx = layout.sightlineDir.x;
@@ -131,6 +138,14 @@ export class SetDressingSystem {
 
     const variant = Math.abs(seed) % 3;
 
+    const toWorld = (lx: number, lz: number): { x: number; z: number } => ({
+      x: layout.spawnPos.x + lx * Math.cos(yaw) + lz * Math.sin(yaw),
+      z: layout.spawnPos.z - lx * Math.sin(yaw) + lz * Math.cos(yaw),
+    });
+
+    const brW = toWorld(4.1, 4.6);
+    collisions?.addCircle(brW.x, brW.z, 0.6, spY + 1.4);
+
     if (variant === 0) {
       // --- Variant 0: Broken Stone Gate ---
       for (const side of [-1, 1]) {
@@ -147,7 +162,6 @@ export class SetDressingSystem {
         shaft.position.y = h * 0.5 + 1.0;
         pGroup.add(shaft);
 
-        // Fractured cantilevered lintel stub reaching partway inward (leaves middle open!)
         const stubLen = side < 0 ? 3.2 : 2.5;
         const stub = new THREE.Mesh(new THREE.BoxGeometry(stubLen, 1.35, 2.2), assets.stoneMat);
         stub.position.set(-side * (stubLen * 0.5 - 0.5), h + 0.9, 0);
@@ -155,6 +169,9 @@ export class SetDressingSystem {
         pGroup.add(stub);
 
         frameGroup.add(pGroup);
+
+        const pw = toWorld(side * 6.8, 11.5);
+        collisions?.addBox(pw.x, pw.z, 2.8, 2.8, yaw, spY + h + 1.5);
       }
     } else if (variant === 1) {
       // --- Variant 1: Trench / Bunker Exit ---
@@ -165,11 +182,13 @@ export class SetDressingSystem {
       }
 
       for (const side of [-1, 1]) {
-        // Slanted stone-and-timber bunker parapet wall flanking the exit
         const wall = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.6, 5.2), assets.stoneMat);
         wall.position.set(side * 6.4, 1.0, 8.8);
         wall.rotation.y = side * 0.18;
         frameGroup.add(wall);
+
+        const ww = toWorld(side * 6.4, 8.8);
+        collisions?.addBox(ww.x, ww.z, 4.2, 5.2, yaw + side * 0.18, spY + 3.0);
 
         const postA = new THREE.Mesh(new THREE.BoxGeometry(0.32, 4.8, 0.32), assets.stakeMat);
         postA.position.set(side * 4.5, 2.1, 6.4);
@@ -197,6 +216,7 @@ export class SetDressingSystem {
         heroTree.scale.set(sc * 0.95, sc, sc * 0.95);
         heroTree.rotation.set(0.06, yaw + side * 1.15, side * 0.16);
         group.add(heroTree);
+        collisions?.addCircle(treeX, treeZ, 0.72, groundY + 14);
       }
 
       // Low flanking weathered cairn stones anchoring the threshold
@@ -205,6 +225,8 @@ export class SetDressingSystem {
         cairn.position.set(side * 5.6, 0.5, 8.2);
         cairn.rotation.y = side * 0.35;
         frameGroup.add(cairn);
+        const cw = toWorld(side * 5.6, 8.2);
+        collisions?.addBox(cw.x, cw.z, 1.6, 1.4, yaw + side * 0.35, spY + 1.4);
       }
     }
 
@@ -216,7 +238,8 @@ export class SetDressingSystem {
     group: THREE.Group,
     sampler: WorldSampler,
     assets: SharedPropAssets,
-    params: WorldParams
+    params: WorldParams,
+    collisions?: CollisionWorld
   ): void {
     const layout = sampler.layout!;
     const totalLen = layout.totalLength;
@@ -250,6 +273,7 @@ export class SetDressingSystem {
       const pole = new THREE.Mesh(poleGeo, assets.stakeMat);
       pole.position.y = 3.8;
       poleGroup.add(pole);
+      collisions?.addCircle(px, pz, 0.28, s.height + 7.4);
 
       const arm = new THREE.Mesh(armGeo, assets.stakeMat);
       arm.position.y = 6.75;

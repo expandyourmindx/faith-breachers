@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CollisionWorld } from '../collision';
 import { hash2D, smoothstep } from '../noise';
 import { ObeliskPathLayout, Vec2 } from '../obeliskPath';
 import { SharedPropAssets } from '../props';
@@ -115,7 +116,7 @@ export class MegaStatuesPOI {
     return 1.0 - smoothstep(2.4, 5.2, dist);
   }
 
-  public buildGroup(assets: SharedPropAssets, seed: number): THREE.Group {
+  public buildGroup(assets: SharedPropAssets, seed: number, collisions?: CollisionWorld): THREE.Group {
     const root = new THREE.Group();
     root.position.set(this.center.x, this.groundY, this.center.z);
     root.rotation.y = this.yaw;
@@ -186,6 +187,12 @@ export class MegaStatuesPOI {
       crest.position.set(side * (this.corridorHalfWidth + 9.2), 43, -2);
       crest.rotation.x = 0.14;
       root.add(crest);
+
+      // Solid canyon wall collider encompassing both the robed giants and backing monolith
+      const localX = side * (this.corridorHalfWidth + 6.2);
+      const wx = this.center.x + localX * Math.cos(this.yaw);
+      const wz = this.center.z - localX * Math.sin(this.yaw);
+      collisions?.addBox(wx, wz, 13.0, this.length + 4, this.yaw, this.groundY + 56);
     }
 
     // 3. Two facing rows of 6 colossal hooded robed skull-giants (12 total)
@@ -233,6 +240,10 @@ export class MegaStatuesPOI {
       light.position.set(bx, 3.4, bz);
       root.add(light);
       this.emberLights.push({ light, base: 3.2, phase: side * 1.4 });
+
+      const bWorldX = this.center.x + bx * Math.cos(this.yaw) + bz * Math.sin(this.yaw);
+      const bWorldZ = this.center.z - bx * Math.sin(this.yaw) + bz * Math.cos(this.yaw);
+      collisions?.addCircle(bWorldX, bWorldZ, 0.9, this.groundY + 2.6);
     }
 
     // 5. Overhead flock of dark crows circling between the hooded giants

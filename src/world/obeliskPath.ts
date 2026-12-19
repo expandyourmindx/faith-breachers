@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CollisionWorld } from './collision';
 import { hashSeed, smoothstep } from './noise';
 import { SharedPropAssets } from './props';
 import { GAS_START_RADIUS, WorldParams } from './types';
@@ -381,7 +382,8 @@ export class ObeliskPathLayout {
   public buildMeshes(
     assets: SharedPropAssets,
     obeliskGroundY: number,
-    waterLevel: number
+    waterLevel: number,
+    collisions?: CollisionWorld
   ): THREE.Group {
     const group = new THREE.Group();
 
@@ -397,6 +399,9 @@ export class ObeliskPathLayout {
     const plinth1 = new THREE.Mesh(new THREE.BoxGeometry(18, 3.2, 18), assets.stoneMat);
     plinth1.position.y = 1.0;
     obGroup.add(plinth1);
+
+    // Solid collider for the Obelisk plinth & colossal shaft
+    collisions?.addBox(this.obeliskPos.x, this.obeliskPos.z, 18.0, 18.0, faceAngle, obeliskGroundY + 75);
 
     const plinth2 = new THREE.Mesh(new THREE.BoxGeometry(14, 3.5, 14), assets.stoneMat);
     plinth2.position.y = 4.2;
@@ -450,15 +455,22 @@ export class ObeliskPathLayout {
       wall.rotation.y = ang;
       obGroup.add(wall);
 
+      // Register world-space collider for each bastion cover wall
+      const wallWorldX = this.obeliskPos.x + wx * Math.cos(faceAngle) + wz * Math.sin(faceAngle);
+      const wallWorldZ = this.obeliskPos.z - wx * Math.sin(faceAngle) + wz * Math.cos(faceAngle);
+      collisions?.addBox(wallWorldX, wallWorldZ, 6.8, 1.3, faceAngle + ang, obeliskGroundY + 2.6);
+
       // Corner bastion pillar on each cover wall for silhouette & tight cover
+      const px = wx + Math.cos(ang) * 3.2;
+      const pz = wz - Math.sin(ang) * 3.2;
       const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.8, 4.4, 1.8), assets.stoneMat);
-      pillar.position.set(
-        wx + Math.cos(ang) * 3.2,
-        2.2,
-        wz - Math.sin(ang) * 3.2
-      );
+      pillar.position.set(px, 2.2, pz);
       pillar.rotation.y = ang;
       obGroup.add(pillar);
+
+      const pilWorldX = this.obeliskPos.x + px * Math.cos(faceAngle) + pz * Math.sin(faceAngle);
+      const pilWorldZ = this.obeliskPos.z - px * Math.sin(faceAngle) + pz * Math.cos(faceAngle);
+      collisions?.addBox(pilWorldX, pilWorldZ, 1.8, 1.8, faceAngle + ang, obeliskGroundY + 4.5);
     }
 
     // Flanking inner barricade columns framing the holdout position at the plinth
@@ -466,6 +478,10 @@ export class ObeliskPathLayout {
       const col = new THREE.Mesh(new THREE.BoxGeometry(2.4, 7.5, 2.4), assets.stoneMat);
       col.position.set(side, 3.7, 7.2);
       obGroup.add(col);
+
+      const colWorldX = this.obeliskPos.x + side * Math.cos(faceAngle) + 7.2 * Math.sin(faceAngle);
+      const colWorldZ = this.obeliskPos.z - side * Math.sin(faceAngle) + 7.2 * Math.cos(faceAngle);
+      collisions?.addBox(colWorldX, colWorldZ, 2.4, 2.4, faceAngle, obeliskGroundY + 7.6);
     }
 
     // --- SOLE SKY-PIERCING PILLAR OF LIGHT (soft vertical-fade shader, no hard bottom rim) ---
@@ -602,6 +618,11 @@ export class ObeliskPathLayout {
           pier.position.set(side, 0.68, zEnd);
           roadGroup.add(pier);
         }
+
+        // Solid parapet collider keeping player safely on the stone bridge roadway
+        const paraWorldX = midX + side * Math.cos(b.angle);
+        const paraWorldZ = midZ - side * Math.sin(b.angle);
+        collisions?.addBox(paraWorldX, paraWorldZ, 0.5, deckLen - 1.2, b.angle, Math.max(b.startY, b.endY) + 1.4);
       }
       bridgeGroup.add(roadGroup);
 
