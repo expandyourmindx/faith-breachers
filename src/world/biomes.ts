@@ -2,6 +2,7 @@ import { BiomeId, BiomeWeights, TerrainSample, WorldParams } from './types';
 import { Simplex2D, hashSeed, hash2D, lerp, smoothstep } from './noise';
 import { ObeliskPathLayout } from './obeliskPath';
 import { BattleLinePOI } from './pois/battleLine';
+import { BombedTemplePOI } from './pois/bombedTemple';
 import { CrashedAirshipPOI } from './pois/crashedAirship';
 import { MegaStatuesPOI } from './pois/megaStatues';
 import { PoiAllocator } from './pois/poiAllocator';
@@ -22,6 +23,7 @@ export class WorldSampler {
   public radarArray: RadarArrayPOI | null = null;
   public battleLine: BattleLinePOI | null = null;
   public crashedAirship: CrashedAirshipPOI | null = null;
+  public bombedTemple: BombedTemplePOI | null = null;
   private pads: TerrainPad[] = [];
   private elevationNoise: Simplex2D;
   private detailNoise: Simplex2D;
@@ -190,6 +192,17 @@ export class WorldSampler {
       height: this.crashedAirship.groundY,
     });
 
+    // Place Hero POI #5: Enterable Bombed-Out Temple / Sanctum
+    const templeSlot = poiAllocator.claimSlot(38, 200, 175, 115, 205);
+    this.bombedTemple = new BombedTemplePOI(templeSlot);
+    this.addPad({
+      x: this.bombedTemple.center.x,
+      z: this.bombedTemple.center.z,
+      innerRadius: 34.0,
+      outerRadius: 58.0,
+      height: this.bombedTemple.groundY,
+    });
+
     this.layout.computeBridges((x, z, p) => this.sample(x, z, p, true).height, params);
     return this.layout;
   }
@@ -201,14 +214,23 @@ export class WorldSampler {
     const radarSpur = applyLayout && this.radarArray ? this.radarArray.getSpurPathFactor(x, z) : 0;
     const battleSpur = applyLayout && this.battleLine ? this.battleLine.getSpurPathFactor(x, z) : 0;
     const airshipSpur = applyLayout && this.crashedAirship ? this.crashedAirship.getSpurPathFactor(x, z) : 0;
-    const pathFactor = Math.max(pathInfo ? pathInfo.pathFactor : 0, spurFactor, radarSpur, battleSpur, airshipSpur);
+    const templeSpur = applyLayout && this.bombedTemple ? this.bombedTemple.getSpurPathFactor(x, z) : 0;
+    const pathFactor = Math.max(
+      pathInfo ? pathInfo.pathFactor : 0,
+      spurFactor,
+      radarSpur,
+      battleSpur,
+      airshipSpur,
+      templeSpur
+    );
     const arenaFactor = applyLayout && this.layout ? this.layout.getArenaFactor(x, z) : 0;
     const poiClear =
       applyLayout &&
       ((this.megaStatues && this.megaStatues.isInside(x, z, 10)) ||
         (this.radarArray && this.radarArray.isInside(x, z, 10)) ||
         (this.battleLine && this.battleLine.isInside(x, z, 12)) ||
-        (this.crashedAirship && this.crashedAirship.isInside(x, z, 10)))
+        (this.crashedAirship && this.crashedAirship.isInside(x, z, 10)) ||
+        (this.bombedTemple && this.bombedTemple.isInside(x, z, 10)))
         ? 1.0
         : 0;
     const pathClearWide = applyLayout && pathInfo ? 1.0 - smoothstep(6.0, 16.0, pathInfo.dist) : 0;

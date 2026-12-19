@@ -147,6 +147,15 @@ const hud = new WorldHud(hudRoot, params, {
     camera.position.set(tx, poi.groundY + 7.5, tz);
     controls.lookAt(poi.center.x, poi.groundY + 18, poi.center.z);
   },
+  onTeleportBombedTemple: () => {
+    const poi = sampler.bombedTemple;
+    if (!poi) return;
+    // Frame the fractured pediment and crimson sanctum orb glowing inside the nave doorway
+    const tx = poi.center.x + poi.forward.x * 42;
+    const tz = poi.center.z + poi.forward.z * 42;
+    camera.position.set(tx, poi.groundY + 4.2, tz);
+    controls.lookAt(poi.center.x, poi.groundY + 6.5, poi.center.z);
+  },
   onTogglePointerLock: () => {
     controls.requestPointerLock();
   },
@@ -206,6 +215,7 @@ function animate(now: number): void {
   sampler.radarArray?.update(elapsed);
   sampler.battleLine?.update(elapsed);
   sampler.crashedAirship?.update(elapsed);
+  sampler.bombedTemple?.update(elapsed);
   const activeChunks = chunkManager.update(camera.position, params);
 
   const distFromCenter = Math.hypot(camera.position.x, camera.position.z);

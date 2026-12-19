@@ -41,7 +41,7 @@ export class PoiAllocator {
     minDistFromPath = 120,
     minDistBetweenPois = 220
   ): PoiSlot {
-    const sectorCount = 5;
+    const sectorCount = 7;
     const baseAngle = ((this.seed % 360) * Math.PI) / 180;
     const maxR = GAS_START_RADIUS - poiRadius - 24;
 

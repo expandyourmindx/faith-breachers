@@ -44,6 +44,7 @@ export class ChunkManager {
   private radarArrayGroup: THREE.Group | null = null;
   private battleLineGroup: THREE.Group | null = null;
   private crashedAirshipGroup: THREE.Group | null = null;
+  private bombedTempleGroup: THREE.Group | null = null;
   private built = false;
 
   constructor(
@@ -114,6 +115,11 @@ export class ChunkManager {
       this.crashedAirshipGroup = null;
     }
 
+    if (this.bombedTempleGroup) {
+      this.scene.remove(this.bombedTempleGroup);
+      this.bombedTempleGroup = null;
+    }
+
     this.collisions.clear();
   }
 
@@ -172,6 +178,11 @@ export class ChunkManager {
     if (this.sampler.crashedAirship) {
       this.crashedAirshipGroup = this.sampler.crashedAirship.buildGroup(this.assets, this.collisions);
       this.scene.add(this.crashedAirshipGroup);
+    }
+
+    if (this.sampler.bombedTemple) {
+      this.bombedTempleGroup = this.sampler.bombedTemple.buildGroup(this.assets, this.collisions);
+      this.scene.add(this.bombedTempleGroup);
     }
 
     return this.chunks.size;
@@ -412,6 +423,7 @@ export class ChunkManager {
     if (this.sampler.radarArray?.isInside(x, z, 8)) return true;
     if (this.sampler.battleLine?.isInside(x, z, 8)) return true;
     if (this.sampler.crashedAirship?.isInside(x, z, 8)) return true;
+    if (this.sampler.bombedTemple?.isInside(x, z, 8)) return true;
     const layout = this.sampler.layout;
     if (!layout) return false;
     const dObs = Math.hypot(x - layout.obeliskPos.x, z - layout.obeliskPos.z);
@@ -450,6 +462,7 @@ export class ChunkManager {
         if (this.sampler.radarArray?.isInside(wx, wz, 22)) continue;
         if (this.sampler.battleLine?.isInside(wx, wz, 24)) continue;
         if (this.sampler.crashedAirship?.isInside(wx, wz, 22)) continue;
+        if (this.sampler.bombedTemple?.isInside(wx, wz, 22)) continue;
         if (this.sampler.layout) {
           const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
           if (dObs < 60) continue;
@@ -497,6 +510,7 @@ export class ChunkManager {
     if (this.sampler.radarArray?.isInside(wx, wz, 22)) return null;
     if (this.sampler.battleLine?.isInside(wx, wz, 24)) return null;
     if (this.sampler.crashedAirship?.isInside(wx, wz, 22)) return null;
+    if (this.sampler.bombedTemple?.isInside(wx, wz, 22)) return null;
     if (this.sampler.layout) {
       const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
       if (dObs < 60) return null;
