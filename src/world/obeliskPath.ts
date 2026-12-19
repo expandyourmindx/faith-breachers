@@ -47,6 +47,7 @@ export class ObeliskPathLayout {
   public readonly pathWidth = 5.2;
   public readonly pathSamples: PathSample[] = [];
   public readonly totalLength: number;
+  public readonly spiralStartT: number;
   public bridges: BridgeSpan[] = [];
 
   private gradedProfile: Float32Array | null = null;
@@ -112,18 +113,20 @@ export class ObeliskPathLayout {
     const maxSafeR = GAS_START_RADIUS - 22;
 
     const controlDefs = [
-      { t: 0.24, amp: (24 + ((seed >> 3) % 18)) * flip },
-      { t: 0.52, amp: (28 + ((seed >> 7) % 20)) * -flip },
-      { t: 0.78, amp: (18 + ((seed >> 11) % 16)) * flip },
+      { t: 0.28, amp: (26 + ((seed >> 3) % 20)) * flip },
+      { t: 0.56, amp: (30 + ((seed >> 7) % 22)) * -flip },
     ];
 
     const ctrlPts: THREE.Vector3[] = [
       new THREE.Vector3(this.spawnPos.x, 0, this.spawnPos.z),
     ];
 
+    // Stop the valley road at the foot of the Obelisk hill (radius = 58m)
+    const hillFootR = 58;
+    const valleyEndDist = Math.max(40, chordLen - hillFootR);
     for (const def of controlDefs) {
-      const baseX = this.spawnPos.x + chordDirX * (chordLen * def.t);
-      const baseZ = this.spawnPos.z + chordDirZ * (chordLen * def.t);
+      const baseX = this.spawnPos.x + chordDirX * (valleyEndDist * def.t);
+      const baseZ = this.spawnPos.z + chordDirZ * (valleyEndDist * def.t);
 
       // Bias away from extreme jagged peaks by comparing +amp vs -amp ground height
       const candA = { x: baseX + perpX * def.amp, z: baseZ + perpZ * def.amp };
@@ -141,12 +144,41 @@ export class ObeliskPathLayout {
       ctrlPts.push(new THREE.Vector3(chosen.x, 0, chosen.z));
     }
 
-    ctrlPts.push(new THREE.Vector3(this.obeliskPos.x, 0, this.obeliskPos.z));
+    // --- 4. Append a sweeping ~180° spiral/switchback climb around the Obelisk hill ---
+    const approachAngle = Math.atan2(this.spawnPos.z - this.obeliskPos.z, this.spawnPos.x - this.obeliskPos.x);
+    const spiralDir = flip; // clockwise or counter-clockwise per seed
+    const spiralSweep = Math.PI * 1.05; // ~190° graceful wrap around the hillside
+    const spiralSteps = 5;
+    for (let s = 0; s <= spiralSteps; s++) {
+      const u = s / spiralSteps;
+      const ang = approachAngle + spiralDir * spiralSweep * u;
+      const rad = hillFootR * (1 - u) + 25.0 * u; // 58m foot -> 25m plateau rim
+      let sx = this.obeliskPos.x + Math.cos(ang) * rad;
+      let sz = this.obeliskPos.z + Math.sin(ang) * rad;
+      // Keep spiral safely inside the mustard gas boundary
+      const r = Math.hypot(sx, sz);
+      if (r > maxSafeR) {
+        sx *= maxSafeR / r;
+        sz *= maxSafeR / r;
+      }
+      ctrlPts.push(new THREE.Vector3(sx, 0, sz));
+    }
 
     const curve = new THREE.CatmullRomCurve3(ctrlPts, false, 'centripetal', 0.5);
-    const sampleCount = 192;
+    const sampleCount = 224;
     const rawPts = curve.getSpacedPoints(sampleCount - 1);
     this.totalLength = curve.getLength();
+
+    // Locate where the path reaches the foot of the Obelisk hill (r <= hillFootR + 2m)
+    let spiralStartIdx = Math.floor(sampleCount * 0.65);
+    for (let i = 0; i < rawPts.length; i++) {
+      const dObs = Math.hypot(rawPts[i].x - this.obeliskPos.x, rawPts[i].z - this.obeliskPos.z);
+      if (dObs <= hillFootR + 2.0) {
+        spiralStartIdx = i;
+        break;
+      }
+    }
+    this.spiralStartT = spiralStartIdx / (rawPts.length - 1);
 
     let accumDist = 0;
     for (let i = 0; i < rawPts.length; i++) {
@@ -248,9 +280,11 @@ export class ObeliskPathLayout {
   }
 
   /**
-   * Pre-compute a smooth, walkable 1D elevation profile along the approach path.
-   * Preserves gentle rolling hills and pinned endpoints (spawn -> obelisk plateau)
-   * while erasing jagged ridges and razor-sharp slopes.
+   * Natural ground-hugging 1D elevation profile:
+   * - Along the valley floor (t < spiralStartT): follows 100% natural terrain height
+   *   with only light local smoothing so there is NO raised highway embankment.
+   * - Along the Obelisk hill spiral (t >= spiralStartT): climbs smoothly from the
+   *   valley foot elevation up onto the elevated final-stand plateau.
    */
   public computeGradedProfile(
     sampleRaw: BaseSamplerFn,
@@ -260,20 +294,18 @@ export class ObeliskPathLayout {
   ): void {
     const count = this.pathSamples.length;
     const raw = new Float32Array(count);
-    const isRiver = new Uint8Array(count);
 
     for (let i = 0; i < count; i++) {
       const ps = this.pathSamples[i];
       const s = sampleRaw(ps.x, ps.z, params);
-      isRiver[i] = s.riverFactor > 0.2 ? 1 : 0;
-      const rampY = spawnY + (obeliskY - spawnY) * ps.t;
-      raw[i] = isRiver[i] ? rampY : s.height * 0.55 + rampY * 0.45;
+      // Pure natural ground height — no global sky-ramp blend!
+      raw[i] = Math.max(s.height, params.waterLevel - 0.5);
     }
 
-    // Multiple smoothing passes erase sharp ridges while keeping gentle hills
+    // Light local smoothing (4 passes) removes tiny jagged bumps while hugging the valley floor
     const cur = new Float32Array(raw);
     const next = new Float32Array(raw);
-    for (let pass = 0; pass < 10; pass++) {
+    for (let pass = 0; pass < 4; pass++) {
       next[0] = spawnY;
       next[count - 1] = obeliskY;
       for (let i = 1; i < count - 1; i++) {
@@ -282,12 +314,13 @@ export class ObeliskPathLayout {
       cur.set(next);
     }
 
-    // Ensure the approach to the obelisk plateau forms a clean climbable ramp
-    const rampStart = Math.floor(count * 0.72);
-    for (let i = rampStart; i < count; i++) {
-      const u = (i - rampStart) / (count - 1 - rampStart);
+    // Smoothly climb along the spiral switchback around the Obelisk hill
+    const startIdx = Math.max(1, Math.min(count - 2, Math.floor(this.spiralStartT * (count - 1))));
+    const footY = cur[startIdx];
+    for (let i = startIdx; i < count; i++) {
+      const u = (i - startIdx) / Math.max(1, count - 1 - startIdx);
       const smoothU = u * u * (3 - 2 * u);
-      cur[i] = cur[i] * (1 - smoothU) + obeliskY * smoothU;
+      cur[i] = footY * (1 - smoothU) + obeliskY * smoothU;
     }
 
     this.gradedProfile = cur;

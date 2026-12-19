@@ -267,12 +267,12 @@ export class WorldSampler {
       }
     }
 
-    // Grade the walkable path smoothly through ridges/hills with banked shoulders
+    // Grade the walkable path naturally along the ground and spiral hillside with subtle shoulders
     // Preserve river channels underneath so bridges still span real water
-    if (applyLayout && this.layout && pathInfo && pathInfo.dist < 13.5) {
+    if (applyLayout && this.layout && pathInfo && pathInfo.dist < 9.0) {
       const gradedY = this.layout.getGradedHeight(pathInfo.t);
       if (gradedY !== null) {
-        const gradeBlend = (1.0 - smoothstep(4.2, 13.5, pathInfo.dist)) * (1.0 - riverMask * 0.96);
+        const gradeBlend = (1.0 - smoothstep(3.2, 8.8, pathInfo.dist)) * (1.0 - riverMask * 0.96);
         height = lerp(height, gradedY, gradeBlend);
       }
     }
