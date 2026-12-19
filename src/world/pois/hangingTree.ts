@@ -96,8 +96,29 @@ export class HangingTreePOI {
       roughness: 0.96,
     });
     const figureMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#1c1818'),
+      color: new THREE.Color('#525046'), // Weathered olive-grey greatcoat fabric
+      roughness: 0.92,
+    });
+    const coatDarkMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#3b3933'), // Darker cape/overcoat mantle
+      roughness: 0.94,
+    });
+    const clothMaskMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#a69e92'), // Pale sackcloth wrapped mask (Officer ref)
       roughness: 0.95,
+    });
+    const leatherMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#211d1c'), // Boots, gloves, web belts, gas-mask rubber
+      roughness: 0.72,
+      metalness: 0.14,
+    });
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#8c7344'), // Gas-mask lens rings & hose fittings
+      roughness: 0.45,
+      metalness: 0.68,
+    });
+    const eyeHoleMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#090707'),
     });
     const ropeMat = new THREE.LineBasicMaterial({
       color: new THREE.Color('#574a3c'),
@@ -137,24 +158,24 @@ export class HangingTreePOI {
     pool.position.y = 0.08;
     root.add(pool);
 
-    // 2. Colossal ~32m ancient gnarled dead tree
+    // 2. Colossal ~32m ancient gnarled dead tree (with overlapping joints so zero seams appear)
     const treeGroup = new THREE.Group();
-    const s1 = this.addLimb(treeGroup, barkMat, new THREE.Vector3(0, -0.8, 0), new THREE.Vector3(0.06, 1.0, 0.02), 8.5, 2.8, 1.9, 8);
-    const s2 = this.addLimb(treeGroup, barkMat, s1, new THREE.Vector3(-0.08, 1.0, -0.04), 7.5, 1.9, 1.35, 8);
-    const s3 = this.addLimb(treeGroup, barkMat, s2, new THREE.Vector3(0.05, 1.0, 0.06), 6.2, 1.35, 0.85, 7);
+    const s1 = this.addLimb(treeGroup, barkMat, new THREE.Vector3(0, -1.0, 0), new THREE.Vector3(0.06, 1.0, 0.02), 9.0, 2.9, 1.98, 9);
+    const s2 = this.addLimb(treeGroup, barkMat, s1.clone().add(new THREE.Vector3(0, -0.9, 0)), new THREE.Vector3(-0.08, 1.0, -0.04), 8.2, 2.02, 1.38, 9);
+    const s3 = this.addLimb(treeGroup, barkMat, s2.clone().add(new THREE.Vector3(0, -0.8, 0)), new THREE.Vector3(0.05, 1.0, 0.06), 6.8, 1.42, 0.85, 8);
 
-    // Heavy sprawling root buttresses anchored deep into the hollow
+    // Heavy sprawling root buttresses tucked deeper into the flared trunk base
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.25;
       this.addLimb(
         treeGroup,
         barkMat,
-        new THREE.Vector3(Math.cos(a) * 1.4, 3.2, Math.sin(a) * 1.4),
-        new THREE.Vector3(Math.cos(a) * 0.9, -0.68, Math.sin(a) * 0.9),
-        6.2 + (i % 2) * 1.6,
-        0.95,
-        0.35,
-        6
+        new THREE.Vector3(Math.cos(a) * 0.85, 4.4, Math.sin(a) * 0.85),
+        new THREE.Vector3(Math.cos(a) * 0.82, -0.72, Math.sin(a) * 0.82),
+        7.8 + (i % 2) * 1.4,
+        1.15,
+        0.38,
+        7
       );
     }
 
@@ -190,8 +211,18 @@ export class HangingTreePOI {
       ]);
       pivot.add(new THREE.Line(ropeGeo, ropeMat));
 
-      const body = this.buildSilhouetteBody(figureMat, false);
-      body.position.set(0, -b.ropeLen - 0.15, 0);
+      const body = this.buildSoldierFigure(
+        i % 3,
+        false,
+        figureMat,
+        coatDarkMat,
+        clothMaskMat,
+        leatherMat,
+        brassMat,
+        eyeHoleMat
+      );
+      body.scale.setScalar(1.62);
+      body.position.set(0, -b.ropeLen - 0.12, 0);
       body.rotation.y = i * 1.1;
       pivot.add(body);
 
@@ -241,10 +272,20 @@ export class HangingTreePOI {
       pike.position.y = pH * 0.5;
       pGroup.add(pike);
 
-      // Slumped figure impaled near the top of the pike
-      const impaled = this.buildSilhouetteBody(figureMat, true);
-      impaled.position.set(0, pH - 1.35 - h2 * 0.45, 0.08);
-      impaled.rotation.set(0.32 + h1 * 0.25, h2 * Math.PI * 2, (h1 - 0.5) * 0.35);
+      // Slumped clothed soldier figure impaled near the top of the pike (~1.58x larger)
+      const impaled = this.buildSoldierFigure(
+        (i + 1) % 3,
+        true,
+        figureMat,
+        coatDarkMat,
+        clothMaskMat,
+        leatherMat,
+        brassMat,
+        eyeHoleMat
+      );
+      impaled.scale.setScalar(1.58);
+      impaled.position.set(0, pH - 1.55 - h2 * 0.5, 0.12);
+      impaled.rotation.set(0.38 + h1 * 0.22, h2 * Math.PI * 2, (h1 - 0.5) * 0.35);
       pGroup.add(impaled);
 
       root.add(pGroup);
@@ -273,30 +314,207 @@ export class HangingTreePOI {
     return root;
   }
 
-  /** Minimal weathered human silhouette for hanging/impaled storytelling */
-  private buildSilhouetteBody(mat: THREE.Material, slumped: boolean): THREE.Group {
+  /**
+   * Articulated, clothed Faith Breachers soldier figure with 3 distinct uniform/mask variants:
+   *  - 0: Slit-Visor Trench Raider (flared helmet, poncho cape, web rig, breathing hose)
+   *  - 1: Cloth-Masked Officer (peaked cap, pale wrapped mask w/ eye holes, shoulder-draped greatcoat)
+   *  - 2: Hooded Gas-Mask Trooper (cowl hood, brass dual-lens gas mask & curved hose, rubberized coat)
+   */
+  private buildSoldierFigure(
+    variant: number,
+    slumped: boolean,
+    coatMat: THREE.Material,
+    capeMat: THREE.Material,
+    clothMaskMat: THREE.Material,
+    leatherMat: THREE.Material,
+    brassMat: THREE.Material,
+    eyeHoleMat: THREE.Material
+  ): THREE.Group {
     const g = new THREE.Group();
 
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.92, 6), mat);
-    torso.position.y = -0.58;
-    g.add(torso);
+    // --- Torso: broad shoulders tapering to belted waist ---
+    const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.21, 0.62, 8), coatMat);
+    chest.scale.set(1.18, 1.0, 0.72);
+    chest.position.y = -0.58;
+    g.add(chest);
 
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 6, 6), mat);
-    head.position.set(0, slumped ? -0.1 : -0.02, slumped ? 0.16 : 0.08);
-    g.add(head);
+    const shoulderPad = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.16, 0.34), capeMat);
+    shoulderPad.position.set(0, -0.32, 0);
+    g.add(shoulderPad);
 
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.11, 8), leatherMat);
+    belt.scale.set(1.12, 1.0, 0.78);
+    belt.position.y = -0.88;
+    g.add(belt);
+
+    // Greatcoat skirt / coat tails draping naturally over upper legs
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.36, 0.72, 8, 1, false), variant === 1 ? capeMat : coatMat);
+    skirt.scale.set(1.12, 1.0, 0.8);
+    skirt.position.set(0, -1.24, slumped ? -0.04 : 0);
+    g.add(skirt);
+
+    // --- Variant-specific Headgear, Mask & Overcoat Details ---
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, -0.18, slumped ? 0.12 : 0.08);
+    headPivot.rotation.set(slumped ? 0.55 : 0.36, 0, slumped ? 0.22 : 0.12);
+
+    const headCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.17, 8, 8),
+      variant === 1 ? clothMaskMat : leatherMat
+    );
+    headCore.scale.set(0.92, 1.12, 0.95);
+    headCore.position.y = 0.06;
+    headPivot.add(headCore);
+
+    if (variant === 0) {
+      // Variant 0: Slit-Visor Trench Raider (Brodie/trench helmet + visor + shoulder poncho + chest rig)
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), leatherMat);
+      dome.position.y = 0.11;
+      headPivot.add(dome);
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.32, 0.04, 10), leatherMat);
+      brim.position.y = 0.12;
+      headPivot.add(brim);
+
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.055, 0.08), eyeHoleMat);
+      visor.position.set(0, 0.06, 0.15);
+      headPivot.add(visor);
+
+      // Draped shoulder cape behind torso
+      const cape = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.18, 0.14), capeMat);
+      cape.position.set(0, -0.84, -0.2);
+      cape.rotation.x = slumped ? 0.24 : 0.08;
+      g.add(cape);
+
+      // Chest web pouch rig
+      const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.14), leatherMat);
+      pouch.position.set(0, -0.56, 0.19);
+      g.add(pouch);
+
+      // Short gas-mask breathing hose curving into chest
+      const hose = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.028, 5, 10, Math.PI), leatherMat);
+      hose.position.set(0, -0.28, 0.2);
+      hose.rotation.x = 0.35;
+      g.add(hose);
+    } else if (variant === 1) {
+      // Variant 1: Cloth-Masked Officer (peaked cap, pale cloth mask with 2 dark eye holes, draped greatcoat)
+      const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.17, 0.12, 8), coatMat);
+      capCrown.position.set(0, 0.22, -0.02);
+      headPivot.add(capCrown);
+      const capPeak = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.03, 0.16), leatherMat);
+      capPeak.position.set(0, 0.17, 0.16);
+      capPeak.rotation.x = 0.18;
+      headPivot.add(capPeak);
+
+      // Haunting dark button/hole eyes on the pale wrapped cloth mask
+      for (const sx of [-0.055, 0.055]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.026, 6, 6), eyeHoleMat);
+        eye.position.set(sx, 0.08, 0.16);
+        headPivot.add(eye);
+      }
+
+      // Long draped officer greatcoat hanging off shoulders
+      const drapeL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.38, 0.38), capeMat);
+      drapeL.position.set(-0.34, -0.98, -0.04);
+      drapeL.rotation.z = 0.1;
+      g.add(drapeL);
+      const drapeR = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.38, 0.38), capeMat);
+      drapeR.position.set(0.34, -0.98, -0.04);
+      drapeR.rotation.z = -0.1;
+      g.add(drapeR);
+
+      // Diagonal leather cross-belt
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.68, 0.36), leatherMat);
+      strap.position.set(0, -0.58, 0.02);
+      strap.rotation.z = -0.52;
+      g.add(strap);
+    } else {
+      // Variant 2: Hooded Gas-Mask Trooper (cowl hood, brass dual-lens mask, curved hose across chest)
+      const hood = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.36, 7), coatMat);
+      hood.position.set(0, 0.18, -0.05);
+      hood.rotation.x = -0.22;
+      headPivot.add(hood);
+
+      const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.05, 0.16, 6), leatherMat);
+      snout.rotation.x = Math.PI / 2;
+      snout.position.set(0, -0.02, 0.18);
+      headPivot.add(snout);
+
+      // Dual brass-rimmed gas-mask lenses
+      for (const sx of [-0.068, 0.068]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.012, 5, 8), brassMat);
+        ring.position.set(sx, 0.07, 0.165);
+        headPivot.add(ring);
+      }
+
+      // Corrugated hose curving diagonally across chest
+      const curve = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(0, -0.28, 0.24),
+        new THREE.Vector3(0.18, -0.56, 0.3),
+        new THREE.Vector3(0.22, -0.84, 0.18)
+      );
+      const hoseGeo = new THREE.TubeGeometry(curve, 8, 0.03, 5, false);
+      g.add(new THREE.Mesh(hoseGeo, leatherMat));
+    }
+
+    g.add(headPivot);
+
+    // --- Articulated Arms (upper arm + bent forearm + gloved hand) ---
     for (const side of [-1, 1]) {
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.78, 5), mat);
-      arm.position.set(side * 0.28, slumped ? -0.62 : -0.68, slumped ? 0.1 : 0);
-      arm.rotation.z = slumped ? side * 0.28 : side * 0.08;
-      arm.rotation.x = slumped ? -0.3 : 0;
-      g.add(arm);
+      const armPivot = new THREE.Group();
+      armPivot.position.set(side * 0.36, -0.34, 0);
+      armPivot.rotation.set(
+        slumped ? -0.45 + (side > 0 ? 0.18 : 0) : 0.12,
+        0,
+        slumped ? side * 0.32 : side * 0.11
+      );
 
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.085, 0.95, 5), mat);
-      leg.position.set(side * 0.13, -1.42, 0);
-      leg.rotation.z = side * 0.06;
-      leg.rotation.x = slumped ? 0.2 : 0;
-      g.add(leg);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.072, 0.42, 6), coatMat);
+      upper.position.y = -0.21;
+      armPivot.add(upper);
+
+      const elbow = new THREE.Group();
+      elbow.position.set(0, -0.4, 0);
+      elbow.rotation.x = slumped ? -0.38 : -0.18;
+      const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.058, 0.4, 6), coatMat);
+      lower.position.y = -0.18;
+      elbow.add(lower);
+
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.062, 6, 5), leatherMat);
+      hand.position.y = -0.4;
+      elbow.add(hand);
+
+      armPivot.add(elbow);
+      g.add(armPivot);
+    }
+
+    // --- Articulated Legs (upper leg + slight knee bend + heavy dark trench boots) ---
+    for (const side of [-1, 1]) {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.15, -1.06, 0);
+      hip.rotation.set(
+        slumped ? (side > 0 ? 0.28 : -0.12) : (side > 0 ? 0.08 : -0.05),
+        0,
+        side * (slumped ? 0.12 : 0.04)
+      );
+
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.48, 6), coatMat);
+      thigh.position.y = -0.24;
+      hip.add(thigh);
+
+      const knee = new THREE.Group();
+      knee.position.set(0, -0.46, 0);
+      knee.rotation.x = slumped ? (side > 0 ? 0.42 : 0.22) : (side > 0 ? 0.2 : 0.1);
+
+      const bootShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.075, 0.48, 6), leatherMat);
+      bootShaft.position.y = -0.24;
+      knee.add(bootShaft);
+
+      const bootFoot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.11, 0.26), leatherMat);
+      bootFoot.position.set(0, -0.46, 0.07);
+      knee.add(bootFoot);
+
+      hip.add(knee);
+      g.add(hip);
     }
 
     return g;
