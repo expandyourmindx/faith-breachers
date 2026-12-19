@@ -8,6 +8,7 @@ import { HangingTreePOI } from './pois/hangingTree';
 import { MegaStatuesPOI } from './pois/megaStatues';
 import { PoiAllocator } from './pois/poiAllocator';
 import { RadarArrayPOI } from './pois/radarArray';
+import { TrainDepotPOI } from './pois/trainDepot';
 
 export interface TerrainPad {
   x: number;
@@ -26,6 +27,7 @@ export class WorldSampler {
   public crashedAirship: CrashedAirshipPOI | null = null;
   public bombedTemple: BombedTemplePOI | null = null;
   public hangingTree: HangingTreePOI | null = null;
+  public trainDepot: TrainDepotPOI | null = null;
   private pads: TerrainPad[] = [];
   private elevationNoise: Simplex2D;
   private detailNoise: Simplex2D;
@@ -216,6 +218,20 @@ export class WorldSampler {
       height: this.hangingTree.groundY,
     });
 
+    // Place Hero POI #7: Abandoned Train Depot physically linked by railway track to the Gustav Gun
+    this.trainDepot = new TrainDepotPOI(
+      this.battleLine,
+      (x, z, p) => this.sample(x, z, p, false),
+      params
+    );
+    this.addPad({
+      x: this.trainDepot.center.x,
+      z: this.trainDepot.center.z,
+      innerRadius: 42.0,
+      outerRadius: 68.0,
+      height: this.trainDepot.groundY,
+    });
+
     this.layout.computeBridges((x, z, p) => this.sample(x, z, p, true).height, params);
     return this.layout;
   }
@@ -229,6 +245,7 @@ export class WorldSampler {
     const airshipSpur = applyLayout && this.crashedAirship ? this.crashedAirship.getSpurPathFactor(x, z) : 0;
     const templeSpur = applyLayout && this.bombedTemple ? this.bombedTemple.getSpurPathFactor(x, z) : 0;
     const treeSpur = applyLayout && this.hangingTree ? this.hangingTree.getSpurPathFactor(x, z) : 0;
+    const railTrack = applyLayout && this.trainDepot ? this.trainDepot.getTrackFactor(x, z) : 0;
     const pathFactor = Math.max(
       pathInfo ? pathInfo.pathFactor : 0,
       spurFactor,
@@ -246,7 +263,9 @@ export class WorldSampler {
         (this.battleLine && this.battleLine.isInside(x, z, 12)) ||
         (this.crashedAirship && this.crashedAirship.isInside(x, z, 10)) ||
         (this.bombedTemple && this.bombedTemple.isInside(x, z, 10)) ||
-        (this.hangingTree && this.hangingTree.isInside(x, z, 10)))
+        (this.hangingTree && this.hangingTree.isInside(x, z, 10)) ||
+        (this.trainDepot && this.trainDepot.isInside(x, z, 12)) ||
+        railTrack > 0.2)
         ? 1.0
         : 0;
     const pathClearWide = applyLayout && pathInfo ? 1.0 - smoothstep(6.0, 16.0, pathInfo.dist) : 0;

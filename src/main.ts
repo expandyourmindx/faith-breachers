@@ -165,6 +165,15 @@ const hud = new WorldHud(hudRoot, params, {
     camera.position.set(tx, poi.groundY + 4.8, tz);
     controls.lookAt(poi.center.x, poi.groundY + 13.5, poi.center.z);
   },
+  onTeleportTrainDepot: () => {
+    const poi = sampler.trainDepot;
+    if (!poi) return;
+    // Frame the signal tower, derelict locomotive, platform, and overhead catenary leading to the Gustav Gun
+    const tx = poi.center.x - poi.forward.x * 46 + poi.forward.z * 16;
+    const tz = poi.center.z - poi.forward.z * 46 - poi.forward.x * 16;
+    camera.position.set(tx, poi.groundY + 6.5, tz);
+    controls.lookAt(poi.gustavLink.x, poi.groundY + 6.0, poi.gustavLink.z);
+  },
   onTogglePointerLock: () => {
     controls.requestPointerLock();
   },
@@ -226,6 +235,7 @@ function animate(now: number): void {
   sampler.crashedAirship?.update(elapsed);
   sampler.bombedTemple?.update(elapsed);
   sampler.hangingTree?.update(elapsed);
+  sampler.trainDepot?.update(elapsed);
   const activeChunks = chunkManager.update(camera.position, params);
 
   const distFromCenter = Math.hypot(camera.position.x, camera.position.z);
