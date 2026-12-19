@@ -81,33 +81,65 @@ function createRedGrassGeometry(): THREE.BufferGeometry {
   return mergeGeometriesSimple(blades);
 }
 
+function makeLimb(
+  rTop: number,
+  rBot: number,
+  len: number,
+  origin: THREE.Vector3,
+  dir: THREE.Vector3,
+  radialSegs = 5
+): { geo: THREE.BufferGeometry; tip: THREE.Vector3 } {
+  const nDir = dir.clone().normalize();
+  const geo = new THREE.CylinderGeometry(rTop, rBot, len, radialSegs);
+  geo.translate(0, len * 0.5, 0);
+  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), nDir);
+  geo.applyQuaternion(quat);
+  geo.translate(origin.x, origin.y, origin.z);
+  const tip = origin.clone().addScaledVector(nDir, len);
+  return { geo, tip };
+}
+
 function createDeadTreeGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  // Main blasted trunk
-  const trunk = new THREE.CylinderGeometry(0.14, 0.32, 6.2, 6);
-  trunk.translate(0, 3.0, 0);
-  parts.push(trunk);
 
-  // Broken jagged branches
-  const b1 = new THREE.CylinderGeometry(0.05, 0.13, 2.6, 5);
-  b1.translate(0, 1.3, 0);
-  b1.rotateZ(0.65);
-  b1.rotateY(0.4);
-  b1.translate(0, 3.6, 0);
-  parts.push(b1);
+  // Root flare buttresses anchored into ground
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.4;
+    const root = makeLimb(
+      0.16,
+      0.26,
+      1.15,
+      new THREE.Vector3(Math.cos(a) * 0.36, -0.25, Math.sin(a) * 0.36),
+      new THREE.Vector3(-Math.cos(a) * 0.35, 0.95, -Math.sin(a) * 0.35),
+      5
+    );
+    parts.push(root.geo);
+  }
 
-  const b2 = new THREE.CylinderGeometry(0.04, 0.11, 2.2, 5);
-  b2.translate(0, 1.1, 0);
-  b2.rotateZ(-0.72);
-  b2.rotateY(2.2);
-  b2.translate(0, 4.2, 0);
-  parts.push(b2);
+  // Crooked, gnarled multi-segment trunk reaching skyward
+  const s1 = makeLimb(0.22, 0.32, 2.8, new THREE.Vector3(0, -0.1, 0), new THREE.Vector3(0.08, 1.0, 0.04), 6);
+  const s2 = makeLimb(0.14, 0.22, 2.6, s1.tip, new THREE.Vector3(-0.14, 1.0, 0.08), 6);
+  const s3 = makeLimb(0.075, 0.14, 2.3, s2.tip, new THREE.Vector3(0.12, 1.0, -0.1), 5);
+  const s4 = makeLimb(0.03, 0.075, 1.6, s3.tip, new THREE.Vector3(-0.18, 0.96, 0.12), 4);
+  parts.push(s1.geo, s2.geo, s3.geo, s4.geo);
 
-  const b3 = new THREE.CylinderGeometry(0.03, 0.08, 1.6, 4);
-  b3.translate(0, 0.8, 0);
-  b3.rotateX(0.55);
-  b3.translate(0, 4.9, 0);
-  parts.push(b3);
+  // Reaching primary boughs + fine broken secondary twigs
+  const branches: Array<{ o: THREE.Vector3; d: THREE.Vector3; rB: number; rT: number; len: number }> = [
+    { o: s1.tip.clone().multiplyScalar(0.95), d: new THREE.Vector3(0.85, 0.55, 0.35), rB: 0.13, rT: 0.05, len: 2.8 },
+    { o: s2.tip.clone().multiplyScalar(0.92), d: new THREE.Vector3(-0.82, 0.62, -0.28), rB: 0.11, rT: 0.04, len: 2.5 },
+    { o: s2.tip.clone().multiplyScalar(0.98), d: new THREE.Vector3(0.22, 0.72, -0.78), rB: 0.095, rT: 0.038, len: 2.2 },
+    { o: s3.tip.clone().multiplyScalar(0.9), d: new THREE.Vector3(-0.55, 0.85, 0.6), rB: 0.065, rT: 0.025, len: 1.9 },
+    { o: s3.tip.clone().multiplyScalar(0.98), d: new THREE.Vector3(0.68, 0.78, -0.3), rB: 0.055, rT: 0.02, len: 1.6 },
+  ];
+
+  for (const br of branches) {
+    const main = makeLimb(br.rT, br.rB, br.len, br.o, br.d, 5);
+    parts.push(main.geo);
+    // Secondary gnarled twig splitting upward
+    const twigDir = br.d.clone().add(new THREE.Vector3((br.d.z) * 0.45, 0.65, (-br.d.x) * 0.45));
+    const twig = makeLimb(br.rT * 0.45, br.rT, br.len * 0.58, main.tip.clone().lerp(br.o, 0.32), twigDir, 4);
+    parts.push(twig.geo);
+  }
 
   return mergeGeometriesSimple(parts);
 }
@@ -132,21 +164,44 @@ function createPineTreeGeometry(): THREE.BufferGeometry {
 }
 
 function createRockSpikeGeometry(): THREE.BufferGeometry {
-  const g = new THREE.ConeGeometry(1.15, 7.5, 5, 1);
-  g.translate(0, 3.5, 0);
-  // Slightly perturb vertices for jagged fractured basalt look
-  const pos = g.attributes.position;
+  // Asymmetric, canted megalithic basalt slab cluster (inspired by Rocky Spiked Landscape.jpg)
+  const parts: THREE.BufferGeometry[] = [];
+
+  const mainSlab = new THREE.CylinderGeometry(0.35, 1.95, 9.5, 5, 2);
+  mainSlab.scale(1.45, 1.0, 0.68);
+  mainSlab.translate(0, 4.2, 0);
+  const pos = mainSlab.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    if (y > 0.2 && y < 7.0) {
-      const jitter = Math.sin(i * 12.9898) * 0.22;
-      pos.setXYZ(i, x + jitter, y, z - jitter * 0.8);
-    }
+    // Sweep the top obliquely like a jutting tectonic shard
+    const sweep = (y / 9.5) * 1.9;
+    const jitter = Math.sin(i * 12.9898) * 0.28;
+    pos.setXYZ(i, x + sweep + jitter, y, z - jitter * 0.6);
   }
-  g.computeVertexNormals();
-  return g;
+  mainSlab.computeVertexNormals();
+  parts.push(mainSlab);
+
+  // Flanking secondary jagged buttress shard
+  const shardA = new THREE.ConeGeometry(1.15, 5.4, 5, 1);
+  shardA.scale(1.25, 1.0, 0.72);
+  shardA.translate(0, 2.2, 0);
+  shardA.rotateZ(-0.34);
+  shardA.translate(-1.2, 0, 0.5);
+  shardA.computeVertexNormals();
+  parts.push(shardA);
+
+  // Low counter-shard anchoring the opposite flank
+  const shardB = new THREE.ConeGeometry(0.95, 3.8, 4, 1);
+  shardB.translate(0, 1.5, 0);
+  shardB.rotateZ(0.28);
+  shardB.rotateY(0.9);
+  shardB.translate(1.35, 0, -0.45);
+  shardB.computeVertexNormals();
+  parts.push(shardB);
+
+  return mergeGeometriesSimple(parts);
 }
 
 export function createSharedPropAssets(): SharedPropAssets {

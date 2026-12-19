@@ -12,6 +12,7 @@ import { ChunkManager } from './world/chunkManager';
 import { DistantArtillerySystem } from './world/distantArtillery';
 import { GasBoundarySystem } from './world/gasBoundary';
 import { createSharedPropAssets } from './world/props';
+import { ValleyMistSystem } from './world/valleyMist';
 import { BiomeId, GAS_START_RADIUS, PLAYABLE_RADIUS, WorldParams } from './world/types';
 import { ExplorerControls } from './ui/controls';
 import { WorldHud } from './ui/hud';
@@ -56,6 +57,7 @@ composer.addPass(new OutputPass());
 let sampler = new WorldSampler(params.seed);
 let layout = sampler.initLayout(params);
 const atmosphere = new AtmosphereSystem(scene, params.atmosphere);
+const valleyMist = new ValleyMistSystem(scene, params.atmosphere, params.waterLevel);
 const gasBoundary = new GasBoundarySystem(scene);
 const airships = new AirshipSystem(scene);
 const distantArtillery = new DistantArtillerySystem(scene);
@@ -82,6 +84,8 @@ document.body.appendChild(hudRoot);
 const hud = new WorldHud(hudRoot, params, {
   onParamsChange: (rebuildTerrain) => {
     atmosphere.applyPreset(params.atmosphere, params.fogDensity, scene);
+    valleyMist.applyPreset(params.atmosphere);
+    valleyMist.setWaterLevel(params.waterLevel);
     audioBus.emit('world:atmosphere', { preset: params.atmosphere, fogDensity: params.fogDensity });
     if (rebuildTerrain) {
       layout = sampler.initLayout(params);
@@ -152,6 +156,7 @@ function animate(now: number): void {
     camera.position
   );
   atmosphere.update(dt, elapsed, camera.position);
+  valleyMist.update(elapsed);
   gasBoundary.update(dt, elapsed);
   airships.update(dt, elapsed, camera.position);
   distantArtillery.update(dt, camera.position);

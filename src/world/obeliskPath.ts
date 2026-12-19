@@ -423,51 +423,72 @@ export class ObeliskPathLayout {
       bridgeGroup.position.set(midX, b.deckY, midZ);
       bridgeGroup.rotation.y = b.angle;
 
-      // Deck
+      // Stone roadway deck
       const deck = new THREE.Mesh(
-        new THREE.BoxGeometry(4.6, 0.45, b.length),
-        assets.stakeMat
+        new THREE.BoxGeometry(5.0, 0.55, b.length),
+        assets.stoneMat
       );
-      deck.position.y = -0.22;
+      deck.position.y = -0.26;
       bridgeGroup.add(deck);
 
-      // Side stone/timber curb beams
-      for (const side of [-2.15, 2.15]) {
-        const rail = new THREE.Mesh(
-          new THREE.BoxGeometry(0.22, 0.18, b.length),
-          assets.stakeMat
-        );
-        rail.position.set(side, 0.95, 0);
-        bridgeGroup.add(rail);
-
-        const curb = new THREE.Mesh(
-          new THREE.BoxGeometry(0.32, 0.35, b.length),
+      // Low weathered stone parapet walls + battered end pillars
+      for (const side of [-2.32, 2.32]) {
+        const parapet = new THREE.Mesh(
+          new THREE.BoxGeometry(0.42, 1.05, b.length),
           assets.stoneMat
         );
-        curb.position.set(side, 0.12, 0);
-        bridgeGroup.add(curb);
-      }
+        parapet.position.set(side, 0.45, 0);
+        bridgeGroup.add(parapet);
 
-      // Support pilings & railing posts every 4m
-      const postCount = Math.max(2, Math.floor(b.length / 4) + 1);
-      const pilingH = Math.max(3.5, b.deckY - waterLevel + 4.0);
-      for (let i = 0; i < postCount; i++) {
-        const zOff = -b.length * 0.5 + (i / (postCount - 1)) * b.length;
-        for (const side of [-2.15, 2.15]) {
-          const post = new THREE.Mesh(
-            new THREE.BoxGeometry(0.26, 1.15, 0.26),
-            assets.stakeMat
-          );
-          post.position.set(side, 0.55, zOff);
-          bridgeGroup.add(post);
+        // Coping stone cap along top of parapet
+        const coping = new THREE.Mesh(
+          new THREE.BoxGeometry(0.54, 0.2, b.length + 0.4),
+          assets.stoneMat
+        );
+        coping.position.set(side, 1.02, 0);
+        bridgeGroup.add(coping);
 
-          const piling = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.22, 0.28, pilingH, 6),
+        for (const zEnd of [-b.length * 0.5, b.length * 0.5]) {
+          const pier = new THREE.Mesh(
+            new THREE.BoxGeometry(0.75, 1.65, 0.75),
             assets.stoneMat
           );
-          piling.position.set(side * 0.9, -pilingH * 0.5 - 0.2, zOff);
-          bridgeGroup.add(piling);
+          pier.position.set(side, 0.68, zEnd);
+          bridgeGroup.add(pier);
         }
+      }
+
+      // Stone-arch understructure framing the sky-reflecting creek underneath
+      const archCount = Math.max(1, Math.round(b.length / 10));
+      const archSpan = b.length / archCount;
+      const archHeight = Math.max(3.6, b.deckY - waterLevel + 3.2);
+      const archDepth = 4.9;
+
+      for (let a = 0; a < archCount; a++) {
+        const zCenter = -b.length * 0.5 + (a + 0.5) * archSpan;
+        const halfS = archSpan * 0.5;
+        const shape = new THREE.Shape();
+        shape.moveTo(-halfS, -archHeight);
+        shape.lineTo(-halfS, -0.1);
+        shape.lineTo(halfS, -0.1);
+        shape.lineTo(halfS, -archHeight);
+        // Cut clean semicircular/elliptical arch opening above water
+        const rx = halfS * 0.78;
+        const ry = Math.max(1.4, archHeight * 0.68);
+        shape.lineTo(rx, -archHeight);
+        shape.absellipse(0, -archHeight, rx, ry, 0, Math.PI, false, 0);
+        shape.lineTo(-halfS, -archHeight);
+
+        const archGeo = new THREE.ExtrudeGeometry(shape, {
+          depth: archDepth,
+          bevelEnabled: false,
+          curveSegments: 14,
+        });
+        archGeo.translate(0, 0, -archDepth * 0.5);
+        archGeo.rotateY(Math.PI / 2);
+        const archMesh = new THREE.Mesh(archGeo, assets.stoneMat);
+        archMesh.position.set(0, -0.05, zCenter);
+        bridgeGroup.add(archMesh);
       }
 
       group.add(bridgeGroup);
