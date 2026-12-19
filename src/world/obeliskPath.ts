@@ -449,8 +449,8 @@ export class ObeliskPathLayout {
     shaft.position.y = 92;
     obGroup.add(shaft);
 
-    // Pyramidion apex (26m tall, reaching ~198m above plateau!)
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(11.6, 26, 4), assets.stoneMat);
+    // Flush chiseled pyramidion apex matching exact shaft top radius (no overhang)
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(8.2, 26, 4), assets.stoneMat);
     cap.rotation.y = Math.PI / 4;
     cap.position.y = 187;
     obGroup.add(cap);
