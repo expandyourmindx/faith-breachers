@@ -1,6 +1,7 @@
 import { BiomeId, BiomeWeights, TerrainSample, WorldParams } from './types';
 import { Simplex2D, hashSeed, hash2D, lerp, smoothstep } from './noise';
 import { ObeliskPathLayout } from './obeliskPath';
+import { MegaStatuesPOI } from './pois/megaStatues';
 
 export interface TerrainPad {
   x: number;
@@ -13,6 +14,7 @@ export interface TerrainPad {
 export class WorldSampler {
   public readonly seedNum: number;
   public layout: ObeliskPathLayout | null = null;
+  public megaStatues: MegaStatuesPOI | null = null;
   private pads: TerrainPad[] = [];
   private elevationNoise: Simplex2D;
   private detailNoise: Simplex2D;
@@ -129,6 +131,21 @@ export class WorldSampler {
       obsPadHeight
     );
 
+    // Place the single hero POI: Mega Statues processional canyon
+    this.megaStatues = new MegaStatuesPOI(
+      this.layout,
+      (x, z, p) => this.sample(x, z, p, false),
+      params,
+      this.seedNum
+    );
+    this.addPad({
+      x: this.megaStatues.center.x,
+      z: this.megaStatues.center.z,
+      innerRadius: 36.0,
+      outerRadius: 62.0,
+      height: this.megaStatues.groundY,
+    });
+
     this.layout.computeBridges((x, z, p) => this.sample(x, z, p, true).height, params);
     return this.layout;
   }
@@ -136,11 +153,13 @@ export class WorldSampler {
   public sample(x: number, z: number, params: WorldParams, applyLayout = true): TerrainSample {
     const biomes = this.getBiomes(x, z);
     const pathInfo = applyLayout && this.layout ? this.layout.getPathInfo(x, z) : null;
-    const pathFactor = pathInfo ? pathInfo.pathFactor : 0;
+    const spurFactor = applyLayout && this.megaStatues ? this.megaStatues.getSpurPathFactor(x, z) : 0;
+    const pathFactor = Math.max(pathInfo ? pathInfo.pathFactor : 0, spurFactor);
     const arenaFactor = applyLayout && this.layout ? this.layout.getArenaFactor(x, z) : 0;
+    const poiClear = applyLayout && this.megaStatues && this.megaStatues.isInside(x, z, 10) ? 1.0 : 0;
     const pathClearWide = applyLayout && pathInfo ? 1.0 - smoothstep(6.0, 16.0, pathInfo.dist) : 0;
-    const clearFactor = Math.max(pathFactor, arenaFactor);
-    const trenchClear = Math.max(arenaFactor, pathClearWide);
+    const clearFactor = Math.max(pathFactor, arenaFactor, poiClear);
+    const trenchClear = Math.max(arenaFactor, pathClearWide, poiClear);
 
     // Macro rolling terrain
     const macro = this.elevationNoise.fbm(x * 0.0045, z * 0.0045, 4);

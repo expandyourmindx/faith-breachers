@@ -5,6 +5,7 @@ export interface HudCallbacks {
   onParamsChange: (rebuildTerrain: boolean) => void;
   onSeedChange: (newSeed: string) => void;
   onTeleportBiome: (biome: BiomeId) => void;
+  onTeleportMegaStatues: () => void;
   onTogglePointerLock: () => void;
 }
 
@@ -93,13 +94,14 @@ export class WorldHud {
             </div>
 
             <div class="control-group">
-              <div class="control-label"><span>Jump to Biome</span></div>
+              <div class="control-label"><span>Jump to Biome / POI</span></div>
               <div class="btn-grid">
                 <button class="btn btn-subtle" data-biome="tundra" type="button">Red Tundra</button>
                 <button class="btn btn-subtle" data-biome="burned" type="button">Burned Forest</button>
                 <button class="btn btn-subtle" data-biome="spikes" type="button">Shattered Spikes</button>
                 <button class="btn btn-subtle" data-biome="trenches" type="button">Trenches</button>
               </div>
+              <button id="btn-mega-statues" class="btn" type="button">POI: Mega Statues</button>
             </div>
           </div>
         </div>
@@ -193,6 +195,9 @@ export class WorldHud {
         callbacks.onTeleportBiome(biome);
       });
     });
+
+    const megaBtn = container.querySelector('#btn-mega-statues') as HTMLButtonElement;
+    megaBtn.addEventListener('click', () => callbacks.onTeleportMegaStatues());
   }
 
   private bindRebuildSlider(

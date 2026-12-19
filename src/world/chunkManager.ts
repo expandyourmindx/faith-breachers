@@ -38,6 +38,7 @@ export class ChunkManager {
   private chunks = new Map<string, ChunkData>();
   private landmarks = new Map<string, THREE.Group>();
   private obeliskGroup: THREE.Group | null = null;
+  private megaStatuesGroup: THREE.Group | null = null;
   private built = false;
 
   constructor(
@@ -87,6 +88,11 @@ export class ChunkManager {
       this.scene.remove(this.obeliskGroup);
       this.obeliskGroup = null;
     }
+
+    if (this.megaStatuesGroup) {
+      this.scene.remove(this.megaStatuesGroup);
+      this.megaStatuesGroup = null;
+    }
   }
 
   private disposeChunk(chunk: ChunkData): void {
@@ -120,6 +126,11 @@ export class ChunkManager {
       const obsY = this.sampler.sample(obsPos.x, obsPos.z, params).height;
       this.obeliskGroup = this.sampler.layout.buildMeshes(this.assets, obsY, params.waterLevel);
       this.scene.add(this.obeliskGroup);
+    }
+
+    if (this.sampler.megaStatues) {
+      this.megaStatuesGroup = this.sampler.megaStatues.buildGroup(this.assets, this.sampler.seedNum);
+      this.scene.add(this.megaStatuesGroup);
     }
 
     return this.chunks.size;
@@ -353,6 +364,7 @@ export class ChunkManager {
   }
 
   private isNearObeliskOrSpawn(x: number, z: number): boolean {
+    if (this.sampler.megaStatues?.isInside(x, z, 6)) return true;
     const layout = this.sampler.layout;
     if (!layout) return false;
     const dObs = Math.hypot(x - layout.obeliskPos.x, z - layout.obeliskPos.z);
@@ -387,6 +399,7 @@ export class ChunkManager {
         const rz = hash2D(gx - 29, gz + 19, seed + 779);
         const wx = (gx + 0.2 + rx * 0.6) * LANDMARK_CELL;
         const wz = (gz + 0.2 + rz * 0.6) * LANDMARK_CELL;
+        if (this.sampler.megaStatues?.isInside(wx, wz, 20)) continue;
         if (this.sampler.layout) {
           const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
           if (dObs < 60) continue;
@@ -429,7 +442,8 @@ export class ChunkManager {
     const rz = hash2D(gx - 29, gz + 19, seed + 779);
     const wx = (gx + 0.2 + rx * 0.6) * LANDMARK_CELL;
     const wz = (gz + 0.2 + rz * 0.6) * LANDMARK_CELL;
-    // Do not spawn secondary ruins inside the obelisk arena, across the walkable path, or in spawn sightline
+    // Do not spawn secondary ruins inside the obelisk arena, across the walkable path, sightline, or Mega Statues
+    if (this.sampler.megaStatues?.isInside(wx, wz, 20)) return null;
     if (this.sampler.layout) {
       const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
       if (dObs < 60) return null;
