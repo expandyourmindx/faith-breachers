@@ -32,7 +32,7 @@ export class ChunkManager {
   private scene: THREE.Scene;
   private sampler: WorldSampler;
   private assets: SharedPropAssets;
-  private waterMaterial: THREE.MeshStandardMaterial;
+  private waterMaterial: THREE.Material;
   private terrainMaterial: THREE.MeshStandardMaterial;
   private chunks = new Map<string, ChunkData>();
   private landmarks = new Map<string, THREE.Group>();
@@ -43,7 +43,7 @@ export class ChunkManager {
     scene: THREE.Scene,
     sampler: WorldSampler,
     assets: SharedPropAssets,
-    waterMaterial: THREE.MeshStandardMaterial
+    waterMaterial: THREE.Material
   ) {
     this.scene = scene;
     this.sampler = sampler;

@@ -85,6 +85,7 @@ const SKY_FRAGMENT = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uBeaconDir;
   uniform vec3 uBeaconColor;
+  uniform float uEclipse;
   uniform float uTime;
   varying vec3 vWorldDir;
 
@@ -106,9 +107,9 @@ const SKY_FRAGMENT = /* glsl */ `
   float fbm(vec2 p) {
     float v = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
       v += a * noise(p);
-      p *= 2.03;
+      p *= 2.04;
       a *= 0.5;
     }
     return v;
@@ -117,30 +118,132 @@ const SKY_FRAGMENT = /* glsl */ `
   void main() {
     vec3 dir = normalize(vWorldDir);
     float h = clamp(dir.y, 0.0, 1.0);
-    vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.55));
+    vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.52));
 
-    // Billowing grimdark clouds
-    if (dir.y > 0.01) {
-      vec2 uv = dir.xz / (dir.y + 0.18) * 1.4;
-      float n = fbm(uv + vec2(uTime * 0.015, uTime * 0.008));
-      float cloud = smoothstep(0.35, 0.85, n) * smoothstep(0.01, 0.25, dir.y);
-      col = mix(col, uTopColor * 0.65 + uHorizonColor * 0.2, cloud * 0.65);
+    vec3 sDir = normalize(uSunDir);
+    float sunDot = max(dot(dir, sDir), 0.0);
+
+    // Richer rolling storm clouds with rim-lit undersides near sun & beacon
+    if (dir.y > 0.005) {
+      vec2 uv = dir.xz / (dir.y + 0.16) * 1.5;
+      float n1 = fbm(uv + vec2(uTime * 0.012, uTime * 0.006));
+      float n2 = fbm(uv * 2.1 - vec2(uTime * 0.018, -uTime * 0.005));
+      float cloud = smoothstep(0.32, 0.82, n1 * 0.72 + n2 * 0.28) * smoothstep(0.005, 0.22, dir.y);
+      vec3 cloudDark = uTopColor * 0.38;
+      vec3 cloudRim = uHorizonColor * 0.85 + uSunColor * pow(sunDot, 5.0) * 0.55;
+      float rimMask = smoothstep(0.68, 0.25, n1);
+      vec3 cloudCol = mix(cloudDark, cloudRim, rimMask * 0.65);
+      col = mix(col, cloudCol, cloud * 0.78);
     }
 
-    // Pale/crimson sun disc & halo
-    float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-    col += uSunColor * pow(sunDot, 24.0) * 0.45;
-    col += uSunColor * smoothstep(0.996, 0.999, sunDot) * 0.8;
+    // Sun disc OR stark black eclipsed sun with crimson corona & vertical flare
+    if (uEclipse > 0.5) {
+      float corona = pow(sunDot, 16.0) * 0.85 + pow(sunDot, 90.0) * 1.35;
+      float ring = smoothstep(0.9965, 0.9982, sunDot) * (1.0 - smoothstep(0.9984, 0.9991, sunDot));
+      col += uSunColor * (corona + ring * 2.4);
+
+      // Subtle vertical lens/eclipse flare like Rocky Spiked Landscape
+      vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), sDir));
+      float horizOff = abs(dot(dir - sDir, right));
+      float vertOff = abs(dir.y - sDir.y);
+      float vFlare = exp(-horizOff * 95.0) * exp(-vertOff * 5.5) * 0.65 * smoothstep(0.7, 0.98, sunDot);
+      col += uSunColor * vFlare;
+
+      // Pitch-black eclipse core
+      float coreMask = smoothstep(0.9982, 0.9986, sunDot);
+      col = mix(col, vec3(0.01, 0.005, 0.008), coreMask);
+    } else {
+      col += uSunColor * pow(sunDot, 22.0) * 0.52;
+      col += uSunColor * smoothstep(0.996, 0.999, sunDot) * 0.95;
+    }
 
     // Obelisk pillar sky illumination blooming across the overhead clouds
     if (dir.y > 0.0) {
       vec3 bDir = normalize(uBeaconDir);
       float beaconDot = max(dot(dir, bDir), 0.0);
-      float skyBloom = pow(beaconDot, 7.0) * 0.55 + pow(beaconDot, 28.0) * 0.85;
+      float skyBloom = pow(beaconDot, 7.0) * 0.6 + pow(beaconDot, 28.0) * 0.95;
       col += uBeaconColor * skyBloom * smoothstep(0.0, 0.25, dir.y);
     }
 
     gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+const WATER_VERTEX = /* glsl */ `
+  varying vec3 vWorldPos;
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const WATER_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uWaterColor;
+  uniform vec3 uHorizonColor;
+  uniform vec3 uTopColor;
+  uniform vec3 uSunColor;
+  uniform vec3 uSunDir;
+  uniform vec3 uBeaconColor;
+  uniform vec3 uBeaconDir;
+  uniform vec3 uFogColor;
+  uniform float uFogDensity;
+  varying vec3 vWorldPos;
+
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
+
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash(i);
+    float b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0));
+    float d = hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  float waveHeight(vec2 p) {
+    float w1 = noise(p * 0.35 + vec2(uTime * 0.22, uTime * 0.14));
+    float w2 = noise(p * 0.78 - vec2(uTime * 0.18, -uTime * 0.25));
+    return w1 * 0.65 + w2 * 0.35;
+  }
+
+  void main() {
+    vec2 p = vWorldPos.xz;
+    float eps = 0.25;
+    float hC = waveHeight(p);
+    float hX = waveHeight(p + vec2(eps, 0.0));
+    float hZ = waveHeight(p + vec2(0.0, eps));
+    vec3 normal = normalize(vec3((hC - hX) * 0.42, 1.0, (hC - hZ) * 0.42));
+
+    vec3 toCam = cameraPosition - vWorldPos;
+    float dist = length(toCam);
+    vec3 viewDir = toCam / max(dist, 0.001);
+    vec3 reflDir = reflect(-viewDir, normal);
+
+    // Fresnel sky mirror (strong grazing reflections like Creek With Trees / Rocky Spiked Landscape)
+    float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 3.2);
+    fresnel = clamp(0.18 + fresnel * 0.82, 0.0, 1.0);
+
+    vec3 skyRefl = mix(uHorizonColor * 1.15, uTopColor * 0.85, clamp(reflDir.y, 0.0, 1.0));
+
+    // Sun / eclipse & obelisk beacon specular streaks across the ripples
+    float sunSpec = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 36.0);
+    float beaconSpec = pow(max(dot(reflDir, normalize(uBeaconDir)), 0.0), 18.0);
+    skyRefl += uSunColor * sunSpec * 1.85;
+    skyRefl += uBeaconColor * beaconSpec * 1.15;
+
+    vec3 col = mix(uWaterColor, skyRefl, fresnel);
+
+    // Match scene FogExp2
+    float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+    col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+    gl_FragColor = vec4(col, 0.94);
   }
 `;
 
@@ -232,7 +335,7 @@ export class AtmosphereSystem {
   public readonly sunLight: THREE.DirectionalLight;
   public readonly beaconLight: THREE.DirectionalLight;
   public readonly particles: THREE.Points;
-  public readonly waterMaterial: THREE.MeshStandardMaterial;
+  public readonly waterMaterial: THREE.ShaderMaterial;
 
   private skyMaterial: THREE.ShaderMaterial;
   private mountainMaterial: THREE.ShaderMaterial;
@@ -255,6 +358,7 @@ export class AtmosphereSystem {
         uSunDir: { value: new THREE.Vector3(0.55, 0.26, -0.78).normalize() },
         uBeaconDir: { value: new THREE.Vector3(0.0, 0.9, -0.4).normalize() },
         uBeaconColor: { value: new THREE.Color('#ff6a30') },
+        uEclipse: { value: presetId === 'crimson' ? 1.0 : 0.0 },
         uTime: { value: 0 },
       },
     });
@@ -300,13 +404,23 @@ export class AtmosphereSystem {
     this.beaconLight.position.set(60, 140, -60);
     scene.add(this.beaconLight);
 
-    // Reflective dark water material
-    this.waterMaterial = new THREE.MeshStandardMaterial({
-      color: preset.waterColor,
-      roughness: 0.14,
-      metalness: 0.68,
+    // Sky-mirroring Fresnel creek water shader
+    this.waterMaterial = new THREE.ShaderMaterial({
+      vertexShader: WATER_VERTEX,
+      fragmentShader: WATER_FRAGMENT,
       transparent: true,
-      opacity: 0.88,
+      uniforms: {
+        uTime: { value: 0 },
+        uWaterColor: { value: preset.waterColor.clone() },
+        uHorizonColor: { value: preset.skyHorizon.clone() },
+        uTopColor: { value: preset.skyTop.clone() },
+        uSunColor: { value: preset.sunColor.clone() },
+        uSunDir: { value: new THREE.Vector3(0.55, 0.26, -0.78).normalize() },
+        uBeaconColor: { value: new THREE.Color('#ff6a30') },
+        uBeaconDir: { value: new THREE.Vector3(0.0, 0.9, -0.4).normalize() },
+        uFogColor: { value: preset.fogColor.clone() },
+        uFogDensity: { value: preset.defaultFogDensity },
+      },
     });
 
     // Atmospheric ash/ember particles
@@ -335,6 +449,7 @@ export class AtmosphereSystem {
     this.skyMaterial.uniforms.uTopColor.value.copy(preset.skyTop);
     this.skyMaterial.uniforms.uHorizonColor.value.copy(preset.skyHorizon);
     this.skyMaterial.uniforms.uSunColor.value.copy(preset.sunColor);
+    this.skyMaterial.uniforms.uEclipse.value = presetId === 'crimson' ? 1.0 : 0.0;
 
     this.mountainMaterial.uniforms.uFogColor.value.copy(preset.fogColor);
     this.mountainMaterial.uniforms.uTopColor.value.copy(preset.skyTop);
@@ -353,13 +468,19 @@ export class AtmosphereSystem {
     this.sunLight.color.copy(preset.sunLightColor);
     this.sunLight.intensity = preset.sunLightIntensity;
 
-    this.waterMaterial.color.copy(preset.waterColor);
+    this.waterMaterial.uniforms.uWaterColor.value.copy(preset.waterColor);
+    this.waterMaterial.uniforms.uHorizonColor.value.copy(preset.skyHorizon);
+    this.waterMaterial.uniforms.uTopColor.value.copy(preset.skyTop);
+    this.waterMaterial.uniforms.uSunColor.value.copy(preset.sunColor);
+    this.waterMaterial.uniforms.uFogColor.value.copy(preset.fogColor);
+    this.waterMaterial.uniforms.uFogDensity.value = fogDensity;
     (this.particles.material as THREE.PointsMaterial).color.copy(preset.particleColor);
   }
 
   public setBeaconTarget(worldX: number, worldY: number, worldZ: number, cameraPos: THREE.Vector3): void {
     const dir = this.skyMaterial.uniforms.uBeaconDir.value as THREE.Vector3;
     dir.set(worldX - cameraPos.x, worldY - cameraPos.y, worldZ - cameraPos.z).normalize();
+    (this.waterMaterial.uniforms.uBeaconDir.value as THREE.Vector3).copy(dir);
     // Anchor the wide terrain-grazing beacon key light above the obelisk
     this.beaconLight.position.set(worldX, 155, worldZ);
   }
@@ -368,6 +489,7 @@ export class AtmosphereSystem {
     this.skyMesh.position.copy(cameraPos);
     this.mountainMesh.position.set(cameraPos.x, 0, cameraPos.z);
     this.skyMaterial.uniforms.uTime.value = elapsed;
+    this.waterMaterial.uniforms.uTime.value = elapsed;
 
     // Wrap particles in a 180m box around camera
     const half = 90;

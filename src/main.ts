@@ -1,5 +1,9 @@
 import './style.css';
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { audioBus } from './audio/events';
 import { AirshipSystem } from './world/airships';
 import { AtmosphereSystem, ATMOSPHERE_PRESETS } from './world/atmosphere';
@@ -35,6 +39,18 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 app.appendChild(renderer.domElement);
+
+// Subtle post-processing bloom so the obelisk pillar, eclipse, tracers, and water glints bleed into the mist
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.38, // strength
+  0.52, // radius
+  0.76  // threshold
+);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
 
 // World Systems
 let sampler = new WorldSampler(params.seed);
@@ -98,6 +114,7 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(window.innerWidth, window.innerHeight);
 });
 
 // Initial chunk build
@@ -170,7 +187,7 @@ function animate(now: number): void {
     gasIntensity
   );
 
-  renderer.render(scene, camera);
+  composer.render();
 }
 
 requestAnimationFrame(animate);
