@@ -18,6 +18,7 @@ const COLOR_MUD_WET = new THREE.Color('#1c1714');
 const COLOR_ASH_CHAR = new THREE.Color('#232120');
 const COLOR_PATH = new THREE.Color('#9c8977');
 const COLOR_RIDGE_HIGHLIGHT = new THREE.Color('#c2b6aa');
+const COLOR_CLIFF_ROCK = new THREE.Color('#36383e');
 
 interface ChunkData {
   key: string;
@@ -51,8 +52,12 @@ export class ChunkManager {
     this.waterMaterial = waterMaterial;
     this.terrainMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.94,
-      metalness: 0.04,
+      map: assets.textures.terrainAlbedo,
+      bumpMap: assets.textures.terrainBump,
+      bumpScale: 0.45,
+      roughnessMap: assets.textures.terrainRoughness,
+      roughness: 1.0,
+      metalness: 0.05,
       flatShading: false,
     });
   }
@@ -189,6 +194,21 @@ export class ChunkManager {
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
+
+    // Slope-based exposed cliff rock tinting so steep walls, embankments, and ridges pop
+    const normAttr = geo.attributes.normal;
+    const colAttr = geo.attributes.color;
+    for (let i = 0; i < pos.count; i++) {
+      const ny = normAttr.getY(i);
+      if (ny < 0.88) {
+        const slope = Math.min(1, (0.88 - ny) / 0.38);
+        const r = colAttr.getX(i) * (1 - slope * 0.72) + COLOR_CLIFF_ROCK.r * (slope * 0.72);
+        const g = colAttr.getY(i) * (1 - slope * 0.72) + COLOR_CLIFF_ROCK.g * (slope * 0.72);
+        const b = colAttr.getZ(i) * (1 - slope * 0.72) + COLOR_CLIFF_ROCK.b * (slope * 0.72);
+        colAttr.setXYZ(i, r, g, b);
+      }
+    }
+    colAttr.needsUpdate = true;
 
     const terrainMesh = new THREE.Mesh(geo, this.terrainMaterial);
     terrainMesh.position.set(worldX + CHUNK_SIZE * 0.5, 0, worldZ + CHUNK_SIZE * 0.5);

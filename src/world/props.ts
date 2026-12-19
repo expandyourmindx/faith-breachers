@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { createProceduralTextures, ProceduralTextureSet } from './textures';
 
 export interface SharedPropAssets {
+  textures: ProceduralTextureSet;
   grassGeo: THREE.BufferGeometry;
   grassMat: THREE.MeshStandardMaterial;
   deadTreeGeo: THREE.BufferGeometry;
@@ -26,6 +28,7 @@ function mergeGeometriesSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
 
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
   const indices = new Uint32Array(totalIdx);
 
   let vOffset = 0;
@@ -33,9 +36,13 @@ function mergeGeometriesSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
   for (const g of geos) {
     const pos = g.attributes.position;
     const norm = g.attributes.normal;
+    const uv = g.attributes.uv;
     positions.set(pos.array as Float32Array, vOffset * 3);
     if (norm) {
       normals.set(norm.array as Float32Array, vOffset * 3);
+    }
+    if (uv) {
+      uvs.set(uv.array as Float32Array, vOffset * 2);
     }
     if (g.index) {
       const idx = g.index.array;
@@ -55,6 +62,7 @@ function mergeGeometriesSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   merged.setIndex(new THREE.BufferAttribute(indices, 1));
   return merged;
 }
@@ -142,7 +150,10 @@ function createRockSpikeGeometry(): THREE.BufferGeometry {
 }
 
 export function createSharedPropAssets(): SharedPropAssets {
+  const textures = createProceduralTextures();
+
   return {
+    textures,
     grassGeo: createRedGrassGeometry(),
     grassMat: new THREE.MeshStandardMaterial({
       color: new THREE.Color('#962820'),
@@ -151,8 +162,10 @@ export function createSharedPropAssets(): SharedPropAssets {
     }),
     deadTreeGeo: createDeadTreeGeometry(),
     deadTreeMat: new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#221f1e'),
-      roughness: 0.95,
+      color: new THREE.Color('#24201f'),
+      bumpMap: textures.barkBump,
+      bumpScale: 0.16,
+      roughness: 0.96,
       metalness: 0.02,
     }),
     pineTreeGeo: createPineTreeGeometry(),
@@ -163,18 +176,26 @@ export function createSharedPropAssets(): SharedPropAssets {
     }),
     spikeGeo: createRockSpikeGeometry(),
     spikeMat: new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#26282c'),
+      color: new THREE.Color('#3e4147'),
+      map: textures.stoneAlbedo,
+      bumpMap: textures.stoneBump,
+      bumpScale: 0.35,
       roughness: 0.88,
-      metalness: 0.12,
+      metalness: 0.1,
       flatShading: true,
     }),
     stakeGeo: new THREE.CylinderGeometry(0.05, 0.08, 1.5, 4),
     stakeMat: new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#302620'),
-      roughness: 0.95,
+      color: new THREE.Color('#403228'),
+      bumpMap: textures.barkBump,
+      bumpScale: 0.12,
+      roughness: 0.94,
     }),
     stoneMat: new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#474240'),
+      color: new THREE.Color('#5a5450'),
+      map: textures.stoneAlbedo,
+      bumpMap: textures.stoneBump,
+      bumpScale: 0.28,
       roughness: 0.9,
       metalness: 0.08,
       flatShading: true,
