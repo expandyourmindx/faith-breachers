@@ -162,9 +162,9 @@ export class AirshipSystem {
 
     // 3 large, imposing zeppelins patrolling slowly at different radii and altitudes
     const configs = [
-      { radius: 145, angle: 0.6, speed: 0.022, alt: 92, scale: 9.2, fireDelay: 4.5 },
-      { radius: 205, angle: 2.75, speed: -0.016, alt: 122, scale: 11.5, fireDelay: 9.5 },
-      { radius: 265, angle: 4.85, speed: 0.012, alt: 148, scale: 13.0, fireDelay: 13.0 },
+      { radius: 215, angle: 0.6, speed: 0.018, alt: 96, scale: 10.2, fireDelay: 4.5 },
+      { radius: 285, angle: 2.75, speed: -0.014, alt: 128, scale: 12.2, fireDelay: 9.5 },
+      { radius: 355, angle: 4.85, speed: 0.01, alt: 156, scale: 14.0, fireDelay: 13.0 },
     ];
 
     for (const cfg of configs) {

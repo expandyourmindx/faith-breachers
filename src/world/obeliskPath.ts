@@ -36,10 +36,10 @@ export class ObeliskPathLayout {
   private gradedProfile: Float32Array | null = null;
 
   constructor(baseSample: BaseSamplerFn, params: WorldParams) {
-    // 1. Find highest natural point inside r = 45..100m for the Obelisk
-    let bestObs: Vec2 = { x: 65, z: -45 };
+    // 1. Find highest natural point inside r = 75..155m for the Obelisk
+    let bestObs: Vec2 = { x: 105, z: -75 };
     let bestH = -Infinity;
-    for (let r = 45; r <= 100; r += 11) {
+    for (let r = 75; r <= 155; r += 16) {
       for (let i = 0; i < 24; i++) {
         const ang = (i / 24) * Math.PI * 2;
         const x = Math.cos(ang) * r;
@@ -53,21 +53,21 @@ export class ObeliskPathLayout {
     }
     this.obeliskPos = bestObs;
 
-    // 2. Find a dry Player Spawn 75..125m away from the Obelisk inside r <= 102m
+    // 2. Find a dry Player Spawn 135..260m away from the Obelisk inside r <= 165m
     const oppAngle = Math.atan2(-bestObs.z, -bestObs.x);
     let bestSpawn: Vec2 = {
-      x: Math.cos(oppAngle) * 70,
-      z: Math.sin(oppAngle) * 70,
+      x: Math.cos(oppAngle) * 115,
+      z: Math.sin(oppAngle) * 115,
     };
     let bestSpawnScore = -Infinity;
 
     for (let aOff = -1.1; aOff <= 1.1; aOff += 0.18) {
       const ang = oppAngle + aOff;
-      for (let r = 50; r <= 102; r += 12) {
+      for (let r = 85; r <= 165; r += 16) {
         const x = Math.cos(ang) * r;
         const z = Math.sin(ang) * r;
         const dToObs = Math.hypot(x - bestObs.x, z - bestObs.z);
-        if (dToObs < 75 || dToObs > 145) continue;
+        if (dToObs < 135 || dToObs > 260) continue;
         const s = baseSample(x, z, params);
         if (s.height > params.waterLevel + 0.5 && s.riverFactor < 0.1) {
           const score = dToObs - Math.abs(aOff) * 20;
@@ -125,7 +125,7 @@ export class ObeliskPathLayout {
     spawnY: number,
     obeliskY: number
   ): void {
-    const count = 96;
+    const count = 144;
     const raw = new Float32Array(count);
     const isRiver = new Uint8Array(count);
 

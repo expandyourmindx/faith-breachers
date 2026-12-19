@@ -1,5 +1,5 @@
-export const PLAYABLE_RADIUS = 138;
-export const GAS_START_RADIUS = 120;
+export const PLAYABLE_RADIUS = 210;
+export const GAS_START_RADIUS = 188;
 
 export type BiomeId = 'tundra' | 'burned' | 'spikes' | 'trenches';
 
