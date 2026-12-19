@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { CollisionWorld } from '../collision';
 import { hash2D, smoothstep } from '../noise';
-import { ObeliskPathLayout, Vec2 } from '../obeliskPath';
+import { Vec2 } from '../obeliskPath';
 import { SharedPropAssets } from '../props';
-import { GAS_START_RADIUS, WorldParams } from '../types';
+import { PoiSlot } from './poiAllocator';
 
 export interface MegaStatuesBird {
   mesh: THREE.Mesh;
@@ -28,51 +28,9 @@ export class MegaStatuesPOI {
   public birds: MegaStatuesBird[] = [];
   public emberLights: Array<{ light: THREE.PointLight; base: number; phase: number }> = [];
 
-  constructor(
-    layout: ObeliskPathLayout,
-    baseSample: (x: number, z: number, params: WorldParams) => { height: number; riverFactor: number },
-    params: WorldParams,
-    seed: number
-  ) {
-    // Search for a dramatic single POI spot inside the playable zone,
-    // well clear of the Obelisk arena, player spawn, and direct spawn->Obelisk sightline.
-    let bestCenter: Vec2 = { x: -85, z: -85 };
-    let bestScore = -Infinity;
-    let bestLink: Vec2 = { x: 0, z: 0 };
-
-    for (let i = 0; i < 48; i++) {
-      const ang = (i / 48) * Math.PI * 2 + (seed % 17) * 0.08;
-      const r = 135 + (hash2D(i * 11, 7, seed + 901) * 90);
-      const x = Math.cos(ang) * r;
-      const z = Math.sin(ang) * r;
-      if (Math.hypot(x, z) > GAS_START_RADIUS - 50) continue;
-
-      const dObs = Math.hypot(x - layout.obeliskPos.x, z - layout.obeliskPos.z);
-      if (dObs < 95) continue;
-
-      const dSpawn = Math.hypot(x - layout.spawnPos.x, z - layout.spawnPos.z);
-      if (dSpawn < 80) continue;
-
-      if (layout.isInSpawnSightline(x, z)) continue;
-
-      const pInfo = layout.getPathInfo(x, z);
-      if (pInfo.dist < 48 || pInfo.dist > 145) continue;
-
-      const s = baseSample(x, z, params);
-      if (s.riverFactor > 0.15) continue;
-
-      // Prefer solid dry land at an ideal scenic distance off the main road (~70–95m)
-      const score = 100 - Math.abs(pInfo.dist - 82) + s.height * 0.5;
-      if (score > bestScore) {
-        bestScore = score;
-        bestCenter = { x, z };
-        const ps = layout.samplePathAt(pInfo.t);
-        bestLink = { x: ps.x, z: ps.z };
-      }
-    }
-
-    this.center = bestCenter;
-    this.roadLink = bestLink;
+  constructor(slot: PoiSlot) {
+    this.center = slot.center;
+    this.roadLink = slot.roadLink;
 
     const dx = this.roadLink.x - this.center.x;
     const dz = this.roadLink.z - this.center.z;
@@ -85,8 +43,7 @@ export class MegaStatuesPOI {
       z: this.center.z + this.forward.z * (this.length * 0.5),
     };
 
-    const sCenter = baseSample(this.center.x, this.center.z, params);
-    this.groundY = Math.max(sCenter.height, params.waterLevel + 1.2);
+    this.groundY = slot.groundY;
   }
 
   /** Returns true if (x, z) is inside the Mega Statues canyon/plaza footprint */

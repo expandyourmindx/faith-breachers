@@ -1,10 +1,9 @@
 import * as THREE from 'three';
 import { CollisionWorld } from '../collision';
-import { hash2D, smoothstep } from '../noise';
-import { ObeliskPathLayout, Vec2 } from '../obeliskPath';
-import { MegaStatuesPOI } from './megaStatues';
+import { smoothstep } from '../noise';
+import { Vec2 } from '../obeliskPath';
 import { SharedPropAssets } from '../props';
-import { GAS_START_RADIUS, WorldParams } from '../types';
+import { PoiSlot } from './poiAllocator';
 
 interface AnimatedDish {
   gimbal: THREE.Group;
@@ -25,58 +24,9 @@ export class RadarArrayPOI {
 
   private animatedDishes: AnimatedDish[] = [];
 
-  constructor(
-    layout: ObeliskPathLayout,
-    megaStatues: MegaStatuesPOI | null,
-    baseSample: (x: number, z: number, params: WorldParams) => { height: number; riverFactor: number },
-    params: WorldParams,
-    seed: number
-  ) {
-    let bestCenter: Vec2 = { x: -165, z: 120 };
-    let bestScore = -Infinity;
-    let bestLink: Vec2 = { x: 0, z: 0 };
-
-    // Strict separation: >150m from Mega Statues, >100m from Obelisk, >85m from Spawn, clear of sightline
-    for (let i = 0; i < 64; i++) {
-      const ang = (i / 64) * Math.PI * 2 + (seed % 23) * 0.11;
-      const r = 135 + hash2D(i * 17, 13, seed + 951) * 95;
-      const x = Math.cos(ang) * r;
-      const z = Math.sin(ang) * r;
-      if (Math.hypot(x, z) > GAS_START_RADIUS - 52) continue;
-
-      const dObs = Math.hypot(x - layout.obeliskPos.x, z - layout.obeliskPos.z);
-      if (dObs < 102) continue;
-
-      const dSpawn = Math.hypot(x - layout.spawnPos.x, z - layout.spawnPos.z);
-      if (dSpawn < 85) continue;
-
-      if (layout.isInSpawnSightline(x, z)) continue;
-
-      if (megaStatues) {
-        const dMega = Math.hypot(x - megaStatues.center.x, z - megaStatues.center.z);
-        if (dMega < 155) continue;
-      }
-
-      const pInfo = layout.getPathInfo(x, z);
-      if (pInfo.dist < 46 || pInfo.dist > 155) continue;
-
-      const s = baseSample(x, z, params);
-      if (s.riverFactor > 0.15) continue;
-
-      const dMegaBonus = megaStatues
-        ? Math.min(180, Math.hypot(x - megaStatues.center.x, z - megaStatues.center.z)) * 0.35
-        : 0;
-      const score = 100 - Math.abs(pInfo.dist - 88) + dMegaBonus + s.height * 0.4;
-      if (score > bestScore) {
-        bestScore = score;
-        bestCenter = { x, z };
-        const ps = layout.samplePathAt(pInfo.t);
-        bestLink = { x: ps.x, z: ps.z };
-      }
-    }
-
-    this.center = bestCenter;
-    this.roadLink = bestLink;
+  constructor(slot: PoiSlot) {
+    this.center = slot.center;
+    this.roadLink = slot.roadLink;
 
     const dx = this.roadLink.x - this.center.x;
     const dz = this.roadLink.z - this.center.z;
@@ -84,8 +34,7 @@ export class RadarArrayPOI {
     this.forward = { x: dx / dl, z: dz / dl };
     this.yaw = Math.atan2(this.forward.x, this.forward.z);
 
-    const sCenter = baseSample(this.center.x, this.center.z, params);
-    this.groundY = Math.max(sCenter.height, params.waterLevel + 1.2);
+    this.groundY = slot.groundY;
   }
 
   public isInside(x: number, z: number, margin = 0): boolean {

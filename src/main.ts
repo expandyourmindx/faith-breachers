@@ -33,7 +33,7 @@ const params: WorldParams = {
 
 // Scene, Camera, Renderer
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.2, 1500);
+const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.2, 2100);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);

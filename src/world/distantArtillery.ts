@@ -31,9 +31,9 @@ export class DistantArtillerySystem {
   }
 
   private spawnExplosion(cameraPos: THREE.Vector3): void {
-    // Behind the outer mountain ring (radius = 760m)
+    // Behind the outer mountain ring (radius = 1080m)
     const angle = Math.random() * Math.PI * 2;
-    const dist = 795 + Math.random() * 55;
+    const dist = 1120 + Math.random() * 70;
     const intensity = 0.65 + Math.random() * 0.6;
     const baseScale = 65 + intensity * 55;
     const y = 32 + Math.random() * 48;

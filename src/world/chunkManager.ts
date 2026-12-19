@@ -5,11 +5,11 @@ import { hash2D } from './noise';
 import { SharedPropAssets } from './props';
 import { WorldParams } from './types';
 
-export const CHUNK_SIZE = 64;
-const CHUNK_SEGMENTS = 44;
-const CHUNK_MIN = -6; // -384m..+384m (768m x 768m total, 12x12 = 144 chunks)
+export const CHUNK_SIZE = 88;
+const CHUNK_SEGMENTS = 48;
+const CHUNK_MIN = -6; // -528m..+528m (1056m x 1056m total, 12x12 = 144 chunks)
 const CHUNK_MAX = 5;
-const LANDMARK_CELL = 210;
+const LANDMARK_CELL = 290;
 
 const COLOR_TUNDRA = new THREE.Color('#872d25');
 const COLOR_BURNED = new THREE.Color('#66615c');

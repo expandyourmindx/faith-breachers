@@ -2,6 +2,7 @@ import { BiomeId, BiomeWeights, TerrainSample, WorldParams } from './types';
 import { Simplex2D, hashSeed, hash2D, lerp, smoothstep } from './noise';
 import { ObeliskPathLayout } from './obeliskPath';
 import { MegaStatuesPOI } from './pois/megaStatues';
+import { PoiAllocator } from './pois/poiAllocator';
 import { RadarArrayPOI } from './pois/radarArray';
 
 export interface TerrainPad {
@@ -45,9 +46,9 @@ export class WorldSampler {
     const wz = z + this.warpNoise.fbm(x * 0.004 + 19.3, z * 0.004 - 7.1, 2) * 45;
 
     // Two macro axes: desolation/ash vs tundra, and jagged/war-torn vs flat
-    // Scaled for the ~640m playable battlefield so each biome & POI has room to breathe
-    const a = this.biomeNoiseA.fbm(wx * 0.0038, wz * 0.0038, 3); // -1..1
-    const b = this.biomeNoiseB.fbm(wx * 0.0038 + 41.7, wz * 0.0038 - 23.5, 3); // -1..1
+    // Scaled for the ~920m playable battlefield so each biome & POI has room to breathe
+    const a = this.biomeNoiseA.fbm(wx * 0.0029, wz * 0.0029, 3); // -1..1
+    const b = this.biomeNoiseB.fbm(wx * 0.0029 + 41.7, wz * 0.0029 - 23.5, 3); // -1..1
 
     // Soft weights in 2D biome space
     let tundra = smoothstep(-0.35, 0.35, -a) * smoothstep(-0.35, 0.35, -b);
@@ -133,13 +134,17 @@ export class WorldSampler {
       obsPadHeight
     );
 
-    // Place the single hero POI: Mega Statues processional canyon
-    this.megaStatues = new MegaStatuesPOI(
+    // Central angular-sector allocator supporting 5+ widely separated Hero POIs
+    const poiAllocator = new PoiAllocator(
       this.layout,
       (x, z, p) => this.sample(x, z, p, false),
       params,
       this.seedNum
     );
+
+    // Place Hero POI #1: Mega Statues processional canyon
+    const megaSlot = poiAllocator.claimSlot(44, 210, 180, 120, 220);
+    this.megaStatues = new MegaStatuesPOI(megaSlot);
     this.addPad({
       x: this.megaStatues.center.x,
       z: this.megaStatues.center.z,
@@ -148,14 +153,9 @@ export class WorldSampler {
       height: this.megaStatues.groundY,
     });
 
-    // Place the second hero POI: Radar Dish Array (widely separated from Mega Statues & Obelisk)
-    this.radarArray = new RadarArrayPOI(
-      this.layout,
-      this.megaStatues,
-      (x, z, p) => this.sample(x, z, p, false),
-      params,
-      this.seedNum
-    );
+    // Place Hero POI #2: Radar Dish Array (mathematically separated from Mega Statues & future POIs #3-5)
+    const radarSlot = poiAllocator.claimSlot(42, 210, 180, 120, 220);
+    this.radarArray = new RadarArrayPOI(radarSlot);
     this.addPad({
       x: this.radarArray.center.x,
       z: this.radarArray.center.z,
@@ -307,7 +307,7 @@ export class WorldSampler {
   public findBiomeLocation(target: BiomeId, _originX = 0, _originZ = 0): { x: number; z: number } {
     let bestLoc = { x: 0, z: 0 };
     let bestScore = -1;
-    for (let r = 20; r <= 270; r += 20) {
+    for (let r = 25; r <= 390; r += 25) {
       const steps = 20;
       for (let i = 0; i < steps; i++) {
         const ang = (i / steps) * Math.PI * 2;

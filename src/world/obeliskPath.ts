@@ -53,10 +53,10 @@ export class ObeliskPathLayout {
   private gradedProfile: Float32Array | null = null;
 
   constructor(baseSample: BaseSamplerFn, params: WorldParams) {
-    // 1. Find highest natural point inside r = 120..240m for the Obelisk
-    let bestObs: Vec2 = { x: 165, z: -115 };
+    // 1. Find highest natural point inside r = 165..340m for the Obelisk
+    let bestObs: Vec2 = { x: 230, z: -155 };
     let bestH = -Infinity;
-    for (let r = 120; r <= 240; r += 20) {
+    for (let r = 165; r <= 340; r += 26) {
       for (let i = 0; i < 24; i++) {
         const ang = (i / 24) * Math.PI * 2;
         const x = Math.cos(ang) * r;
@@ -70,21 +70,21 @@ export class ObeliskPathLayout {
     }
     this.obeliskPos = bestObs;
 
-    // 2. Find a dry Player Spawn 210..390m away from the Obelisk inside r <= 250m
+    // 2. Find a dry Player Spawn 290..540m away from the Obelisk inside r <= 355m
     const oppAngle = Math.atan2(-bestObs.z, -bestObs.x);
     let bestSpawn: Vec2 = {
-      x: Math.cos(oppAngle) * 180,
-      z: Math.sin(oppAngle) * 180,
+      x: Math.cos(oppAngle) * 245,
+      z: Math.sin(oppAngle) * 245,
     };
     let bestSpawnScore = -Infinity;
 
     for (let aOff = -1.1; aOff <= 1.1; aOff += 0.18) {
       const ang = oppAngle + aOff;
-      for (let r = 135; r <= 250; r += 20) {
+      for (let r = 185; r <= 355; r += 26) {
         const x = Math.cos(ang) * r;
         const z = Math.sin(ang) * r;
         const dToObs = Math.hypot(x - bestObs.x, z - bestObs.z);
-        if (dToObs < 210 || dToObs > 390) continue;
+        if (dToObs < 290 || dToObs > 540) continue;
         const s = baseSample(x, z, params);
         if (s.height > params.waterLevel + 0.5 && s.riverFactor < 0.1) {
           const score = dToObs - Math.abs(aOff) * 20;
@@ -165,7 +165,7 @@ export class ObeliskPathLayout {
     }
 
     const curve = new THREE.CatmullRomCurve3(ctrlPts, false, 'centripetal', 0.5);
-    const sampleCount = 224;
+    const sampleCount = 256;
     const rawPts = curve.getSpacedPoints(sampleCount - 1);
     this.totalLength = curve.getLength();
 
