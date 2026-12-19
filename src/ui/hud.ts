@@ -8,6 +8,7 @@ export interface HudCallbacks {
   onTeleportMegaStatues: () => void;
   onTeleportRadarArray: () => void;
   onTeleportBattleLine: () => void;
+  onTeleportCrashedAirship: () => void;
   onTogglePointerLock: () => void;
 }
 
@@ -106,6 +107,7 @@ export class WorldHud {
               <button id="btn-mega-statues" class="btn" type="button">POI: Mega Statues</button>
               <button id="btn-radar-array" class="btn" type="button">POI: Radar Array</button>
               <button id="btn-battle-line" class="btn" type="button">POI: Battle Line</button>
+              <button id="btn-crashed-airship" class="btn" type="button">POI: Crashed Airship</button>
             </div>
           </div>
         </div>
@@ -208,6 +210,9 @@ export class WorldHud {
 
     const battleBtn = container.querySelector('#btn-battle-line') as HTMLButtonElement;
     battleBtn.addEventListener('click', () => callbacks.onTeleportBattleLine());
+
+    const airshipBtn = container.querySelector('#btn-crashed-airship') as HTMLButtonElement;
+    airshipBtn.addEventListener('click', () => callbacks.onTeleportCrashedAirship());
   }
 
   private bindRebuildSlider(

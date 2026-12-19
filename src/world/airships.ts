@@ -23,7 +23,7 @@ interface AirshipInstance {
   length: number;
 }
 
-function buildZeppelinGroup(
+export function buildZeppelinGroup(
   hullMat: THREE.Material,
   ribMat: THREE.Material,
   finMat: THREE.Material,

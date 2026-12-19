@@ -138,6 +138,15 @@ const hud = new WorldHud(hudRoot, params, {
     camera.position.set(tx, poi.groundY + 11.5, tz);
     controls.lookAt(poi.center.x + poi.obeliskDir.x * 18, poi.groundY + 16, poi.center.z + poi.obeliskDir.z * 18);
   },
+  onTeleportCrashedAirship: () => {
+    const poi = sampler.crashedAirship;
+    if (!poi) return;
+    // Frame the broken zeppelin sticking skyward with snapped bow, scorched crater, and rising smoke
+    const tx = poi.center.x + poi.forward.x * 68 + poi.forward.z * 22;
+    const tz = poi.center.z + poi.forward.z * 68 - poi.forward.x * 22;
+    camera.position.set(tx, poi.groundY + 7.5, tz);
+    controls.lookAt(poi.center.x, poi.groundY + 18, poi.center.z);
+  },
   onTogglePointerLock: () => {
     controls.requestPointerLock();
   },
@@ -196,6 +205,7 @@ function animate(now: number): void {
   sampler.megaStatues?.update(dt, elapsed);
   sampler.radarArray?.update(elapsed);
   sampler.battleLine?.update(elapsed);
+  sampler.crashedAirship?.update(elapsed);
   const activeChunks = chunkManager.update(camera.position, params);
 
   const distFromCenter = Math.hypot(camera.position.x, camera.position.z);
