@@ -88,22 +88,22 @@ export class BattleLinePOI {
       flatShading: true,
     });
     const sandbagMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#6b5e4c'),
+      color: new THREE.Color('#8c7b64'),
       bumpMap: assets.textures.terrainBump,
-      bumpScale: 0.22,
-      roughness: 0.96,
-    });
-    const timberMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#42352a'),
-      bumpMap: assets.textures.barkBump,
-      bumpScale: 0.16,
+      bumpScale: 0.24,
       roughness: 0.94,
     });
+    const timberMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#665240'),
+      bumpMap: assets.textures.barkBump,
+      bumpScale: 0.18,
+      roughness: 0.92,
+    });
     const mudMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#29221d'),
+      color: new THREE.Color('#3a3028'),
       bumpMap: assets.textures.terrainBump,
-      bumpScale: 0.26,
-      roughness: 0.88,
+      bumpScale: 0.28,
+      roughness: 0.9,
     });
     const wireMat = new THREE.LineBasicMaterial({
       color: new THREE.Color('#1d1a19'),
@@ -184,76 +184,156 @@ export class BattleLinePOI {
     toWorld: (lx: number, lz: number) => { x: number; z: number },
     collisions?: CollisionWorld
   ): void {
-    // 5 connected fire-bays spanning ~82m wide across the battlefield
-    const bays = [
-      { x: -32, z: -2.0, w: 18 },
-      { x: -16, z: 1.5, w: 17 },
-      { x: 0, z: -1.5, w: 17 },
-      { x: 16, z: 1.5, w: 17 },
-      { x: 32, z: -2.0, w: 18 },
+    // Single continuous connected zigzag polyline: 5 fire-bays linked by perpendicular traverses
+    const corners: Array<{ x: number; z: number }> = [
+      { x: -40, z: -2.5 },
+      { x: -24, z: -2.5 }, // Bay 0 (16m)
+      { x: -24, z: 2.5 },  // Traverse 0 (5m)
+      { x: -8, z: 2.5 },   // Bay 1 (16m)
+      { x: -8, z: -2.5 },  // Traverse 1 (5m)
+      { x: 8, z: -2.5 },   // Bay 2 (16m, rear access entry)
+      { x: 8, z: 2.5 },    // Traverse 2 (5m)
+      { x: 24, z: 2.5 },   // Bay 3 (16m)
+      { x: 24, z: -2.5 },  // Traverse 3 (5m)
+      { x: 40, z: -2.5 },  // Bay 4 (16m)
     ];
 
-    const plankGeo = new THREE.BoxGeometry(2.6, 0.14, 0.42);
+    const halfW = 1.9; // 3.8m wide walkable interior corridor
+    const wallH = 2.05;
+    const plankGeo = new THREE.BoxGeometry(3.2, 0.12, 0.42);
+    const postGeo = new THREE.BoxGeometry(0.18, 2.35, 0.18);
+    const bagGeo = new THREE.BoxGeometry(1.18, 0.36, 0.64);
 
-    for (let bIdx = 0; bIdx < bays.length; bIdx++) {
-      const bay = bays[bIdx];
+    // Corner junction floor squares so turns are completely continuous & gap-free
+    for (const c of corners) {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 0.6, 0.16, halfW * 2 + 0.6), mudMat);
+      cap.position.set(c.x, 0.03, c.z);
+      root.add(cap);
+    }
 
-      // Muddy duckboard floor strip
-      const floor = new THREE.Mesh(new THREE.BoxGeometry(bay.w, 0.18, 3.2), mudMat);
-      floor.position.set(bay.x, 0.04, bay.z);
-      root.add(floor);
+    for (let i = 0; i < corners.length - 1; i++) {
+      const a = corners[i];
+      const b = corners[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len = Math.hypot(dx, dz);
+      const isHorizontal = Math.abs(dx) > Math.abs(dz);
+      const segIdx = i;
 
-      for (let px = -bay.w * 0.5 + 0.7; px <= bay.w * 0.5 - 0.7; px += 0.65) {
+      // Center & orientation of this segment
+      const cx = (a.x + b.x) * 0.5;
+      const cz = (a.z + b.z) * 0.5;
+      const segYaw = Math.atan2(dx, dz);
+
+      const segGroup = new THREE.Group();
+      segGroup.position.set(cx, 0, cz);
+      segGroup.rotation.y = segYaw;
+
+      // Muddy base floor strip extending slightly past corners for tight miter overlap
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 0.4, 0.16, len + halfW * 2), mudMat);
+      floor.position.y = 0.03;
+      segGroup.add(floor);
+
+      // Continuous duckboard plank walkway
+      const plankStep = 0.62;
+      for (let pz = -len * 0.5 + 0.3; pz <= len * 0.5 - 0.3; pz += plankStep) {
         const plank = new THREE.Mesh(plankGeo, timberMat);
-        plank.position.set(bay.x + px, 0.16, bay.z);
-        plank.rotation.y = Math.PI / 2;
-        root.add(plank);
+        plank.position.set(0, 0.14, pz);
+        segGroup.add(plank);
       }
 
-      // Front (Obelisk-facing) & rear slanted timber revetment walls + earthwork berms
+      // Flanking timber revetment walls, brace posts, fire-step, berms & double-stacked sandbags
+      // In local segGroup space, +Z points from a -> b; for horizontal bays (+X), left (+X local) is -Z (rear) and right (-X local) is +Z (Obelisk front)
       for (const side of [-1, 1]) {
-        const wz = bay.z + side * 2.15;
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(bay.w + 0.6, 1.95, 0.35), timberMat);
-        wall.position.set(bay.x, 0.95, wz);
-        wall.rotation.x = side * 0.16;
-        root.add(wall);
+        const wallLen = len + halfW * 2 + 0.3;
+        const isFrontSide = isHorizontal ? side < 0 : false;
+        const isRearCenterBay = segIdx === 4 && side > 0; // Leave rear gap in center bay (Bay 2) so player walks right in
 
-        const berm = new THREE.Mesh(new THREE.BoxGeometry(bay.w + 1.2, 1.6, 2.2), mudMat);
-        berm.position.set(bay.x, 0.72, wz + side * 1.15);
-        root.add(berm);
-
-        // Timber vertical brace posts along wall
-        const postCount = 5;
-        for (let p = 0; p < postCount; p++) {
-          const tx = bay.x - bay.w * 0.45 + (p / (postCount - 1)) * (bay.w * 0.9);
-          const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.3, 0.18), timberMat);
-          post.position.set(tx, 1.05, wz - side * 0.15);
-          root.add(post);
+        // Trim wall ends slightly at inner corners so they don't block the perpendicular passage
+        const trimStart = i > 0 ? halfW : -0.2;
+        const trimEnd = i < corners.length - 2 ? halfW : -0.2;
+        // On outer corners, extend wall cleanly past to seal the turn
+        let localStart = -len * 0.5;
+        let localEnd = len * 0.5;
+        if (isHorizontal) {
+          // Even index = horizontal bay
+          const prevTurnZ = i > 0 ? corners[i].z - corners[i - 1].z : 0;
+          const nextTurnZ = i < corners.length - 2 ? corners[i + 2].z - corners[i + 1].z : 0;
+          // side = -1 faces +Z world; side = +1 faces -Z world
+          const sideSignZ = side < 0 ? 1 : -1;
+          localStart += prevTurnZ * sideSignZ > 0 ? halfW : -halfW;
+          localEnd += nextTurnZ * sideSignZ < 0 ? -halfW : halfW;
+        } else {
+          // Traverse segment: connect cleanly between the inner corners of adjacent bays
+          localStart -= trimStart * 0.0;
+          localEnd += trimEnd * 0.0;
         }
 
-        // Sandbag parapet crest along the Obelisk-facing (+Z) front wall
-        if (side > 0) {
-          for (let sx = -bay.w * 0.46; sx <= bay.w * 0.46; sx += 1.55) {
-            const bag = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.42, 0.72), sandbagMat);
-            bag.position.set(bay.x + sx, 1.92, wz + 0.18);
-            bag.rotation.y = (Math.sin(sx * 3.1) * 0.08);
-            root.add(bag);
+        const actualLen = isRearCenterBay ? 0 : Math.max(2.0, isHorizontal ? localEnd - localStart : wallLen - halfW * 2);
+        const actualCenterZ = isHorizontal ? (localStart + localEnd) * 0.5 : 0;
+
+        if (!isRearCenterBay) {
+          // Slanted timber revetment retaining wall
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(0.32, wallH, actualLen), timberMat);
+          wall.position.set(side * (halfW + 0.14), wallH * 0.48, actualCenterZ);
+          wall.rotation.z = -side * 0.12;
+          segGroup.add(wall);
+
+          // Earthwork sloped outer berm backing the wall
+          const berm = new THREE.Mesh(new THREE.BoxGeometry(2.3, wallH * 0.82, actualLen + 0.8), mudMat);
+          berm.position.set(side * (halfW + 1.35), wallH * 0.36, actualCenterZ);
+          segGroup.add(berm);
+
+          // Vertical timber brace posts every ~3m
+          const postSpacing = 3.0;
+          for (let pz = actualCenterZ - actualLen * 0.46; pz <= actualCenterZ + actualLen * 0.46; pz += postSpacing) {
+            const post = new THREE.Mesh(postGeo, timberMat);
+            post.position.set(side * (halfW - 0.02), wallH * 0.52, pz);
+            segGroup.add(post);
           }
-        }
 
-        // Leave central access gap on rear wall so you can walk straight in from the spur road
-        if (!(side < 0 && bIdx === 2)) {
-          const cw = toWorld(bay.x, wz + side * 0.9);
-          collisions?.addBox(cw.x, cw.z, bay.w, 1.8, this.yaw, this.groundY + 2.2);
+          // Low wooden fire-step bench + double-stacked staggered sandbags on the Obelisk-facing wall
+          if (isFrontSide) {
+            const fireStep = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.55, actualLen - 0.4), timberMat);
+            fireStep.position.set(side * (halfW - 0.42), 0.28, actualCenterZ);
+            segGroup.add(fireStep);
+
+            for (let row = 0; row < 2; row++) {
+              const rowOffset = row * 0.58;
+              for (let bz = actualCenterZ - actualLen * 0.48 + rowOffset; bz <= actualCenterZ + actualLen * 0.48; bz += 1.22) {
+                const bag = new THREE.Mesh(bagGeo, sandbagMat);
+                bag.position.set(
+                  side * (halfW + 0.42 + row * 0.06),
+                  wallH + 0.08 + row * 0.32,
+                  bz
+                );
+                bag.rotation.y = Math.PI / 2 + Math.sin(bz * 2.7 + row) * 0.06;
+                segGroup.add(bag);
+              }
+            }
+          }
+
+          // Register solid collider matching the wall segment
+          const wxLocal = side * (halfW + 0.9);
+          const wzLocal = actualCenterZ;
+          const localWorldX = cx + wxLocal * Math.cos(segYaw) + wzLocal * Math.sin(segYaw);
+          const localWorldZ = cz - wxLocal * Math.sin(segYaw) + wzLocal * Math.cos(segYaw);
+          const cw = toWorld(localWorldX, localWorldZ);
+          collisions?.addBox(cw.x, cw.z, 1.8, actualLen, this.yaw + segYaw, this.groundY + wallH + 0.3);
         }
       }
 
-      // Recessed timber dugout doorway tucked into the center-left bay rear wall
-      if (bIdx === 1) {
-        const dugout = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.4, 2.2), timberMat);
-        dugout.position.set(bay.x, 1.1, bay.z - 2.9);
-        root.add(dugout);
+      // Recessed timber dugout doorway tucked into the rear wall of Bay 1 (segIdx === 2)
+      if (segIdx === 2) {
+        const dugout = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.45, 4.4), timberMat);
+        dugout.position.set(halfW + 1.45, 1.15, 0);
+        segGroup.add(dugout);
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.1, 2.0), mudMat);
+        frame.position.set(halfW + 0.28, 1.0, 0);
+        segGroup.add(frame);
       }
+
+      root.add(segGroup);
     }
   }
 
