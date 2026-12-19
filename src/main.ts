@@ -129,6 +129,15 @@ const hud = new WorldHud(hudRoot, params, {
     camera.position.set(tx, poi.groundY + 4.0, tz);
     controls.lookAt(poi.center.x, poi.groundY + 24, poi.center.z);
   },
+  onTeleportBattleLine: () => {
+    const poi = sampler.battleLine;
+    if (!poi) return;
+    // Frame the rear artillery, trench line, wire, stalled tanks, and distant Obelisk straight ahead
+    const tx = poi.center.x - poi.obeliskDir.x * 42;
+    const tz = poi.center.z - poi.obeliskDir.z * 42;
+    camera.position.set(tx, poi.groundY + 5.5, tz);
+    controls.lookAt(layout.obeliskPos.x, poi.groundY + 26, layout.obeliskPos.z);
+  },
   onTogglePointerLock: () => {
     controls.requestPointerLock();
   },
@@ -186,6 +195,7 @@ function animate(now: number): void {
   setDressing.update(dt, elapsed);
   sampler.megaStatues?.update(dt, elapsed);
   sampler.radarArray?.update(elapsed);
+  sampler.battleLine?.update(elapsed);
   const activeChunks = chunkManager.update(camera.position, params);
 
   const distFromCenter = Math.hypot(camera.position.x, camera.position.z);

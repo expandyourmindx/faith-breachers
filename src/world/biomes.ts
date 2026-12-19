@@ -1,6 +1,7 @@
 import { BiomeId, BiomeWeights, TerrainSample, WorldParams } from './types';
 import { Simplex2D, hashSeed, hash2D, lerp, smoothstep } from './noise';
 import { ObeliskPathLayout } from './obeliskPath';
+import { BattleLinePOI } from './pois/battleLine';
 import { MegaStatuesPOI } from './pois/megaStatues';
 import { PoiAllocator } from './pois/poiAllocator';
 import { RadarArrayPOI } from './pois/radarArray';
@@ -18,6 +19,7 @@ export class WorldSampler {
   public layout: ObeliskPathLayout | null = null;
   public megaStatues: MegaStatuesPOI | null = null;
   public radarArray: RadarArrayPOI | null = null;
+  public battleLine: BattleLinePOI | null = null;
   private pads: TerrainPad[] = [];
   private elevationNoise: Simplex2D;
   private detailNoise: Simplex2D;
@@ -164,6 +166,17 @@ export class WorldSampler {
       height: this.radarArray.groundY,
     });
 
+    // Place Hero POI #3: Defeated WWI Battle Line facing the Obelisk
+    const battleSlot = poiAllocator.claimSlot(50, 210, 180, 120, 220);
+    this.battleLine = new BattleLinePOI(battleSlot, this.layout.obeliskPos);
+    this.addPad({
+      x: this.battleLine.center.x,
+      z: this.battleLine.center.z,
+      innerRadius: 48.0,
+      outerRadius: 76.0,
+      height: this.battleLine.groundY,
+    });
+
     this.layout.computeBridges((x, z, p) => this.sample(x, z, p, true).height, params);
     return this.layout;
   }
@@ -173,12 +186,14 @@ export class WorldSampler {
     const pathInfo = applyLayout && this.layout ? this.layout.getPathInfo(x, z) : null;
     const spurFactor = applyLayout && this.megaStatues ? this.megaStatues.getSpurPathFactor(x, z) : 0;
     const radarSpur = applyLayout && this.radarArray ? this.radarArray.getSpurPathFactor(x, z) : 0;
-    const pathFactor = Math.max(pathInfo ? pathInfo.pathFactor : 0, spurFactor, radarSpur);
+    const battleSpur = applyLayout && this.battleLine ? this.battleLine.getSpurPathFactor(x, z) : 0;
+    const pathFactor = Math.max(pathInfo ? pathInfo.pathFactor : 0, spurFactor, radarSpur, battleSpur);
     const arenaFactor = applyLayout && this.layout ? this.layout.getArenaFactor(x, z) : 0;
     const poiClear =
       applyLayout &&
       ((this.megaStatues && this.megaStatues.isInside(x, z, 10)) ||
-        (this.radarArray && this.radarArray.isInside(x, z, 10)))
+        (this.radarArray && this.radarArray.isInside(x, z, 10)) ||
+        (this.battleLine && this.battleLine.isInside(x, z, 12)))
         ? 1.0
         : 0;
     const pathClearWide = applyLayout && pathInfo ? 1.0 - smoothstep(6.0, 16.0, pathInfo.dist) : 0;

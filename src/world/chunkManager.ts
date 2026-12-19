@@ -42,6 +42,7 @@ export class ChunkManager {
   private obeliskGroup: THREE.Group | null = null;
   private megaStatuesGroup: THREE.Group | null = null;
   private radarArrayGroup: THREE.Group | null = null;
+  private battleLineGroup: THREE.Group | null = null;
   private built = false;
 
   constructor(
@@ -102,6 +103,11 @@ export class ChunkManager {
       this.radarArrayGroup = null;
     }
 
+    if (this.battleLineGroup) {
+      this.scene.remove(this.battleLineGroup);
+      this.battleLineGroup = null;
+    }
+
     this.collisions.clear();
   }
 
@@ -150,6 +156,11 @@ export class ChunkManager {
     if (this.sampler.radarArray) {
       this.radarArrayGroup = this.sampler.radarArray.buildGroup(this.assets, this.collisions);
       this.scene.add(this.radarArrayGroup);
+    }
+
+    if (this.sampler.battleLine) {
+      this.battleLineGroup = this.sampler.battleLine.buildGroup(this.assets, this.collisions);
+      this.scene.add(this.battleLineGroup);
     }
 
     return this.chunks.size;
@@ -388,6 +399,7 @@ export class ChunkManager {
   private isNearObeliskOrSpawn(x: number, z: number): boolean {
     if (this.sampler.megaStatues?.isInside(x, z, 6)) return true;
     if (this.sampler.radarArray?.isInside(x, z, 8)) return true;
+    if (this.sampler.battleLine?.isInside(x, z, 8)) return true;
     const layout = this.sampler.layout;
     if (!layout) return false;
     const dObs = Math.hypot(x - layout.obeliskPos.x, z - layout.obeliskPos.z);
@@ -424,6 +436,7 @@ export class ChunkManager {
         const wz = (gz + 0.2 + rz * 0.6) * LANDMARK_CELL;
         if (this.sampler.megaStatues?.isInside(wx, wz, 20)) continue;
         if (this.sampler.radarArray?.isInside(wx, wz, 22)) continue;
+        if (this.sampler.battleLine?.isInside(wx, wz, 24)) continue;
         if (this.sampler.layout) {
           const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
           if (dObs < 60) continue;
@@ -466,9 +479,10 @@ export class ChunkManager {
     const rz = hash2D(gx - 29, gz + 19, seed + 779);
     const wx = (gx + 0.2 + rx * 0.6) * LANDMARK_CELL;
     const wz = (gz + 0.2 + rz * 0.6) * LANDMARK_CELL;
-    // Do not spawn secondary ruins inside the obelisk arena, across the walkable path, sightline, Mega Statues, or Radar Array
+    // Do not spawn secondary ruins inside the obelisk arena, across the walkable path, sightline, or Hero POIs
     if (this.sampler.megaStatues?.isInside(wx, wz, 20)) return null;
     if (this.sampler.radarArray?.isInside(wx, wz, 22)) return null;
+    if (this.sampler.battleLine?.isInside(wx, wz, 24)) return null;
     if (this.sampler.layout) {
       const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
       if (dObs < 60) return null;

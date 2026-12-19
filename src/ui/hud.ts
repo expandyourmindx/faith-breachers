@@ -7,6 +7,7 @@ export interface HudCallbacks {
   onTeleportBiome: (biome: BiomeId) => void;
   onTeleportMegaStatues: () => void;
   onTeleportRadarArray: () => void;
+  onTeleportBattleLine: () => void;
   onTogglePointerLock: () => void;
 }
 
@@ -104,6 +105,7 @@ export class WorldHud {
               </div>
               <button id="btn-mega-statues" class="btn" type="button">POI: Mega Statues</button>
               <button id="btn-radar-array" class="btn" type="button">POI: Radar Array</button>
+              <button id="btn-battle-line" class="btn" type="button">POI: Battle Line</button>
             </div>
           </div>
         </div>
@@ -203,6 +205,9 @@ export class WorldHud {
 
     const radarBtn = container.querySelector('#btn-radar-array') as HTMLButtonElement;
     radarBtn.addEventListener('click', () => callbacks.onTeleportRadarArray());
+
+    const battleBtn = container.querySelector('#btn-battle-line') as HTMLButtonElement;
+    battleBtn.addEventListener('click', () => callbacks.onTeleportBattleLine());
   }
 
   private bindRebuildSlider(
