@@ -120,6 +120,15 @@ const hud = new WorldHud(hudRoot, params, {
     camera.position.set(tx, poi.groundY + 3.0, tz);
     controls.lookAt(poi.center.x, poi.groundY + 22, poi.center.z);
   },
+  onTeleportRadarArray: () => {
+    const poi = sampler.radarArray;
+    if (!poi) return;
+    // Frame all 3 colossal radar dishes looming against the sky
+    const tx = poi.center.x + poi.forward.x * 58;
+    const tz = poi.center.z + poi.forward.z * 58;
+    camera.position.set(tx, poi.groundY + 4.0, tz);
+    controls.lookAt(poi.center.x, poi.groundY + 24, poi.center.z);
+  },
   onTogglePointerLock: () => {
     controls.requestPointerLock();
   },
@@ -176,6 +185,7 @@ function animate(now: number): void {
   distantArtillery.update(dt, camera.position);
   setDressing.update(dt, elapsed);
   sampler.megaStatues?.update(dt, elapsed);
+  sampler.radarArray?.update(elapsed);
   const activeChunks = chunkManager.update(camera.position, params);
 
   const distFromCenter = Math.hypot(camera.position.x, camera.position.z);

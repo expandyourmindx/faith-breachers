@@ -2,6 +2,7 @@ import { BiomeId, BiomeWeights, TerrainSample, WorldParams } from './types';
 import { Simplex2D, hashSeed, hash2D, lerp, smoothstep } from './noise';
 import { ObeliskPathLayout } from './obeliskPath';
 import { MegaStatuesPOI } from './pois/megaStatues';
+import { RadarArrayPOI } from './pois/radarArray';
 
 export interface TerrainPad {
   x: number;
@@ -15,6 +16,7 @@ export class WorldSampler {
   public readonly seedNum: number;
   public layout: ObeliskPathLayout | null = null;
   public megaStatues: MegaStatuesPOI | null = null;
+  public radarArray: RadarArrayPOI | null = null;
   private pads: TerrainPad[] = [];
   private elevationNoise: Simplex2D;
   private detailNoise: Simplex2D;
@@ -146,6 +148,22 @@ export class WorldSampler {
       height: this.megaStatues.groundY,
     });
 
+    // Place the second hero POI: Radar Dish Array (widely separated from Mega Statues & Obelisk)
+    this.radarArray = new RadarArrayPOI(
+      this.layout,
+      this.megaStatues,
+      (x, z, p) => this.sample(x, z, p, false),
+      params,
+      this.seedNum
+    );
+    this.addPad({
+      x: this.radarArray.center.x,
+      z: this.radarArray.center.z,
+      innerRadius: 42.0,
+      outerRadius: 68.0,
+      height: this.radarArray.groundY,
+    });
+
     this.layout.computeBridges((x, z, p) => this.sample(x, z, p, true).height, params);
     return this.layout;
   }
@@ -154,9 +172,15 @@ export class WorldSampler {
     const biomes = this.getBiomes(x, z);
     const pathInfo = applyLayout && this.layout ? this.layout.getPathInfo(x, z) : null;
     const spurFactor = applyLayout && this.megaStatues ? this.megaStatues.getSpurPathFactor(x, z) : 0;
-    const pathFactor = Math.max(pathInfo ? pathInfo.pathFactor : 0, spurFactor);
+    const radarSpur = applyLayout && this.radarArray ? this.radarArray.getSpurPathFactor(x, z) : 0;
+    const pathFactor = Math.max(pathInfo ? pathInfo.pathFactor : 0, spurFactor, radarSpur);
     const arenaFactor = applyLayout && this.layout ? this.layout.getArenaFactor(x, z) : 0;
-    const poiClear = applyLayout && this.megaStatues && this.megaStatues.isInside(x, z, 10) ? 1.0 : 0;
+    const poiClear =
+      applyLayout &&
+      ((this.megaStatues && this.megaStatues.isInside(x, z, 10)) ||
+        (this.radarArray && this.radarArray.isInside(x, z, 10)))
+        ? 1.0
+        : 0;
     const pathClearWide = applyLayout && pathInfo ? 1.0 - smoothstep(6.0, 16.0, pathInfo.dist) : 0;
     const clearFactor = Math.max(pathFactor, arenaFactor, poiClear);
     const trenchClear = Math.max(arenaFactor, pathClearWide, poiClear);
