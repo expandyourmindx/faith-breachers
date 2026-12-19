@@ -4,6 +4,7 @@ import { ObeliskPathLayout } from './obeliskPath';
 import { BattleLinePOI } from './pois/battleLine';
 import { BombedTemplePOI } from './pois/bombedTemple';
 import { CrashedAirshipPOI } from './pois/crashedAirship';
+import { HangingTreePOI } from './pois/hangingTree';
 import { MegaStatuesPOI } from './pois/megaStatues';
 import { PoiAllocator } from './pois/poiAllocator';
 import { RadarArrayPOI } from './pois/radarArray';
@@ -24,6 +25,7 @@ export class WorldSampler {
   public battleLine: BattleLinePOI | null = null;
   public crashedAirship: CrashedAirshipPOI | null = null;
   public bombedTemple: BombedTemplePOI | null = null;
+  public hangingTree: HangingTreePOI | null = null;
   private pads: TerrainPad[] = [];
   private elevationNoise: Simplex2D;
   private detailNoise: Simplex2D;
@@ -203,6 +205,17 @@ export class WorldSampler {
       height: this.bombedTemple.groundY,
     });
 
+    // Place Hero POI #6: The Hanging Tree & Impaled Field
+    const hangingSlot = poiAllocator.claimSlot(38, 195, 175, 110, 195);
+    this.hangingTree = new HangingTreePOI(hangingSlot);
+    this.addPad({
+      x: this.hangingTree.center.x,
+      z: this.hangingTree.center.z,
+      innerRadius: 34.0,
+      outerRadius: 58.0,
+      height: this.hangingTree.groundY,
+    });
+
     this.layout.computeBridges((x, z, p) => this.sample(x, z, p, true).height, params);
     return this.layout;
   }
@@ -215,13 +228,15 @@ export class WorldSampler {
     const battleSpur = applyLayout && this.battleLine ? this.battleLine.getSpurPathFactor(x, z) : 0;
     const airshipSpur = applyLayout && this.crashedAirship ? this.crashedAirship.getSpurPathFactor(x, z) : 0;
     const templeSpur = applyLayout && this.bombedTemple ? this.bombedTemple.getSpurPathFactor(x, z) : 0;
+    const treeSpur = applyLayout && this.hangingTree ? this.hangingTree.getSpurPathFactor(x, z) : 0;
     const pathFactor = Math.max(
       pathInfo ? pathInfo.pathFactor : 0,
       spurFactor,
       radarSpur,
       battleSpur,
       airshipSpur,
-      templeSpur
+      templeSpur,
+      treeSpur
     );
     const arenaFactor = applyLayout && this.layout ? this.layout.getArenaFactor(x, z) : 0;
     const poiClear =
@@ -230,7 +245,8 @@ export class WorldSampler {
         (this.radarArray && this.radarArray.isInside(x, z, 10)) ||
         (this.battleLine && this.battleLine.isInside(x, z, 12)) ||
         (this.crashedAirship && this.crashedAirship.isInside(x, z, 10)) ||
-        (this.bombedTemple && this.bombedTemple.isInside(x, z, 10)))
+        (this.bombedTemple && this.bombedTemple.isInside(x, z, 10)) ||
+        (this.hangingTree && this.hangingTree.isInside(x, z, 10)))
         ? 1.0
         : 0;
     const pathClearWide = applyLayout && pathInfo ? 1.0 - smoothstep(6.0, 16.0, pathInfo.dist) : 0;

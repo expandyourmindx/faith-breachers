@@ -10,6 +10,7 @@ export interface HudCallbacks {
   onTeleportBattleLine: () => void;
   onTeleportCrashedAirship: () => void;
   onTeleportBombedTemple: () => void;
+  onTeleportHangingTree: () => void;
   onTogglePointerLock: () => void;
 }
 
@@ -110,6 +111,7 @@ export class WorldHud {
               <button id="btn-battle-line" class="btn" type="button">POI: Battle Line</button>
               <button id="btn-crashed-airship" class="btn" type="button">POI: Crashed Airship</button>
               <button id="btn-bombed-temple" class="btn" type="button">POI: Bombed Temple</button>
+              <button id="btn-hanging-tree" class="btn" type="button">POI: Hanging Tree</button>
             </div>
           </div>
         </div>
@@ -218,6 +220,9 @@ export class WorldHud {
 
     const templeBtn = container.querySelector('#btn-bombed-temple') as HTMLButtonElement;
     templeBtn.addEventListener('click', () => callbacks.onTeleportBombedTemple());
+
+    const treeBtn = container.querySelector('#btn-hanging-tree') as HTMLButtonElement;
+    treeBtn.addEventListener('click', () => callbacks.onTeleportHangingTree());
   }
 
   private bindRebuildSlider(

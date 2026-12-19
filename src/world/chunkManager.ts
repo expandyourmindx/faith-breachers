@@ -45,6 +45,7 @@ export class ChunkManager {
   private battleLineGroup: THREE.Group | null = null;
   private crashedAirshipGroup: THREE.Group | null = null;
   private bombedTempleGroup: THREE.Group | null = null;
+  private hangingTreeGroup: THREE.Group | null = null;
   private built = false;
 
   constructor(
@@ -120,6 +121,11 @@ export class ChunkManager {
       this.bombedTempleGroup = null;
     }
 
+    if (this.hangingTreeGroup) {
+      this.scene.remove(this.hangingTreeGroup);
+      this.hangingTreeGroup = null;
+    }
+
     this.collisions.clear();
   }
 
@@ -183,6 +189,15 @@ export class ChunkManager {
     if (this.sampler.bombedTemple) {
       this.bombedTempleGroup = this.sampler.bombedTemple.buildGroup(this.assets, this.collisions);
       this.scene.add(this.bombedTempleGroup);
+    }
+
+    if (this.sampler.hangingTree) {
+      this.hangingTreeGroup = this.sampler.hangingTree.buildGroup(
+        this.assets,
+        this.sampler.seedNum,
+        this.collisions
+      );
+      this.scene.add(this.hangingTreeGroup);
     }
 
     return this.chunks.size;
@@ -424,6 +439,7 @@ export class ChunkManager {
     if (this.sampler.battleLine?.isInside(x, z, 8)) return true;
     if (this.sampler.crashedAirship?.isInside(x, z, 8)) return true;
     if (this.sampler.bombedTemple?.isInside(x, z, 8)) return true;
+    if (this.sampler.hangingTree?.isInside(x, z, 8)) return true;
     const layout = this.sampler.layout;
     if (!layout) return false;
     const dObs = Math.hypot(x - layout.obeliskPos.x, z - layout.obeliskPos.z);
@@ -463,6 +479,7 @@ export class ChunkManager {
         if (this.sampler.battleLine?.isInside(wx, wz, 24)) continue;
         if (this.sampler.crashedAirship?.isInside(wx, wz, 22)) continue;
         if (this.sampler.bombedTemple?.isInside(wx, wz, 22)) continue;
+        if (this.sampler.hangingTree?.isInside(wx, wz, 22)) continue;
         if (this.sampler.layout) {
           const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
           if (dObs < 60) continue;
@@ -511,6 +528,7 @@ export class ChunkManager {
     if (this.sampler.battleLine?.isInside(wx, wz, 24)) return null;
     if (this.sampler.crashedAirship?.isInside(wx, wz, 22)) return null;
     if (this.sampler.bombedTemple?.isInside(wx, wz, 22)) return null;
+    if (this.sampler.hangingTree?.isInside(wx, wz, 22)) return null;
     if (this.sampler.layout) {
       const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
       if (dObs < 60) return null;
