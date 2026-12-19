@@ -121,9 +121,9 @@ export class ObeliskPathLayout {
       new THREE.Vector3(this.spawnPos.x, 0, this.spawnPos.z),
     ];
 
-    // Stop the valley road at the foot of the Obelisk hill (radius = 58m)
-    const hillFootR = 58;
-    const valleyEndDist = Math.max(40, chordLen - hillFootR);
+    // Stop the valley road at the foot of the Obelisk hill (radius = 90m)
+    const hillFootR = 90;
+    const valleyEndDist = Math.max(60, chordLen - hillFootR);
     for (const def of controlDefs) {
       const baseX = this.spawnPos.x + chordDirX * (valleyEndDist * def.t);
       const baseZ = this.spawnPos.z + chordDirZ * (valleyEndDist * def.t);
@@ -152,7 +152,7 @@ export class ObeliskPathLayout {
     for (let s = 0; s <= spiralSteps; s++) {
       const u = s / spiralSteps;
       const ang = approachAngle + spiralDir * spiralSweep * u;
-      const rad = hillFootR * (1 - u) + 25.0 * u; // 58m foot -> 25m plateau rim
+      const rad = hillFootR * (1 - u) + 41.0 * u; // 90m foot -> 41m plateau rim
       let sx = this.obeliskPos.x + Math.cos(ang) * rad;
       let sz = this.obeliskPos.z + Math.sin(ang) * rad;
       // Keep spiral safely inside the mustard gas boundary
@@ -260,8 +260,8 @@ export class ObeliskPathLayout {
 
   public getArenaFactor(x: number, z: number): number {
     const d = Math.hypot(x - this.obeliskPos.x, z - this.obeliskPos.z);
-    if (d > 34) return 0;
-    return 1.0 - smoothstep(22.0, 34.0, d);
+    if (d > 54) return 0;
+    return 1.0 - smoothstep(38.0, 54.0, d);
   }
 
   /**
@@ -420,7 +420,7 @@ export class ObeliskPathLayout {
   ): THREE.Group {
     const group = new THREE.Group();
 
-    // --- 1. MASSIVE OBELISK (74m tall, dwarfing the 2.2m player) ---
+    // --- 1. COLOSSAL OBELISK (~195m tall, dominating the entire skyline & horizon!) ---
     const obGroup = new THREE.Group();
     obGroup.position.set(this.obeliskPos.x, obeliskGroundY, this.obeliskPos.z);
     // Face the obelisk entrance directly toward the incoming curve tangent
@@ -428,93 +428,93 @@ export class ObeliskPathLayout {
     const faceAngle = Math.atan2(-endSample.dirX, -endSample.dirZ);
     obGroup.rotation.y = faceAngle;
 
-    // Stepped monumental plinth
-    const plinth1 = new THREE.Mesh(new THREE.BoxGeometry(18, 3.2, 18), assets.stoneMat);
-    plinth1.position.y = 1.0;
+    // Monumental stepped plinth (wide solid stone base)
+    const plinth1 = new THREE.Mesh(new THREE.BoxGeometry(36, 6.2, 36), assets.stoneMat);
+    plinth1.position.y = 2.0;
     obGroup.add(plinth1);
 
     // Solid collider for the Obelisk plinth & colossal shaft
-    collisions?.addBox(this.obeliskPos.x, this.obeliskPos.z, 18.0, 18.0, faceAngle, obeliskGroundY + 75);
+    collisions?.addBox(this.obeliskPos.x, this.obeliskPos.z, 36.0, 36.0, faceAngle, obeliskGroundY + 200);
 
-    const plinth2 = new THREE.Mesh(new THREE.BoxGeometry(14, 3.5, 14), assets.stoneMat);
-    plinth2.position.y = 4.2;
+    const plinth2 = new THREE.Mesh(new THREE.BoxGeometry(28, 7.0, 28), assets.stoneMat);
+    plinth2.position.y = 8.4;
     obGroup.add(plinth2);
 
-    // Colossal tapered shaft (62m tall)
+    // Colossal tapered shaft (164m tall, ~28m wide at base)
     const shaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.2, 5.8, 62, 4, 1),
+      new THREE.CylinderGeometry(8.2, 15.2, 164, 4, 1),
       assets.stoneMat
     );
     shaft.rotation.y = Math.PI / 4;
-    shaft.position.y = 36;
+    shaft.position.y = 92;
     obGroup.add(shaft);
 
-    // Pyramidion apex (8m tall)
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(4.5, 9.5, 4), assets.stoneMat);
+    // Pyramidion apex (26m tall, reaching ~198m above plateau!)
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(11.6, 26, 4), assets.stoneMat);
     cap.rotation.y = Math.PI / 4;
-    cap.position.y = 71.7;
+    cap.position.y = 187;
     obGroup.add(cap);
 
-    // Glowing crimson core slit facing the approach path
-    const slit = new THREE.Mesh(new THREE.BoxGeometry(1.1, 38, 0.6), assets.glowCoreMat);
-    slit.position.set(0, 32, 4.3);
+    // Towering glowing crimson core slit facing the approach path
+    const slit = new THREE.Mesh(new THREE.BoxGeometry(2.4, 98, 1.0), assets.glowCoreMat);
+    slit.position.set(0, 82, 10.6);
     obGroup.add(slit);
 
     // Monumental dark entrance portal at the base
-    const portalGlow = new THREE.Mesh(new THREE.BoxGeometry(2.6, 5.2, 0.8), assets.glowCoreMat);
-    portalGlow.position.set(0, 8.2, 4.9);
+    const portalGlow = new THREE.Mesh(new THREE.BoxGeometry(4.8, 10.2, 1.2), assets.glowCoreMat);
+    portalGlow.position.set(0, 14.5, 13.8);
     obGroup.add(portalGlow);
 
-    // --- FINAL-STAND HOLDOUT BASTION (open arena for training enemies + cover walls) ---
-    // Low circular stone dais / courtyard apron with deep foundation skirt anchored into the plateau
+    // --- FINAL-STAND HOLDOUT BASTION (wide open arena for training enemies + cover walls) ---
+    // Wide circular stone dais / courtyard apron with deep foundation skirt anchored into the plateau
     const apron = new THREE.Mesh(
-      new THREE.CylinderGeometry(20.5, 22.8, 6.0, 24),
+      new THREE.CylinderGeometry(36.0, 40.0, 10.0, 28),
       assets.stoneMat
     );
-    apron.position.y = -2.65; // Top sits at +0.35m, skirt extends 5.65m underground
+    apron.position.y = -4.65; // Top sits at +0.35m, skirt extends 9.65m underground
     obGroup.add(apron);
 
     // Broken parapet cover walls around the outer rim with wide open lanes for kiting
     // Skip index 0 (facing +Z, the approach path) so the grand entrance stays open
     const wallCount = 8;
-    const wallRadius = 19.2;
+    const wallRadius = 33.8;
     for (let i = 1; i < wallCount; i++) {
       const ang = (i / wallCount) * Math.PI * 2;
       const wx = Math.sin(ang) * wallRadius;
       const wz = Math.cos(ang) * wallRadius;
 
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(6.8, 2.2, 1.3), assets.stoneMat);
-      wall.position.set(wx, 1.15, wz);
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(10.5, 2.6, 1.6), assets.stoneMat);
+      wall.position.set(wx, 1.35, wz);
       wall.rotation.y = ang;
       obGroup.add(wall);
 
       // Register world-space collider for each bastion cover wall
       const wallWorldX = this.obeliskPos.x + wx * Math.cos(faceAngle) + wz * Math.sin(faceAngle);
       const wallWorldZ = this.obeliskPos.z - wx * Math.sin(faceAngle) + wz * Math.cos(faceAngle);
-      collisions?.addBox(wallWorldX, wallWorldZ, 6.8, 1.3, faceAngle + ang, obeliskGroundY + 2.6);
+      collisions?.addBox(wallWorldX, wallWorldZ, 10.5, 1.6, faceAngle + ang, obeliskGroundY + 2.8);
 
       // Corner bastion pillar on each cover wall for silhouette & tight cover
-      const px = wx + Math.cos(ang) * 3.2;
-      const pz = wz - Math.sin(ang) * 3.2;
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.8, 4.4, 1.8), assets.stoneMat);
-      pillar.position.set(px, 2.2, pz);
+      const px = wx + Math.cos(ang) * 5.0;
+      const pz = wz - Math.sin(ang) * 5.0;
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(2.6, 5.8, 2.6), assets.stoneMat);
+      pillar.position.set(px, 2.9, pz);
       pillar.rotation.y = ang;
       obGroup.add(pillar);
 
       const pilWorldX = this.obeliskPos.x + px * Math.cos(faceAngle) + pz * Math.sin(faceAngle);
       const pilWorldZ = this.obeliskPos.z - px * Math.sin(faceAngle) + pz * Math.cos(faceAngle);
-      collisions?.addBox(pilWorldX, pilWorldZ, 1.8, 1.8, faceAngle + ang, obeliskGroundY + 4.5);
+      collisions?.addBox(pilWorldX, pilWorldZ, 2.6, 2.6, faceAngle + ang, obeliskGroundY + 5.9);
     }
 
     // Flanking inner barricade columns framing the holdout position at the plinth
-    for (const side of [-10.5, 10.5]) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(2.4, 7.5, 2.4), assets.stoneMat);
-      col.position.set(side, 3.7, 7.2);
+    for (const side of [-19.5, 19.5]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(3.4, 11.5, 3.4), assets.stoneMat);
+      col.position.set(side, 5.7, 15.5);
       obGroup.add(col);
 
-      const colWorldX = this.obeliskPos.x + side * Math.cos(faceAngle) + 7.2 * Math.sin(faceAngle);
-      const colWorldZ = this.obeliskPos.z - side * Math.sin(faceAngle) + 7.2 * Math.cos(faceAngle);
-      collisions?.addBox(colWorldX, colWorldZ, 2.4, 2.4, faceAngle, obeliskGroundY + 7.6);
+      const colWorldX = this.obeliskPos.x + side * Math.cos(faceAngle) + 15.5 * Math.sin(faceAngle);
+      const colWorldZ = this.obeliskPos.z - side * Math.sin(faceAngle) + 15.5 * Math.cos(faceAngle);
+      collisions?.addBox(colWorldX, colWorldZ, 3.4, 3.4, faceAngle, obeliskGroundY + 11.6);
     }
 
     // --- SOLE SKY-PIERCING PILLAR OF LIGHT (soft vertical-fade shader, no hard bottom rim) ---
@@ -559,10 +559,10 @@ export class ObeliskPathLayout {
       },
     });
     const beamCore = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.1, 2.0, 460, 16, 1, true),
+      new THREE.CylinderGeometry(2.0, 3.8, 720, 16, 1, true),
       beamCoreMat
     );
-    beamCore.position.y = 296;
+    beamCore.position.y = 548;
     obGroup.add(beamCore);
 
     const beamHaloMat = new THREE.ShaderMaterial({
@@ -578,10 +578,10 @@ export class ObeliskPathLayout {
       },
     });
     const beamHalo = new THREE.Mesh(
-      new THREE.CylinderGeometry(16.0, 4.2, 480, 20, 1, true),
+      new THREE.CylinderGeometry(26.0, 8.2, 740, 20, 1, true),
       beamHaloMat
     );
-    beamHalo.position.y = 304;
+    beamHalo.position.y = 556;
     obGroup.add(beamHalo);
 
     // Wide upper flare blooming into the storm clouds
@@ -593,14 +593,14 @@ export class ObeliskPathLayout {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const skyFlare = new THREE.Mesh(new THREE.SphereGeometry(72, 16, 12), skyFlareMat);
+    const skyFlare = new THREE.Mesh(new THREE.SphereGeometry(115, 16, 12), skyFlareMat);
     skyFlare.scale.set(1.3, 0.32, 1.3);
-    skyFlare.position.y = 290;
+    skyFlare.position.y = 490;
     obGroup.add(skyFlare);
 
     // Local warm light illuminating the obelisk holdout arena
-    const obLight = new THREE.PointLight(new THREE.Color('#ff6a33'), 4.5, 95, 1.3);
-    obLight.position.set(0, 18, 6);
+    const obLight = new THREE.PointLight(new THREE.Color('#ff6a33'), 5.5, 140, 1.25);
+    obLight.position.set(0, 30, 18);
     obGroup.add(obLight);
 
     group.add(obGroup);

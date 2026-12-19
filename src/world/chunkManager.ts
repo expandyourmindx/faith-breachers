@@ -391,7 +391,7 @@ export class ChunkManager {
     const layout = this.sampler.layout;
     if (!layout) return false;
     const dObs = Math.hypot(x - layout.obeliskPos.x, z - layout.obeliskPos.z);
-    if (dObs < 34) return true;
+    if (dObs < 54) return true;
     const dSpawn = Math.hypot(x - layout.spawnPos.x, z - layout.spawnPos.z);
     if (dSpawn < 14) return true;
     return layout.isInSpawnSightline(x, z);

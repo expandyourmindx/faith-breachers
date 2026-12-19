@@ -76,7 +76,7 @@ function spawnPlayerWithObeliskSightline(): void {
   const obSample = sampler.sample(ob.x, ob.z, params);
   const startY = Math.max(spSample.height, params.waterLevel) + 3.2;
   camera.position.set(sp.x, startY, sp.z);
-  controls.lookAt(ob.x, obSample.height + 24, ob.z);
+  controls.lookAt(ob.x, obSample.height + 68, ob.z);
 }
 
 spawnPlayerWithObeliskSightline();
@@ -174,7 +174,7 @@ function animate(now: number): void {
   controls.update(dt, sampler, params, chunkManager.collisions);
   atmosphere.setBeaconTarget(
     layout.obeliskPos.x,
-    220,
+    360,
     layout.obeliskPos.z,
     camera.position
   );

@@ -481,9 +481,9 @@ export class SetDressingSystem {
 
     const flocks = [
       {
-        center: new THREE.Vector3(layout.obeliskPos.x, obsY + 56, layout.obeliskPos.z),
-        radius: 26,
-        count: 11,
+        center: new THREE.Vector3(layout.obeliskPos.x, obsY + 135, layout.obeliskPos.z),
+        radius: 48,
+        count: 14,
       },
       {
         center: new THREE.Vector3(

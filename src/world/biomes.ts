@@ -92,14 +92,14 @@ export class WorldSampler {
     this.clearPads();
     this.layout = new ObeliskPathLayout((x, z, p) => this.sample(x, z, p, false), params);
 
-    // Flatten a wide, elevated final-stand plateau around the Obelisk
+    // Flatten a wide, elevated final-stand plateau around the colossal Obelisk
     const obsBase = this.sample(this.layout.obeliskPos.x, this.layout.obeliskPos.z, params, false);
-    const obsPadHeight = obsBase.height + 6.5;
+    const obsPadHeight = obsBase.height + 16.0;
     this.addPad({
       x: this.layout.obeliskPos.x,
       z: this.layout.obeliskPos.z,
-      innerRadius: 24.5,
-      outerRadius: 56.0,
+      innerRadius: 40.0,
+      outerRadius: 90.0,
       height: obsPadHeight,
     });
 
