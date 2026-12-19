@@ -43,9 +43,9 @@ export class WorldSampler {
     const wz = z + this.warpNoise.fbm(x * 0.004 + 19.3, z * 0.004 - 7.1, 2) * 45;
 
     // Two macro axes: desolation/ash vs tundra, and jagged/war-torn vs flat
-    // Scaled for the ~420m playable battlefield so each biome feels expansive
-    const a = this.biomeNoiseA.fbm(wx * 0.0052, wz * 0.0052, 3); // -1..1
-    const b = this.biomeNoiseB.fbm(wx * 0.0052 + 41.7, wz * 0.0052 - 23.5, 3); // -1..1
+    // Scaled for the ~640m playable battlefield so each biome & POI has room to breathe
+    const a = this.biomeNoiseA.fbm(wx * 0.0038, wz * 0.0038, 3); // -1..1
+    const b = this.biomeNoiseB.fbm(wx * 0.0038 + 41.7, wz * 0.0038 - 23.5, 3); // -1..1
 
     // Soft weights in 2D biome space
     let tundra = smoothstep(-0.35, 0.35, -a) * smoothstep(-0.35, 0.35, -b);
@@ -283,7 +283,7 @@ export class WorldSampler {
   public findBiomeLocation(target: BiomeId, _originX = 0, _originZ = 0): { x: number; z: number } {
     let bestLoc = { x: 0, z: 0 };
     let bestScore = -1;
-    for (let r = 15; r <= 180; r += 15) {
+    for (let r = 20; r <= 270; r += 20) {
       const steps = 20;
       for (let i = 0; i < steps; i++) {
         const ang = (i / steps) * Math.PI * 2;

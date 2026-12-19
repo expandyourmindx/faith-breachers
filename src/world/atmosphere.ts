@@ -278,8 +278,8 @@ const MOUNTAIN_FRAGMENT = /* glsl */ `
 
 function createMountainGeometry(): THREE.BufferGeometry {
   const layers = [
-    { radius: 390, baseHeight: -35, minPeak: 14, maxPeak: 62, layerVal: 0.0, phase: 0.0 },
-    { radius: 560, baseHeight: -35, minPeak: 38, maxPeak: 138, layerVal: 1.0, phase: 1.7 },
+    { radius: 580, baseHeight: -45, minPeak: 24, maxPeak: 92, layerVal: 0.0, phase: 0.0 },
+    { radius: 760, baseHeight: -45, minPeak: 55, maxPeak: 182, layerVal: 1.0, phase: 1.7 },
   ];
   const segs = 220;
   const positions: number[] = [];
@@ -362,7 +362,7 @@ export class AtmosphereSystem {
         uTime: { value: 0 },
       },
     });
-    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 20), this.skyMaterial);
+    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1250, 32, 20), this.skyMaterial);
     this.skyMesh.frustumCulled = false;
     scene.add(this.skyMesh);
 

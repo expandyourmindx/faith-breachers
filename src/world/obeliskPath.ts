@@ -51,10 +51,10 @@ export class ObeliskPathLayout {
   private gradedProfile: Float32Array | null = null;
 
   constructor(baseSample: BaseSamplerFn, params: WorldParams) {
-    // 1. Find highest natural point inside r = 75..155m for the Obelisk
-    let bestObs: Vec2 = { x: 105, z: -75 };
+    // 1. Find highest natural point inside r = 120..240m for the Obelisk
+    let bestObs: Vec2 = { x: 165, z: -115 };
     let bestH = -Infinity;
-    for (let r = 75; r <= 155; r += 16) {
+    for (let r = 120; r <= 240; r += 20) {
       for (let i = 0; i < 24; i++) {
         const ang = (i / 24) * Math.PI * 2;
         const x = Math.cos(ang) * r;
@@ -68,21 +68,21 @@ export class ObeliskPathLayout {
     }
     this.obeliskPos = bestObs;
 
-    // 2. Find a dry Player Spawn 135..260m away from the Obelisk inside r <= 165m
+    // 2. Find a dry Player Spawn 210..390m away from the Obelisk inside r <= 250m
     const oppAngle = Math.atan2(-bestObs.z, -bestObs.x);
     let bestSpawn: Vec2 = {
-      x: Math.cos(oppAngle) * 115,
-      z: Math.sin(oppAngle) * 115,
+      x: Math.cos(oppAngle) * 180,
+      z: Math.sin(oppAngle) * 180,
     };
     let bestSpawnScore = -Infinity;
 
     for (let aOff = -1.1; aOff <= 1.1; aOff += 0.18) {
       const ang = oppAngle + aOff;
-      for (let r = 85; r <= 165; r += 16) {
+      for (let r = 135; r <= 250; r += 20) {
         const x = Math.cos(ang) * r;
         const z = Math.sin(ang) * r;
         const dToObs = Math.hypot(x - bestObs.x, z - bestObs.z);
-        if (dToObs < 135 || dToObs > 260) continue;
+        if (dToObs < 210 || dToObs > 390) continue;
         const s = baseSample(x, z, params);
         if (s.height > params.waterLevel + 0.5 && s.riverFactor < 0.1) {
           const score = dToObs - Math.abs(aOff) * 20;
@@ -143,7 +143,7 @@ export class ObeliskPathLayout {
     ctrlPts.push(new THREE.Vector3(this.obeliskPos.x, 0, this.obeliskPos.z));
 
     const curve = new THREE.CatmullRomCurve3(ctrlPts, false, 'centripetal', 0.5);
-    const sampleCount = 160;
+    const sampleCount = 192;
     const rawPts = curve.getSpacedPoints(sampleCount - 1);
     this.totalLength = curve.getLength();
 

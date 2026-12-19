@@ -39,29 +39,29 @@ export class MegaStatuesPOI {
     let bestScore = -Infinity;
     let bestLink: Vec2 = { x: 0, z: 0 };
 
-    for (let i = 0; i < 40; i++) {
-      const ang = (i / 40) * Math.PI * 2 + (seed % 17) * 0.08;
-      const r = 96 + (hash2D(i * 11, 7, seed + 901) * 42);
+    for (let i = 0; i < 48; i++) {
+      const ang = (i / 48) * Math.PI * 2 + (seed % 17) * 0.08;
+      const r = 135 + (hash2D(i * 11, 7, seed + 901) * 90);
       const x = Math.cos(ang) * r;
       const z = Math.sin(ang) * r;
-      if (Math.hypot(x, z) > GAS_START_RADIUS - 42) continue;
+      if (Math.hypot(x, z) > GAS_START_RADIUS - 50) continue;
 
       const dObs = Math.hypot(x - layout.obeliskPos.x, z - layout.obeliskPos.z);
-      if (dObs < 74) continue;
+      if (dObs < 95) continue;
 
       const dSpawn = Math.hypot(x - layout.spawnPos.x, z - layout.spawnPos.z);
-      if (dSpawn < 60) continue;
+      if (dSpawn < 80) continue;
 
       if (layout.isInSpawnSightline(x, z)) continue;
 
       const pInfo = layout.getPathInfo(x, z);
-      if (pInfo.dist < 42 || pInfo.dist > 115) continue;
+      if (pInfo.dist < 48 || pInfo.dist > 145) continue;
 
       const s = baseSample(x, z, params);
       if (s.riverFactor > 0.15) continue;
 
-      // Prefer solid dry land at an ideal scenic distance off the main road (~55–75m)
-      const score = 100 - Math.abs(pInfo.dist - 62) + s.height * 0.5;
+      // Prefer solid dry land at an ideal scenic distance off the main road (~70–95m)
+      const score = 100 - Math.abs(pInfo.dist - 82) + s.height * 0.5;
       if (score > bestScore) {
         bestScore = score;
         bestCenter = { x, z };

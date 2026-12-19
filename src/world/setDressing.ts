@@ -291,7 +291,7 @@ export class SetDressingSystem {
     params: WorldParams,
     seed: number
   ): void {
-    const step = 9;
+    const step = 13;
     const matrices: THREE.Matrix4[] = [];
     const dummy = new THREE.Object3D();
 
@@ -411,7 +411,7 @@ export class SetDressingSystem {
     params: WorldParams,
     seed: number
   ): void {
-    const step = 22;
+    const step = 30;
     let count = 0;
     const maxEmbers = 8;
 

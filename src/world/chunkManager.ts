@@ -5,10 +5,10 @@ import { SharedPropAssets } from './props';
 import { WorldParams } from './types';
 
 export const CHUNK_SIZE = 64;
-const CHUNK_SEGMENTS = 56;
-const CHUNK_MIN = -4; // -256m..+256m (512m x 512m total, 8x8 = 64 chunks)
-const CHUNK_MAX = 3;
-const LANDMARK_CELL = 160;
+const CHUNK_SEGMENTS = 44;
+const CHUNK_MIN = -6; // -384m..+384m (768m x 768m total, 12x12 = 144 chunks)
+const CHUNK_MAX = 5;
+const LANDMARK_CELL = 210;
 
 const COLOR_TUNDRA = new THREE.Color('#872d25');
 const COLOR_BURNED = new THREE.Color('#66615c');
