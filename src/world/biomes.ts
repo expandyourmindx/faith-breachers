@@ -166,14 +166,14 @@ export class WorldSampler {
       height: this.radarArray.groundY,
     });
 
-    // Place Hero POI #3: Defeated WWI Battle Line facing the Obelisk
-    const battleSlot = poiAllocator.claimSlot(50, 210, 180, 120, 220);
+    // Place Hero POI #3: Defeated WWI Battle Line facing the Obelisk (with Gustav Gun)
+    const battleSlot = poiAllocator.claimSlot(64, 210, 180, 120, 220);
     this.battleLine = new BattleLinePOI(battleSlot, this.layout.obeliskPos);
     this.addPad({
       x: this.battleLine.center.x,
       z: this.battleLine.center.z,
-      innerRadius: 48.0,
-      outerRadius: 76.0,
+      innerRadius: 62.0,
+      outerRadius: 94.0,
       height: this.battleLine.groundY,
     });
 

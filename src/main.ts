@@ -132,11 +132,11 @@ const hud = new WorldHud(hudRoot, params, {
   onTeleportBattleLine: () => {
     const poi = sampler.battleLine;
     if (!poi) return;
-    // Frame the rear artillery, trench line, wire, stalled tanks, and distant Obelisk straight ahead
-    const tx = poi.center.x - poi.obeliskDir.x * 42;
-    const tz = poi.center.z - poi.obeliskDir.z * 42;
-    camera.position.set(tx, poi.groundY + 5.5, tz);
-    controls.lookAt(layout.obeliskPos.x, poi.groundY + 26, layout.obeliskPos.z);
+    // Frame the colossal Gustav railway gun looming over the howitzers, trench, tanks, and distant Obelisk
+    const tx = poi.center.x - poi.obeliskDir.x * 78 + poi.obeliskDir.z * 26;
+    const tz = poi.center.z - poi.obeliskDir.z * 78 - poi.obeliskDir.x * 26;
+    camera.position.set(tx, poi.groundY + 11.5, tz);
+    controls.lookAt(poi.center.x + poi.obeliskDir.x * 18, poi.groundY + 16, poi.center.z + poi.obeliskDir.z * 18);
   },
   onTogglePointerLock: () => {
     controls.requestPointerLock();

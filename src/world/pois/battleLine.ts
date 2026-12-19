@@ -30,7 +30,7 @@ export class BattleLinePOI {
   public readonly roadLink: Vec2;
   public readonly obeliskDir: Vec2; // Unit vector facing straight toward the Obelisk (+Z in local space)
   public readonly yaw: number;
-  public readonly clearRadius = 50;
+  public readonly clearRadius = 64;
   public groundY: number;
 
   private flickers: FlickerLight[] = [];
@@ -160,6 +160,13 @@ export class BattleLinePOI {
       const w = toWorld(gc.lx, gc.lz);
       collisions?.addCircle(w.x, w.z, 4.2, this.groundY + 5.2);
     }
+
+    // --- 2b. HERO SKYLINE ANCHOR: Colossal Schwerer Gustav Railway Gun behind the battery ---
+    const gustav = this.buildGustavGun(ironMat, rustArmorMat, timberMat, mudMat);
+    gustav.position.set(0, 0, -45);
+    root.add(gustav);
+    const gw = toWorld(0, -45);
+    collisions?.addBox(gw.x, gw.z, 12.0, 42.0, this.yaw, this.groundY + 14.0);
 
     // --- 3. FORWARD ECHELON: Breached Razor-Wire Entanglement Line ---
     this.buildRazorWireBelt(root, timberMat, wireMat);
@@ -654,6 +661,169 @@ export class BattleLinePOI {
       g.add(shell);
     }
 
+    return g;
+  }
+
+  /**
+   * Colossal Schwerer Gustav 80cm railway siege gun towering over the Battle Line skyline.
+   * Barrel aims dramatically at ~46° straight toward the Obelisk (+Z).
+   */
+  private buildGustavGun(
+    ironMat: THREE.Material,
+    armorMat: THREE.Material,
+    timberMat: THREE.Material,
+    mudMat: THREE.Material
+  ): THREE.Group {
+    const g = new THREE.Group();
+    const darkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#0c0a09') });
+
+    // Gravel ballast bed + twin parallel steel railway tracks (70m long)
+    const ballast = new THREE.Mesh(new THREE.BoxGeometry(14.5, 0.45, 72), mudMat);
+    ballast.position.y = 0.08;
+    g.add(ballast);
+
+    const sleeperGeo = new THREE.BoxGeometry(12.2, 0.22, 0.42);
+    for (let z = -34; z <= 34; z += 1.9) {
+      const sleeper = new THREE.Mesh(sleeperGeo, timberMat);
+      sleeper.position.set(0, 0.34, z);
+      g.add(sleeper);
+    }
+
+    const railGeo = new THREE.BoxGeometry(0.28, 0.3, 71);
+    for (const rx of [-4.6, -2.8, 2.8, 4.6]) {
+      const rail = new THREE.Mesh(railGeo, ironMat);
+      rail.position.set(rx, 0.56, 0);
+      g.add(rail);
+    }
+
+    // 4 massive articulated bogie wheel trucks along both track flanks
+    const wheelGeo = new THREE.CylinderGeometry(0.68, 0.68, 0.38, 12);
+    wheelGeo.rotateZ(Math.PI / 2);
+    for (const side of [-3.7, 3.7]) {
+      const truckFrame = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.35, 39.0), ironMat);
+      truckFrame.position.set(side, 1.55, 0);
+      g.add(truckFrame);
+
+      for (let z = -17.5; z <= 17.5; z += 2.2) {
+        for (const ox of [-0.9, 0.9]) {
+          const wheel = new THREE.Mesh(wheelGeo, armorMat);
+          wheel.position.set(side + ox, 1.2, z);
+          g.add(wheel);
+        }
+      }
+    }
+
+    // Colossal lower steel girder carriage bridge with ribbed vertical flange buttresses
+    const mainBridge = new THREE.Mesh(new THREE.BoxGeometry(10.6, 4.8, 36.0), armorMat);
+    mainBridge.position.set(0, 4.5, -1.0);
+    g.add(mainBridge);
+
+    // Tapered sloped armored nose & rear carapace decks (matching Gustav gun.jpg)
+    const frontSlope = new THREE.Mesh(new THREE.BoxGeometry(10.2, 2.2, 11.5), ironMat);
+    frontSlope.position.set(0, 6.2, 11.5);
+    frontSlope.rotation.x = 0.28;
+    g.add(frontSlope);
+
+    const rearDeck = new THREE.Mesh(new THREE.BoxGeometry(11.4, 2.4, 16.0), ironMat);
+    rearDeck.position.set(0, 8.2, -13.0);
+    g.add(rearDeck);
+
+    // Ribbed vertical side buttresses along both carriage flanks
+    const ribGeo = new THREE.BoxGeometry(0.55, 4.2, 0.45);
+    for (const side of [-5.45, 5.45]) {
+      for (let z = -17.0; z <= 15.0; z += 2.2) {
+        const rib = new THREE.Mesh(ribGeo, ironMat);
+        rib.position.set(side, 4.4, z);
+        g.add(rib);
+      }
+    }
+
+    // Cantilevered upper service catwalk railings flanking the gun mount
+    for (const side of [-5.85, 5.85]) {
+      const catwalk = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.22, 32.0), ironMat);
+      catwalk.position.set(side, 6.95, -2.0);
+      g.add(catwalk);
+
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 32.0), armorMat);
+      topRail.position.set(side + (side < 0 ? -0.45 : 0.45), 8.25, -2.0);
+      g.add(topRail);
+
+      for (let z = -17.0; z <= 13.0; z += 5.0) {
+        const stanchion = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.35, 0.12), ironMat);
+        stanchion.position.set(side + (side < 0 ? -0.45 : 0.45), 7.6, z);
+        g.add(stanchion);
+      }
+    }
+
+    // Twin rear ammo-hoist gantry towers (distinctive silhouette from Gustav Gun 2.jpg)
+    for (const side of [-4.2, 4.2]) {
+      const legA = new THREE.Mesh(new THREE.BoxGeometry(0.5, 8.8, 0.5), ironMat);
+      legA.position.set(side, 13.6, -19.2);
+      const legB = new THREE.Mesh(new THREE.BoxGeometry(0.5, 8.8, 0.5), ironMat);
+      legB.position.set(side, 13.6, -16.8);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.65, 3.2), armorMat);
+      beam.position.set(side, 18.0, -18.0);
+      g.add(legA, legB, beam);
+    }
+
+    // Twin massive trunnion cradle cheeks supporting the 80cm barrel
+    for (const side of [-2.4, 2.4]) {
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(1.4, 6.2, 8.5), ironMat);
+      cheek.position.set(side, 10.2, 0.5);
+      g.add(cheek);
+    }
+
+    // Elevated colossal 80cm cannon barrel assembly angled dramatically toward the Obelisk (~46°)
+    const barrelPivot = new THREE.Group();
+    barrelPivot.position.set(0, 11.4, -0.5);
+    barrelPivot.rotation.x = -0.8; // ~46° elevation into the crimson sky
+
+    // Massive breech housing block
+    const breech = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.2, 8.5), armorMat);
+    breech.position.set(0, 0, -2.5);
+    barrelPivot.add(breech);
+
+    // Stepped colossal barrel sections (~38m long total!)
+    const seg1 = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.72, 12.0, 16), armorMat);
+    seg1.rotation.x = Math.PI / 2;
+    seg1.position.set(0, 0, 7.2);
+    barrelPivot.add(seg1);
+
+    const band1 = new THREE.Mesh(new THREE.CylinderGeometry(1.52, 1.52, 1.1, 16), ironMat);
+    band1.rotation.x = Math.PI / 2;
+    band1.position.set(0, 0, 13.2);
+    barrelPivot.add(band1);
+
+    const seg2 = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.38, 13.0, 16), ironMat);
+    seg2.rotation.x = Math.PI / 2;
+    seg2.position.set(0, 0, 19.6);
+    barrelPivot.add(seg2);
+
+    const band2 = new THREE.Mesh(new THREE.CylinderGeometry(1.24, 1.24, 0.9, 16), armorMat);
+    band2.rotation.x = Math.PI / 2;
+    band2.position.set(0, 0, 26.2);
+    barrelPivot.add(band2);
+
+    const seg3 = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.12, 13.5, 16), armorMat);
+    seg3.rotation.x = Math.PI / 2;
+    seg3.position.set(0, 0, 32.8);
+    barrelPivot.add(seg3);
+
+    // Dark hollow 80cm muzzle bore
+    const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.35, 12), darkMat);
+    bore.rotation.x = Math.PI / 2;
+    bore.position.set(0, 0, 39.5);
+    barrelPivot.add(bore);
+
+    // Heavy twin hydraulic recoil recuperators flanking the barrel breech
+    for (const side of [-1.45, 1.45]) {
+      const rec = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 10.5, 10), ironMat);
+      rec.rotation.x = Math.PI / 2;
+      rec.position.set(side, 1.55, 5.2);
+      barrelPivot.add(rec);
+    }
+
+    g.add(barrelPivot);
     return g;
   }
 
