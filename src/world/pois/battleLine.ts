@@ -11,6 +11,13 @@ interface FlickerLight {
   phase: number;
 }
 
+interface SmokePuff {
+  mesh: THREE.Mesh;
+  origin: THREE.Vector3;
+  phase: number;
+  speed: number;
+}
+
 /**
  * POI #3: Defeated WWI Battle Line facing the Obelisk.
  * Structured in 3 readable echelons oriented straight toward `obeliskPos`:
@@ -27,6 +34,7 @@ export class BattleLinePOI {
   public groundY: number;
 
   private flickers: FlickerLight[] = [];
+  private smokePuffs: SmokePuff[] = [];
 
   constructor(slot: PoiSlot, obeliskPos: Vec2) {
     this.center = slot.center;
@@ -68,9 +76,10 @@ export class BattleLinePOI {
     root.rotation.y = this.yaw;
 
     this.flickers = [];
+    this.smokePuffs = [];
 
     const ironMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#2b2928'),
+      color: new THREE.Color('#3b3736'),
       map: assets.textures.stoneAlbedo,
       bumpMap: assets.textures.stoneBump,
       bumpScale: 0.25,
@@ -79,12 +88,12 @@ export class BattleLinePOI {
       flatShading: true,
     });
     const rustArmorMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#42362e'),
+      color: new THREE.Color('#665446'),
       map: assets.textures.stoneAlbedo,
       bumpMap: assets.textures.stoneBump,
       bumpScale: 0.3,
-      roughness: 0.82,
-      metalness: 0.38,
+      roughness: 0.8,
+      metalness: 0.4,
       flatShading: true,
     });
     const sandbagMat = new THREE.MeshStandardMaterial({
@@ -146,31 +155,58 @@ export class BattleLinePOI {
     // --- 3. FORWARD ECHELON: Breached Razor-Wire Entanglement Line ---
     this.buildRazorWireBelt(root, timberMat, wireMat);
 
-    // --- 4. FORWARD ECHELON: 3 Stalled & Defeated Mark IV/V Lozenge Heavy Tanks ---
+    // --- 4. FORWARD ECHELON: 3 Larger, Properly Grounded Mark IV/V Lozenge Heavy Tanks ---
+    const smokeMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#1c1715'),
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const smokeGeo = new THREE.SphereGeometry(1, 8, 6);
+    const tankScale = 1.48; // Imposing ~12m long × 6.8m wide × 4.1m tall heavy siege armor
+
     const tankConfigs = [
-      { lx: -22, lz: 23, yaw: 0.24, pitch: 0.22, roll: -0.09, burning: false }, // Nose-down stalled
-      { lx: 2, lz: 33, yaw: -0.18, pitch: -0.06, roll: 0.2, burning: true },    // Knocked out, smoldering
-      { lx: 26, lz: 19, yaw: -0.08, pitch: 0.04, roll: -0.05, burning: false }, // Halted past wire
+      { lx: -24, lz: 24, yaw: 0.26, pitch: 0.14, roll: -0.06, burning: false }, // Stalled forward
+      { lx: 2, lz: 34, yaw: -0.18, pitch: -0.05, roll: 0.14, burning: true },   // Knocked out, smoldering
+      { lx: 28, lz: 21, yaw: -0.09, pitch: 0.04, roll: -0.04, burning: false }, // Halted past wire
     ];
     for (let i = 0; i < tankConfigs.length; i++) {
       const tc = tankConfigs[i];
-      const tank = this.buildMarkTank(rustArmorMat, ironMat);
-      tank.position.set(tc.lx, tc.pitch > 0.1 ? -0.35 : 0.0, tc.lz);
+      const tank = this.buildMarkTank(rustArmorMat, ironMat, tc.burning ? emberMat : null);
+      tank.scale.setScalar(tankScale);
       tank.rotation.set(tc.pitch, tc.yaw, tc.roll);
+      tank.position.set(tc.lx, 0, tc.lz);
+
+      // Compute exact post-rotation bottom so lowest track cleat sits flush on groundY (never buried!)
+      tank.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(tank);
+      tank.position.y -= box.min.y + 0.12;
       root.add(tank);
 
       if (tc.burning) {
-        const ember = new THREE.Mesh(new THREE.SphereGeometry(0.9, 8, 6), emberMat);
-        ember.position.set(tc.lx + 0.5, 2.35, tc.lz - 0.6);
-        root.add(ember);
-        const light = new THREE.PointLight(new THREE.Color('#ff6224'), 4.2, 34, 1.4);
-        light.position.set(tc.lx + 0.5, 3.6, tc.lz - 0.6);
+        const hatchWorld = new THREE.Vector3(0, 2.55, 0.2);
+        tank.localToWorld(hatchWorld);
+        const light = new THREE.PointLight(new THREE.Color('#ff5e1f'), 4.8, 36, 1.35);
+        light.position.set(hatchWorld.x, hatchWorld.y + 0.8, hatchWorld.z);
         root.add(light);
-        this.flickers.push({ light, base: 4.2, phase: i * 1.7 + 0.5 });
+        this.flickers.push({ light, base: 4.8, phase: i * 1.7 + 0.5 });
+
+        // Drifting dark smoke column rising from the knocked-out hatch
+        for (let p = 0; p < 6; p++) {
+          const puff = new THREE.Mesh(smokeGeo, smokeMat.clone());
+          puff.position.copy(hatchWorld);
+          root.add(puff);
+          this.smokePuffs.push({
+            mesh: puff,
+            origin: hatchWorld.clone(),
+            phase: p / 6,
+            speed: 0.22,
+          });
+        }
       }
 
       const tw = toWorld(tc.lx, tc.lz);
-      collisions?.addBox(tw.x, tw.z, 4.2, 8.6, this.yaw + tc.yaw, this.groundY + 3.4);
+      collisions?.addBox(tw.x, tw.z, 6.2, 12.2, this.yaw + tc.yaw, this.groundY + 4.4);
     }
 
     return root;
@@ -337,57 +373,119 @@ export class BattleLinePOI {
     }
   }
 
-  /** British Mark IV/V style rhomboid lozenge heavy tank */
-  private buildMarkTank(armorMat: THREE.Material, ironMat: THREE.Material): THREE.Group {
+  /** Detailed British Mark IV/V style rhomboid lozenge heavy tank (nose points +Z) */
+  private buildMarkTank(
+    armorMat: THREE.Material,
+    ironMat: THREE.Material,
+    emberMat: THREE.Material | null
+  ): THREE.Group {
     const g = new THREE.Group();
+    const darkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#0d0a09') });
 
-    // Extruded rhomboid lozenge hull profile (pointing along +Z toward the Obelisk)
+    // Extruded rhomboid lozenge track frame profile
     const shape = new THREE.Shape();
-    shape.moveTo(-3.9, 0.35);
-    shape.lineTo(-2.7, 2.35);
-    shape.lineTo(2.4, 2.45);
-    shape.lineTo(4.1, 1.05);
-    shape.lineTo(3.3, 0.0);
-    shape.lineTo(-3.1, 0.0);
+    shape.moveTo(-4.0, 0.42);
+    shape.lineTo(-2.75, 2.42);
+    shape.lineTo(2.45, 2.52);
+    shape.lineTo(4.15, 1.15);
+    shape.lineTo(3.25, 0.0);
+    shape.lineTo(-3.15, 0.0);
     shape.closePath();
 
-    // Tracked left & right outer rhomboid hulls
-    const trackGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.95, bevelEnabled: false });
-    trackGeo.translate(0, 0, -0.475);
+    const trackGeo = new THREE.ExtrudeGeometry(shape, { depth: 1.05, bevelEnabled: false });
+    trackGeo.translate(0, 0, -0.525);
     trackGeo.rotateY(-Math.PI / 2);
 
-    for (const side of [-1.42, 1.42]) {
+    const cleatGeo = new THREE.BoxGeometry(1.12, 0.14, 0.24);
+    for (const side of [-1.52, 1.52]) {
       const track = new THREE.Mesh(trackGeo, ironMat);
       track.position.x = side;
       g.add(track);
+
+      // Raised steel track cleat grousers along top & angled climbing nose
+      for (let z = -2.4; z <= 2.3; z += 0.52) {
+        const cleat = new THREE.Mesh(cleatGeo, armorMat);
+        cleat.position.set(side, 2.52, z);
+        g.add(cleat);
+      }
+      for (let k = 0; k < 4; k++) {
+        const t = k / 3;
+        const cleat = new THREE.Mesh(cleatGeo, armorMat);
+        cleat.position.set(side, 2.35 - t * 1.15, 2.65 + t * 1.42);
+        cleat.rotation.x = 0.68;
+        g.add(cleat);
+      }
     }
 
     // Armored inner body shell between the tracks
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.15, 1.85, 5.4), armorMat);
-    hull.position.set(0, 1.25, -0.1);
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.9, 5.5), armorMat);
+    hull.position.set(0, 1.28, -0.1);
     g.add(hull);
 
-    // Upper observation cab / forward turret hood
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.72, 2.2), armorMat);
-    cab.position.set(0, 2.42, 0.85);
+    // Rear angled louver grille plate
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.9, 0.2), ironMat);
+    grille.position.set(0, 1.5, -2.9);
+    grille.rotation.x = 0.22;
+    g.add(grille);
+
+    // Upper commander observation cab with dark vision slits
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.78, 2.25), armorMat);
+    cab.position.set(0, 2.48, 0.85);
     g.add(cab);
 
-    // Rear exhaust pipe & muffler
-    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.8, 6), ironMat);
+    const slitFront = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.14, 0.1), darkMat);
+    slitFront.position.set(0, 2.56, 1.98);
+    g.add(slitFront);
+
+    // Unditching beam & roof exhaust manifold rails
+    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 2.9, 6), ironMat);
     exhaust.rotation.x = Math.PI / 2;
-    exhaust.position.set(0, 2.45, -1.25);
+    exhaust.position.set(0, 2.56, -1.25);
     g.add(exhaust);
 
-    // Side armored sponsons with short protruding cannon barrels
+    for (const rx of [-0.92, 0.92]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.16, 4.4), ironMat);
+      rail.position.set(rx, 2.45, -0.35);
+      g.add(rail);
+    }
+
+    // Heavy front towing shackles
+    for (const tx of [-0.8, 0.8]) {
+      const tow = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.05, 5, 8), ironMat);
+      tow.position.set(tx, 0.95, 2.75);
+      g.add(tow);
+    }
+
+    // Recessed dark hatch (glows warmly from within on the knocked-out tank)
+    const hatchFrame = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.18, 1.05), ironMat);
+    hatchFrame.position.set(0, 2.28, -0.65);
+    g.add(hatchFrame);
+    const hatchInside = new THREE.Mesh(
+      new THREE.BoxGeometry(0.78, 0.12, 0.78),
+      emberMat ?? darkMat
+    );
+    hatchInside.position.set(0, 2.34, -0.65);
+    g.add(hatchInside);
+
+    // Armored side sponsons with stepped gun shields & protruding 6-pounder barrels
     for (const side of [-1, 1]) {
-      const sponson = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 1.9), armorMat);
-      sponson.position.set(side * 2.15, 1.32, 0.1);
+      const sponson = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.25, 2.15), armorMat);
+      sponson.position.set(side * 2.2, 1.35, 0.15);
       g.add(sponson);
 
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.11, 1.65, 6), ironMat);
+      const shield = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.85, 0.4), ironMat);
+      shield.position.set(side * 2.38, 1.38, 1.2);
+      g.add(shield);
+
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.13, 1.95, 8), ironMat);
       barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(side * 2.25, 1.35, 1.3);
+      barrel.position.set(side * 2.35, 1.38, 1.95);
       g.add(barrel);
+
+      const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.08, 6), darkMat);
+      bore.rotation.x = Math.PI / 2;
+      bore.position.set(side * 2.35, 1.38, 2.94);
+      g.add(bore);
     }
 
     return g;
@@ -511,6 +609,17 @@ export class BattleLinePOI {
     for (const f of this.flickers) {
       f.light.intensity =
         f.base * (0.76 + Math.sin(elapsed * 7.8 + f.phase) * 0.18 + Math.sin(elapsed * 14.5) * 0.08);
+    }
+
+    for (const sp of this.smokePuffs) {
+      const t = (sp.phase + elapsed * sp.speed) % 1.0;
+      sp.mesh.position.set(
+        sp.origin.x + Math.sin(elapsed * 0.8 + sp.phase * 6.0) * 1.4 + t * 2.6,
+        sp.origin.y + t * 9.5,
+        sp.origin.z + Math.cos(elapsed * 0.7 + sp.phase * 5.0) * 0.8
+      );
+      sp.mesh.scale.setScalar(0.65 + t * 2.5);
+      (sp.mesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(t * Math.PI) * 0.42;
     }
   }
 }
