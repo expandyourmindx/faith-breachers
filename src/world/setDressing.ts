@@ -65,6 +65,7 @@ export class SetDressingSystem {
     const seed = sampler.seedNum;
 
     if (layout) {
+      this.buildSpawnFrame(group, sampler, assets, params, seed);
       this.buildTelegraphLine(group, sampler, assets, params);
       this.buildGraveClusters(group, sampler, params, seed);
       this.buildBirdFlocks(group, sampler, params);
@@ -84,6 +85,130 @@ export class SetDressingSystem {
     }
     this.embers = [];
     this.birds = [];
+  }
+
+  /**
+   * Authored Spawn Framing Vignette — rotates deterministically per seed across 3 silhouettes:
+   *  0: Broken Stone Gate (twin brutalist monolith pillars + fractured lintel stubs)
+   *  1: Trench / Bunker Exit (timber-and-stone parapet shoulders + duckboard threshold)
+   *  2: Flanking Hero Trees (oversized gnarled skeletal dead trees framing the Obelisk)
+   */
+  private buildSpawnFrame(
+    group: THREE.Group,
+    sampler: WorldSampler,
+    assets: SharedPropAssets,
+    params: WorldParams,
+    seed: number
+  ): void {
+    const layout = sampler.layout!;
+    const fx = layout.sightlineDir.x;
+    const fz = layout.sightlineDir.z;
+    const rx = -fz;
+    const rz = fx;
+    const yaw = Math.atan2(fx, fz);
+
+    const frameGroup = new THREE.Group();
+    const spY = sampler.sample(layout.spawnPos.x, layout.spawnPos.z, params).height;
+    frameGroup.position.set(layout.spawnPos.x, spY, layout.spawnPos.z);
+    frameGroup.rotation.y = yaw;
+
+    // Shared stone/timber landing apron underfoot at spawn
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(7.6, 1.4, 6.2), assets.stoneMat);
+    apron.position.set(0, -0.55, 0.8);
+    frameGroup.add(apron);
+
+    // Subtle dim warm ember brazier tucked off the right edge of the frame
+    const brazierBase = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, 0.9, 6), assets.stoneMat);
+    brazierBase.position.set(4.1, 0.45, 4.6);
+    frameGroup.add(brazierBase);
+    const brazierCore = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), this.emberMat);
+    brazierCore.position.set(4.1, 1.0, 4.6);
+    frameGroup.add(brazierCore);
+    const brazierLight = new THREE.PointLight(new THREE.Color('#ff6e2b'), 1.8, 18, 1.5);
+    brazierLight.position.set(4.1, 1.5, 4.6);
+    frameGroup.add(brazierLight);
+    this.embers.push({ light: brazierLight, baseIntensity: 1.8, phase: 0.7 });
+
+    const variant = Math.abs(seed) % 3;
+
+    if (variant === 0) {
+      // --- Variant 0: Broken Stone Gate ---
+      for (const side of [-1, 1]) {
+        const h = side < 0 ? 11.2 : 9.4;
+        const pGroup = new THREE.Group();
+        pGroup.position.set(side * 6.8, -1.2, 11.5);
+        pGroup.rotation.z = side * 0.055;
+
+        const base = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.0, 2.8), assets.stoneMat);
+        base.position.y = 0.8;
+        pGroup.add(base);
+
+        const shaft = new THREE.Mesh(new THREE.BoxGeometry(2.1, h, 2.1), assets.stoneMat);
+        shaft.position.y = h * 0.5 + 1.0;
+        pGroup.add(shaft);
+
+        // Fractured cantilevered lintel stub reaching partway inward (leaves middle open!)
+        const stubLen = side < 0 ? 3.2 : 2.5;
+        const stub = new THREE.Mesh(new THREE.BoxGeometry(stubLen, 1.35, 2.2), assets.stoneMat);
+        stub.position.set(-side * (stubLen * 0.5 - 0.5), h + 0.9, 0);
+        stub.rotation.z = -side * 0.08;
+        pGroup.add(stub);
+
+        frameGroup.add(pGroup);
+      }
+    } else if (variant === 1) {
+      // --- Variant 1: Trench / Bunker Exit ---
+      for (let i = 0; i < 6; i++) {
+        const plank = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.16, 0.85), assets.stakeMat);
+        plank.position.set(0, 0.12, 3.2 + i * 1.15);
+        frameGroup.add(plank);
+      }
+
+      for (const side of [-1, 1]) {
+        // Slanted stone-and-timber bunker parapet wall flanking the exit
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.6, 5.2), assets.stoneMat);
+        wall.position.set(side * 6.4, 1.0, 8.8);
+        wall.rotation.y = side * 0.18;
+        frameGroup.add(wall);
+
+        const postA = new THREE.Mesh(new THREE.BoxGeometry(0.32, 4.8, 0.32), assets.stakeMat);
+        postA.position.set(side * 4.5, 2.1, 6.4);
+        frameGroup.add(postA);
+
+        const postB = new THREE.Mesh(new THREE.BoxGeometry(0.32, 5.4, 0.32), assets.stakeMat);
+        postB.position.set(side * 4.8, 2.4, 10.6);
+        frameGroup.add(postB);
+
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.28, 5.2), assets.stakeMat);
+        beam.position.set(side * 4.65, 4.7, 8.5);
+        beam.rotation.x = 0.06;
+        frameGroup.add(beam);
+      }
+    } else {
+      // --- Variant 2: Flanking Hero Dead Trees ---
+      for (const side of [-1, 1]) {
+        const treeX = layout.spawnPos.x + fx * 12.5 + rx * (side * 8.2);
+        const treeZ = layout.spawnPos.z + fz * 12.5 + rz * (side * 8.2);
+        const groundY = sampler.sample(treeX, treeZ, params).height;
+
+        const heroTree = new THREE.Mesh(assets.deadTreeGeo, assets.deadTreeMat);
+        heroTree.position.set(treeX, groundY - 0.35, treeZ);
+        const sc = side < 0 ? 1.85 : 1.65;
+        heroTree.scale.set(sc * 0.95, sc, sc * 0.95);
+        heroTree.rotation.set(0.06, yaw + side * 1.15, side * 0.16);
+        group.add(heroTree);
+      }
+
+      // Low flanking weathered cairn stones anchoring the threshold
+      for (const side of [-1, 1]) {
+        const cairn = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.4, 1.4), assets.stoneMat);
+        cairn.position.set(side * 5.6, 0.5, 8.2);
+        cairn.rotation.y = side * 0.35;
+        frameGroup.add(cairn);
+      }
+    }
+
+    group.add(frameGroup);
   }
 
   /** Coherent telegraph line running alongside the walkable path right up to the Obelisk plateau */

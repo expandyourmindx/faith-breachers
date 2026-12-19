@@ -98,14 +98,26 @@ export class WorldSampler {
       height: obsPadHeight,
     });
 
-    // Small level pad at player spawn for clean footing
+    // Elevated level overlook pad at player spawn so the sightline to the Obelisk clears midground hills
     const spBase = this.sample(this.layout.spawnPos.x, this.layout.spawnPos.z, params, false);
-    const spPadHeight = Math.max(spBase.height, params.waterLevel + 0.8);
+    let maxSightlineBump = 0;
+    for (let i = 1; i <= 6; i++) {
+      const t = i * 0.1;
+      const sx = this.layout.spawnPos.x + this.layout.sightlineDir.x * this.layout.sightlineLen * t;
+      const sz = this.layout.spawnPos.z + this.layout.sightlineDir.z * this.layout.sightlineLen * t;
+      const sh = this.sample(sx, sz, params, false).height;
+      // Check if hill rises above the straight line from spawn -> obelisk lower body
+      const lineY = lerp(spBase.height, obsPadHeight + 12.0, t);
+      if (sh > lineY) {
+        maxSightlineBump = Math.max(maxSightlineBump, sh - lineY);
+      }
+    }
+    const spPadHeight = Math.max(spBase.height, params.waterLevel + 0.8) + Math.min(6.5, maxSightlineBump * 0.85);
     this.addPad({
       x: this.layout.spawnPos.x,
       z: this.layout.spawnPos.z,
-      innerRadius: 5.5,
-      outerRadius: 14.0,
+      innerRadius: 7.5,
+      outerRadius: 18.0,
       height: spPadHeight,
     });
 

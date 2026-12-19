@@ -358,7 +358,8 @@ export class ChunkManager {
     const dObs = Math.hypot(x - layout.obeliskPos.x, z - layout.obeliskPos.z);
     if (dObs < 34) return true;
     const dSpawn = Math.hypot(x - layout.spawnPos.x, z - layout.spawnPos.z);
-    return dSpawn < 10;
+    if (dSpawn < 14) return true;
+    return layout.isInSpawnSightline(x, z);
   }
 
   private addInstanced(
@@ -391,6 +392,7 @@ export class ChunkManager {
           if (dObs < 60) continue;
           const pInfo = this.sampler.layout.getPathInfo(wx, wz);
           if (pInfo.dist < 16) continue;
+          if (this.sampler.layout.isInSpawnSightline(wx, wz)) continue;
         }
         const s = this.sampler.sample(wx, wz, params, false);
         const targetY = Math.max(s.height, params.waterLevel + 0.6);
@@ -427,12 +429,13 @@ export class ChunkManager {
     const rz = hash2D(gx - 29, gz + 19, seed + 779);
     const wx = (gx + 0.2 + rx * 0.6) * LANDMARK_CELL;
     const wz = (gz + 0.2 + rz * 0.6) * LANDMARK_CELL;
-    // Do not spawn secondary ruins inside the obelisk arena or across the walkable path
+    // Do not spawn secondary ruins inside the obelisk arena, across the walkable path, or in spawn sightline
     if (this.sampler.layout) {
       const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
       if (dObs < 60) return null;
       const pInfo = this.sampler.layout.getPathInfo(wx, wz);
       if (pInfo.dist < 16) return null;
+      if (this.sampler.layout.isInSpawnSightline(wx, wz)) return null;
     }
     const s = this.sampler.sample(wx, wz, params);
     const y = s.height;

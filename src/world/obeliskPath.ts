@@ -38,6 +38,8 @@ export type BaseSamplerFn = (x: number, z: number, params: WorldParams) => { hei
 export class ObeliskPathLayout {
   public readonly obeliskPos: Vec2;
   public readonly spawnPos: Vec2;
+  public readonly sightlineDir: Vec2;
+  public readonly sightlineLen: number;
   public readonly pathWidth = 5.2;
   public readonly pathSamples: PathSample[] = [];
   public readonly totalLength: number;
@@ -95,6 +97,8 @@ export class ObeliskPathLayout {
     const chordLen = Math.hypot(dx, dz) || 1;
     const chordDirX = dx / chordLen;
     const chordDirZ = dz / chordLen;
+    this.sightlineDir = { x: chordDirX, z: chordDirZ };
+    this.sightlineLen = chordLen;
     const perpX = -chordDirZ;
     const perpZ = chordDirX;
 
@@ -222,6 +226,21 @@ export class ObeliskPathLayout {
     const d = Math.hypot(x - this.obeliskPos.x, z - this.obeliskPos.z);
     if (d > 34) return 0;
     return 1.0 - smoothstep(22.0, 34.0, d);
+  }
+
+  /**
+   * Returns true if (x, z) lies inside the unobstructed tapered sightline cone
+   * running directly from the player spawn toward the Obelisk.
+   */
+  public isInSpawnSightline(x: number, z: number): boolean {
+    const vx = x - this.spawnPos.x;
+    const vz = z - this.spawnPos.z;
+    const proj = vx * this.sightlineDir.x + vz * this.sightlineDir.z;
+    if (proj < -6 || proj > this.sightlineLen + 10) return false;
+    const t = Math.max(0, Math.min(1, proj / (this.sightlineLen || 1)));
+    const perp = Math.abs(-vx * this.sightlineDir.z + vz * this.sightlineDir.x);
+    const halfWidth = 8.5 + t * 11.5; // ±8.5m at spawn widening to ±20m at the Obelisk
+    return perp < halfWidth;
   }
 
   /**
