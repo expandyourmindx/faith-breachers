@@ -133,23 +133,32 @@ export class BattleLinePOI {
     // --- 1. MIDDLE ECHELON: Long Timber-Revetted Duckboard Trench Line (84m wide) ---
     this.buildTrenchLine(root, timberMat, sandbagMat, mudMat, toWorld, collisions);
 
-    // --- 2. REAR ECHELON: 3 Heavy WWI Siege Howitzers ---
+    // --- 2. REAR ECHELON: 3 Detailed Open-Spoked Heavy WWI Siege Howitzers ---
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#9c8244'),
+      roughness: 0.48,
+      metalness: 0.72,
+    });
     const gunConfigs = [
-      { lx: -24, lz: -23, yaw: 0.08, roll: 0, pitch: 0.42 },
-      { lx: 0, lz: -26, yaw: -0.04, roll: 0.18, pitch: 0.26 }, // Canted/knocked into mud
-      { lx: 25, lz: -22, yaw: -0.1, roll: -0.04, pitch: 0.48 },
+      { lx: -24, lz: -23, yaw: 0.08, roll: 0, pitch: 0.46 },
+      { lx: 0, lz: -26, yaw: -0.04, roll: 0.14, pitch: 0.28 }, // Canted/knocked into mud
+      { lx: 25, lz: -22, yaw: -0.1, roll: -0.04, pitch: 0.52 },
     ];
     for (const gc of gunConfigs) {
-      const gun = this.buildHowitzer(ironMat, rustArmorMat, timberMat, sandbagMat);
-      gun.position.set(gc.lx, 0, gc.lz);
+      const gun = this.buildHowitzer(ironMat, rustArmorMat, timberMat, sandbagMat, brassMat);
+      gun.scale.setScalar(1.22);
       gun.rotation.set(0, gc.yaw, gc.roll);
-      // Elevate barrel assembly
+      gun.position.set(gc.lx, 0, gc.lz);
       const barrelPivot = gun.getObjectByName('barrelPivot');
       if (barrelPivot) barrelPivot.rotation.x = -gc.pitch;
+
+      gun.updateMatrixWorld(true);
+      const gBox = new THREE.Box3().setFromObject(gun);
+      gun.position.y -= gBox.min.y + 0.06;
       root.add(gun);
 
       const w = toWorld(gc.lx, gc.lz);
-      collisions?.addCircle(w.x, w.z, 3.6, this.groundY + 4.2);
+      collisions?.addCircle(w.x, w.z, 4.2, this.groundY + 5.2);
     }
 
     // --- 3. FORWARD ECHELON: Breached Razor-Wire Entanglement Line ---
@@ -491,68 +500,159 @@ export class BattleLinePOI {
     return g;
   }
 
-  /** Heavy WWI siege howitzer (wide cleated steel wheels, thick elevated barrel + recuperator) */
+  /** Heavy WWI siege howitzer (open-spoked cleated wheels, gun shield, stepped barrel + recuperator) */
   private buildHowitzer(
     ironMat: THREE.Material,
     armorMat: THREE.Material,
     timberMat: THREE.Material,
-    sandbagMat: THREE.Material
+    sandbagMat: THREE.Material,
+    brassMat: THREE.Material
   ): THREE.Group {
     const g = new THREE.Group();
+    const darkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#0c0a09') });
 
-    // Curved rear sandbag firing arc
-    for (let i = -3; i <= 3; i++) {
-      const a = (i / 3) * 0.9;
-      const bag = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.75, 0.8), sandbagMat);
-      bag.position.set(Math.sin(a) * 4.4, 0.36, -Math.cos(a) * 2.4 - 1.2);
-      bag.rotation.y = a;
-      g.add(bag);
+    // Double-stacked curved rear sandbag firing arc
+    for (let row = 0; row < 2; row++) {
+      for (let i = -3; i <= 3; i++) {
+        const a = (i / 3) * 0.92;
+        const bag = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.38, 0.72), sandbagMat);
+        bag.position.set(Math.sin(a) * 4.55, 0.2 + row * 0.34, -Math.cos(a) * 2.5 - 1.35);
+        bag.rotation.y = a + row * 0.04;
+        g.add(bag);
+      }
     }
 
-    // Two massive wide steel artillery wheels (matching ww1 artillery piece.jpg)
-    const wheelGeo = new THREE.CylinderGeometry(1.45, 1.45, 0.62, 16);
-    wheelGeo.rotateZ(Math.PI / 2);
-    for (const side of [-1.45, 1.45]) {
-      const wheel = new THREE.Mesh(wheelGeo, ironMat);
-      wheel.position.set(side, 1.45, 0);
-      g.add(wheel);
+    // Two massive OPEN-SPOKED steel pedrail wheels (matching ww1 artillery piece.jpg)
+    const wheelRadius = 1.52;
+    const wheelWidth = 0.66;
+    const rimGeo = new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 20, 1, true);
+    rimGeo.rotateZ(Math.PI / 2);
+    const rimMat = (ironMat as THREE.MeshStandardMaterial).clone();
+    rimMat.side = THREE.DoubleSide;
+    const innerRingGeo = new THREE.TorusGeometry(wheelRadius - 0.06, 0.08, 6, 20);
+    innerRingGeo.rotateY(Math.PI / 2);
+    const cleatGeo = new THREE.BoxGeometry(wheelWidth + 0.08, 0.09, 0.22);
+    const spokeGeo = new THREE.BoxGeometry(0.11, wheelRadius * 1.92, 0.14);
+    const hubGeo = new THREE.CylinderGeometry(0.28, 0.28, wheelWidth + 0.24, 10);
+    hubGeo.rotateZ(Math.PI / 2);
+
+    for (const side of [-1.52, 1.52]) {
+      const wg = new THREE.Group();
+      wg.position.set(side, wheelRadius, 0);
+
+      wg.add(new THREE.Mesh(rimGeo, rimMat));
+      for (const rx of [-wheelWidth * 0.44, wheelWidth * 0.44]) {
+        const ring = new THREE.Mesh(innerRingGeo, armorMat);
+        ring.position.x = rx;
+        wg.add(ring);
+      }
+      wg.add(new THREE.Mesh(hubGeo, armorMat));
+
+      // 5 through-diameter spokes = 10 radial steel spokes
+      for (let s = 0; s < 5; s++) {
+        const spoke = new THREE.Mesh(spokeGeo, ironMat);
+        spoke.rotation.x = (s / 5) * Math.PI;
+        wg.add(spoke);
+      }
+
+      // Pedrail wooden/steel tread cleats wrapped around the outer rim
+      for (let c = 0; c < 14; c++) {
+        const ca = (c / 14) * Math.PI * 2;
+        const cleat = new THREE.Mesh(cleatGeo, timberMat);
+        cleat.position.set(0, Math.cos(ca) * (wheelRadius + 0.02), Math.sin(ca) * (wheelRadius + 0.02));
+        cleat.rotation.x = ca;
+        wg.add(cleat);
+      }
+      g.add(wg);
     }
 
-    // Heavy steel carriage & rear trail spade
-    const axle = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.55, 0.7), ironMat);
-    axle.position.set(0, 1.45, 0);
+    // Heavy steel axle beam & gunner crew platform
+    const axle = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.48, 0.58), ironMat);
+    axle.position.set(0, wheelRadius, 0);
     g.add(axle);
 
-    const trail = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45, 4.4), armorMat);
+    const platform = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 1.45), armorMat);
+    platform.position.set(0, 1.05, -0.45);
+    g.add(platform);
+
+    // Box recoil trail carriage with rear ground spade anchor
+    const trail = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.46, 4.5), armorMat);
     trail.position.set(0, 0.85, -2.1);
     trail.rotation.x = 0.28;
     g.add(trail);
 
-    // Elevated thick howitzer barrel + upper recuperator cylinder
+    const spade = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.72, 0.24), ironMat);
+    spade.position.set(0, 0.34, -4.15);
+    spade.rotation.x = -0.35;
+    g.add(spade);
+
+    // Angled armored gun shield flanking the breech
+    for (const side of [-0.95, 0.95]) {
+      const shield = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.65, 0.16), armorMat);
+      shield.position.set(side, 1.75, 0.48);
+      shield.rotation.x = -0.22;
+      g.add(shield);
+    }
+
+    // Elevation handwheel on left cheek
+    const handwheel = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.045, 6, 12), brassMat);
+    handwheel.rotation.y = Math.PI / 2;
+    handwheel.position.set(-0.92, 1.85, -0.55);
+    g.add(handwheel);
+
+    // Elevated thick tapered howitzer barrel + stepped breech ring + upper recuperator cylinder
     const pivot = new THREE.Group();
     pivot.name = 'barrelPivot';
-    pivot.position.set(0, 1.9, 0.0);
+    pivot.position.set(0, 1.98, 0.0);
 
-    const cradle = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.75, 2.2), armorMat);
+    const cradle = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.82, 2.35), armorMat);
     pivot.add(cradle);
 
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 5.2, 10), ironMat);
+    const breechRing = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.85, 12), armorMat);
+    breechRing.rotation.x = Math.PI / 2;
+    breechRing.position.set(0, 0.18, -0.9);
+    pivot.add(breechRing);
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.48, 5.4, 14), ironMat);
     barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.15, 1.85);
+    barrel.position.set(0, 0.18, 1.95);
     pivot.add(barrel);
 
-    const recuperator = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 3.6, 8), ironMat);
+    // Muzzle reinforcement band & dark hollow bore
+    const muzzleBand = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.37, 0.42, 14), armorMat);
+    muzzleBand.rotation.x = Math.PI / 2;
+    muzzleBand.position.set(0, 0.18, 4.48);
+    pivot.add(muzzleBand);
+
+    const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.12, 10), darkMat);
+    bore.rotation.x = Math.PI / 2;
+    bore.position.set(0, 0.18, 4.66);
+    pivot.add(bore);
+
+    // Paired upper hydraulic recuperator cylinder
+    const recuperator = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 3.85, 10), ironMat);
     recuperator.rotation.x = Math.PI / 2;
-    recuperator.position.set(0, 0.68, 1.15);
+    recuperator.position.set(0, 0.82, 1.25);
     pivot.add(recuperator);
+
+    const recCap = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.3, 10), armorMat);
+    recCap.rotation.x = Math.PI / 2;
+    recCap.position.set(0, 0.82, 3.18);
+    pivot.add(recCap);
 
     g.add(pivot);
 
-    // Wooden shell crate stacked beside the gun
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.72, 0.85), timberMat);
-    crate.position.set(2.5, 0.36, -0.8);
-    crate.rotation.y = 0.32;
+    // Stacked wooden ammo crate & upright brass artillery shells beside the gun
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.72, 0.9), timberMat);
+    crate.position.set(2.55, 0.36, -0.95);
+    crate.rotation.y = 0.28;
     g.add(crate);
+
+    for (let s = 0; s < 3; s++) {
+      const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.82, 8), brassMat);
+      shell.position.set(2.2 + s * 0.36, 0.41, -1.75 + (s % 2) * 0.12);
+      g.add(shell);
+    }
 
     return g;
   }
