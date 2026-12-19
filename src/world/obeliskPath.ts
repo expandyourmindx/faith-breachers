@@ -22,7 +22,10 @@ export interface BridgeSpan {
   end: Vec2;
   dirX: number;
   dirZ: number;
+  startY: number;
+  endY: number;
   deckY: number;
+  pitch: number;
   length: number;
   angle: number;
 }
@@ -318,10 +321,10 @@ export class ObeliskPathLayout {
 
       if (h < waterThreshold && !inWater) {
         inWater = true;
-        spanStartDist = Math.max(0, dist - 2.5);
+        spanStartDist = Math.max(0, dist - 4.0);
       } else if ((h >= waterThreshold || i === steps) && inWater) {
         inWater = false;
-        const spanEndDist = Math.min(this.totalLength, dist + 2.5);
+        const spanEndDist = Math.min(this.totalLength, dist + 4.0);
         const startPt = this.samplePathAtDist(spanStartDist);
         const endPt = this.samplePathAtDist(spanEndDist);
         const dx = endPt.x - startPt.x;
@@ -330,12 +333,25 @@ export class ObeliskPathLayout {
         if (len >= 3.0) {
           const dirX = dx / len;
           const dirZ = dz / len;
+          // Anchor both ends directly to the actual graded pathway height on each bank
+          const rawStartY = sampleHeight(startPt.x, startPt.z, params);
+          const rawEndY = sampleHeight(endPt.x, endPt.z, params);
+          const gradedStartY = this.getGradedHeight(startPt.t) ?? rawStartY;
+          const gradedEndY = this.getGradedHeight(endPt.t) ?? rawEndY;
+          const minClearY = params.waterLevel + 1.15;
+          const startY = Math.max(rawStartY, gradedStartY, minClearY);
+          const endY = Math.max(rawEndY, gradedEndY, minClearY);
+          const deckY = (startY + endY) * 0.5;
+          const pitch = Math.atan2(endY - startY, len);
           this.bridges.push({
             start: { x: startPt.x, z: startPt.z },
             end: { x: endPt.x, z: endPt.z },
             dirX,
             dirZ,
-            deckY: params.waterLevel + 1.15,
+            startY,
+            endY,
+            deckY,
+            pitch,
             length: len,
             angle: Math.atan2(dirX, dirZ),
           });
@@ -354,8 +370,9 @@ export class ObeliskPathLayout {
       // Project onto this bridge's local curve tangent axes
       const along = dx * b.dirX + dz * b.dirZ;
       const perp = Math.abs(-dx * b.dirZ + dz * b.dirX);
-      if (Math.abs(along) <= b.length * 0.5 + 0.4 && perp <= halfWidth) {
-        return b.deckY;
+      if (Math.abs(along) <= b.length * 0.5 + 1.2 && perp <= halfWidth) {
+        const u = Math.max(0, Math.min(1, (along + b.length * 0.5) / (b.length || 1)));
+        return b.startY * (1 - u) + b.endY * u;
       }
     }
     return null;
@@ -539,7 +556,7 @@ export class ObeliskPathLayout {
 
     group.add(obGroup);
 
-    // --- 2. BRIDGES SPANNING RIVERS ALONG THE PATH ---
+    // --- 2. BRIDGES SPANNING RIVERS ALONG THE PATH (anchored flush to both pathway banks) ---
     for (const b of this.bridges) {
       const bridgeGroup = new THREE.Group();
       const midX = (b.start.x + b.end.x) * 0.5;
@@ -547,49 +564,57 @@ export class ObeliskPathLayout {
       bridgeGroup.position.set(midX, b.deckY, midZ);
       bridgeGroup.rotation.y = b.angle;
 
+      // Embed the deck slightly (+2.4m) into both banks for a seamless path-to-bridge transition
+      const deckLen = Math.hypot(b.length, b.endY - b.startY) + 2.4;
+      const roadGroup = new THREE.Group();
+      roadGroup.rotation.x = -b.pitch;
+
       // Stone roadway deck
       const deck = new THREE.Mesh(
-        new THREE.BoxGeometry(5.0, 0.55, b.length),
+        new THREE.BoxGeometry(5.0, 0.55, deckLen),
         assets.stoneMat
       );
       deck.position.y = -0.26;
-      bridgeGroup.add(deck);
+      roadGroup.add(deck);
 
       // Low weathered stone parapet walls + battered end pillars
       for (const side of [-2.32, 2.32]) {
         const parapet = new THREE.Mesh(
-          new THREE.BoxGeometry(0.42, 1.05, b.length),
+          new THREE.BoxGeometry(0.42, 1.05, deckLen),
           assets.stoneMat
         );
         parapet.position.set(side, 0.45, 0);
-        bridgeGroup.add(parapet);
+        roadGroup.add(parapet);
 
         // Coping stone cap along top of parapet
         const coping = new THREE.Mesh(
-          new THREE.BoxGeometry(0.54, 0.2, b.length + 0.4),
+          new THREE.BoxGeometry(0.54, 0.2, deckLen + 0.4),
           assets.stoneMat
         );
         coping.position.set(side, 1.02, 0);
-        bridgeGroup.add(coping);
+        roadGroup.add(coping);
 
-        for (const zEnd of [-b.length * 0.5, b.length * 0.5]) {
+        for (const zEnd of [-deckLen * 0.5, deckLen * 0.5]) {
           const pier = new THREE.Mesh(
             new THREE.BoxGeometry(0.75, 1.65, 0.75),
             assets.stoneMat
           );
           pier.position.set(side, 0.68, zEnd);
-          bridgeGroup.add(pier);
+          roadGroup.add(pier);
         }
       }
+      bridgeGroup.add(roadGroup);
 
-      // Stone-arch understructure framing the sky-reflecting creek underneath
+      // Vertical stone-arch viaduct piers extending all the way down into the riverbed
       const archCount = Math.max(1, Math.round(b.length / 10));
       const archSpan = b.length / archCount;
-      const archHeight = Math.max(3.6, b.deckY - waterLevel + 3.2);
+      const bottomY = waterLevel - 4.0;
       const archDepth = 4.9;
 
       for (let a = 0; a < archCount; a++) {
         const zCenter = -b.length * 0.5 + (a + 0.5) * archSpan;
+        const localDeckY = b.deckY + (zCenter / (b.length || 1)) * (b.endY - b.startY);
+        const archHeight = Math.max(4.0, localDeckY - bottomY);
         const halfS = archSpan * 0.5;
         const shape = new THREE.Shape();
         shape.moveTo(-halfS, -archHeight);
@@ -611,7 +636,7 @@ export class ObeliskPathLayout {
         archGeo.translate(0, 0, -archDepth * 0.5);
         archGeo.rotateY(Math.PI / 2);
         const archMesh = new THREE.Mesh(archGeo, assets.stoneMat);
-        archMesh.position.set(0, -0.05, zCenter);
+        archMesh.position.set(0, localDeckY - b.deckY - 0.05, zCenter);
         bridgeGroup.add(archMesh);
       }
 
