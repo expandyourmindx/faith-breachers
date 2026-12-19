@@ -657,47 +657,88 @@ export class BattleLinePOI {
     return g;
   }
 
-  /** Multi-row leaning picket fence strung with sagging razor wire, breached where tanks pushed through */
+  /** Multi-row leaning screw-picket fence tangled with coiled concertina razor wire, breached at tank lanes */
   private buildRazorWireBelt(
     root: THREE.Group,
     timberMat: THREE.Material,
     wireMat: THREE.Material
   ): void {
-    const picketGeo = new THREE.CylinderGeometry(0.055, 0.075, 1.9, 4);
-    const zRows = [9.5, 12.8];
+    const coilMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#2c2826'),
+      roughness: 0.62,
+      metalness: 0.65,
+    });
+    const picketGeo = new THREE.CylinderGeometry(0.05, 0.08, 1.0, 5);
+    const coilGeo = new THREE.TorusGeometry(0.58, 0.024, 4, 12);
+    const zRows = [8.8, 11.4, 14.1];
+    const tankXs = [-24, 2, 28];
 
-    for (const rowZ of zRows) {
+    for (let rIdx = 0; rIdx < zRows.length; rIdx++) {
+      const rowZ = zRows[rIdx];
       const tops: THREE.Vector3[] = [];
       const mids: THREE.Vector3[] = [];
+      let prevBreached = true;
 
-      for (let x = -38; x <= 38; x += 4.2) {
-        // Leave tank-breached gaps around x = -22, x = +2, and x = +26
-        if (Math.abs(x + 22) < 3.6 || Math.abs(x - 2) < 3.6 || Math.abs(x - 26) < 3.6) {
+      for (let x = -40; x <= 40; x += 3.6) {
+        // Leave tank-breached gaps aligned directly with the 3 stalled Mark IV/V tanks
+        const nearTankDist = Math.min(...tankXs.map((tx) => Math.abs(x - tx)));
+        if (nearTankDist < 3.8) {
+          // Add a flattened crushed picket on the edge of the breach for storytelling
+          if (!prevBreached) {
+            const crushed = new THREE.Mesh(picketGeo, timberMat);
+            crushed.scale.set(1, 1.65, 1);
+            crushed.position.set(x, 0.35, rowZ);
+            crushed.rotation.set(0.85, 0.4, 0.55);
+            root.add(crushed);
+          }
           tops.length = 0;
           mids.length = 0;
+          prevBreached = true;
           continue;
         }
+        prevBreached = false;
 
-        const pz = rowZ + Math.sin(x * 0.25) * 0.8;
+        const pz = rowZ + Math.sin(x * 0.28 + rIdx) * 0.85;
+        const pH = 1.75 + Math.abs(Math.sin(x * 0.73 + rIdx * 2.1)) * 0.75;
         const picket = new THREE.Mesh(picketGeo, timberMat);
-        picket.position.set(x, 0.82, pz);
-        picket.rotation.set(Math.sin(x * 1.1) * 0.16, 0, Math.cos(x * 0.9) * 0.2);
+        picket.scale.set(1, pH, 1);
+        picket.position.set(x, pH * 0.46, pz);
+        picket.rotation.set(Math.sin(x * 1.1 + rIdx) * 0.16, 0, Math.cos(x * 0.9 - rIdx) * 0.2);
         root.add(picket);
 
-        const top = new THREE.Vector3(x, 1.55, pz);
-        const mid = new THREE.Vector3(x, 0.92, pz);
+        // Coiled concertina razor-wire loops wrapped along the fence base & mid-height
+        if (rIdx < 2) {
+          for (let c = 0; c < 2; c++) {
+            const coil = new THREE.Mesh(coilGeo, coilMat);
+            coil.position.set(
+              x + (c - 0.5) * 1.05,
+              0.56 + (c % 2) * 0.22,
+              pz + (Math.sin(x + c) * 0.24)
+            );
+            coil.rotation.set(
+              Math.sin(x * 0.5 + c) * 0.35,
+              c * 0.65 + rIdx * 0.4,
+              Math.cos(x * 0.8 + c) * 0.25
+            );
+            root.add(coil);
+          }
+        }
+
+        const top = new THREE.Vector3(x, pH * 0.86, pz);
+        const mid = new THREE.Vector3(x, pH * 0.5, pz);
         if (tops.length > 0) {
           const prevT = tops[tops.length - 1];
           const prevM = mids[mids.length - 1];
           const midT = prevT.clone().lerp(top, 0.5);
-          midT.y -= 0.26;
+          midT.y -= 0.24;
           const midM = prevM.clone().lerp(mid, 0.5);
-          midM.y -= 0.2;
+          midM.y -= 0.18;
 
           root.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(new THREE.QuadraticBezierCurve3(prevT, midT, top).getPoints(6)), wireMat));
           root.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(new THREE.QuadraticBezierCurve3(prevM, midM, mid).getPoints(6)), wireMat));
-          // Crossed diagonal barbed strand
+          // Crossed X-strands between consecutive posts
           root.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([prevT, mid]), wireMat));
+          root.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([prevM, top]), wireMat));
         }
         tops.push(top);
         mids.push(mid);
