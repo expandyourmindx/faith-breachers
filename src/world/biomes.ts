@@ -138,7 +138,9 @@ export class WorldSampler {
     const pathInfo = applyLayout && this.layout ? this.layout.getPathInfo(x, z) : null;
     const pathFactor = pathInfo ? pathInfo.pathFactor : 0;
     const arenaFactor = applyLayout && this.layout ? this.layout.getArenaFactor(x, z) : 0;
+    const pathClearWide = applyLayout && pathInfo ? 1.0 - smoothstep(6.0, 16.0, pathInfo.dist) : 0;
     const clearFactor = Math.max(pathFactor, arenaFactor);
+    const trenchClear = Math.max(arenaFactor, pathClearWide);
 
     // Macro rolling terrain
     const macro = this.elevationNoise.fbm(x * 0.0045, z * 0.0045, 4);
@@ -177,17 +179,17 @@ export class WorldSampler {
       const tVal = Math.abs(this.trenchNoise.noise(tx * 0.022, tz * 0.022));
       const cut = smoothstep(0.055, 0.015, tVal);
       const lip = smoothstep(0.11, 0.06, tVal) * (1.0 - cut);
-      trenchFactor = cut * trenchBiomeWeight * params.warScars * (1.0 - clearFactor);
+      trenchFactor = cut * trenchBiomeWeight * params.warScars * (1.0 - trenchClear);
       height -= trenchFactor * 2.4;
-      height += lip * 0.55 * trenchBiomeWeight * params.warScars * (1.0 - clearFactor);
+      height += lip * 0.55 * trenchBiomeWeight * params.warScars * (1.0 - trenchClear);
     }
 
-    // Shell craters (grid-jittered deterministic craters, suppressed on walkable path & obelisk arena)
+    // Shell craters (grid-jittered deterministic craters, suppressed on walkable path, shoulders & obelisk arena)
     let craterFactor = 0;
     const craterWeight =
       (biomes.burned * 0.9 + biomes.trenches * 1.0 + biomes.tundra * 0.25) *
       params.warScars *
-      (1.0 - clearFactor);
+      (1.0 - Math.max(clearFactor, pathClearWide * 0.9));
     if (craterWeight > 0.05) {
       const cellSize = 18;
       const cx = Math.floor(x / cellSize);
