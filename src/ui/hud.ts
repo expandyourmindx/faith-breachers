@@ -129,7 +129,8 @@ export class WorldHud {
               <div class="btn-grid">
                 <button id="btn-vm-fire" class="btn btn-subtle" type="button">Test Fire</button>
                 <button id="btn-vm-reload" class="btn btn-subtle" type="button">Reload (R)</button>
-                <button id="btn-vm-melee" class="btn" type="button" style="grid-column: span 2">Test Melee Bash (F)</button>
+                <button id="btn-vm-melee" class="btn" type="button">Melee (F)</button>
+                <button id="btn-vm-copy" class="btn btn-subtle" type="button">Copy Config</button>
               </div>
             </div>
             `
@@ -313,6 +314,34 @@ export class WorldHud {
       container.querySelector('#btn-vm-fire')?.addEventListener('click', () => viewmodel.playFire());
       container.querySelector('#btn-vm-reload')?.addEventListener('click', () => viewmodel.playReload());
       container.querySelector('#btn-vm-melee')?.addEventListener('click', () => viewmodel.playMelee());
+
+      const copyBtn = container.querySelector('#btn-vm-copy') as HTMLButtonElement | null;
+      copyBtn?.addEventListener('click', async () => {
+        const c = viewmodel.config;
+        const snippet = JSON.stringify(
+          {
+            offsetX: Number(c.offsetX.toFixed(3)),
+            offsetY: Number(c.offsetY.toFixed(3)),
+            offsetZ: Number(c.offsetZ.toFixed(3)),
+            rotX: Number(c.rotX.toFixed(3)),
+            rotY: Number(c.rotY.toFixed(4)),
+            rotZ: Number(c.rotZ.toFixed(3)),
+            scale: Number(c.scale.toFixed(4)),
+            fov: Number(c.fov.toFixed(0)),
+          },
+          null,
+          2
+        );
+        try {
+          await navigator.clipboard.writeText(snippet);
+          copyBtn.textContent = 'Copied!';
+          setTimeout(() => {
+            copyBtn.textContent = 'Copy Config';
+          }, 1400);
+        } catch {
+          window.prompt('Copy viewmodel config:', snippet);
+        }
+      });
     }
   }
 

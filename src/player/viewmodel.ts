@@ -254,25 +254,25 @@ export class ViewmodelSystem {
     this.prevYaw = yaw;
     this.prevPitch = pitch;
 
-    const targetSwayX = THREE.MathUtils.clamp(-dyaw * 0.42, -0.055, 0.055);
-    const targetSwayY = THREE.MathUtils.clamp(-dpitch * 0.32, -0.04, 0.04);
-    this.swayX += (targetSwayX - this.swayX) * Math.min(1, dt * 11);
-    this.swayY += (targetSwayY - this.swayY) * Math.min(1, dt * 11);
+    const targetSwayX = THREE.MathUtils.clamp(-dyaw * 0.28, -0.032, 0.032);
+    const targetSwayY = THREE.MathUtils.clamp(-dpitch * 0.22, -0.024, 0.024);
+    this.swayX += (targetSwayX - this.swayX) * Math.min(1, dt * 12);
+    this.swayY += (targetSwayY - this.swayY) * Math.min(1, dt * 12);
 
-    // --- 2. Idle Breathing + Smooth Figure-8 Walk Bob ---
+    // --- 2. Idle Breathing + Subtle Heavy Figure-8 Walk Bob ---
     const isMoving = movement.grounded && movement.speed > 1.2 && !movement.isSliding;
     this.walkWeight += ((isMoving ? 1 : 0) - this.walkWeight) * Math.min(1, dt * 9);
-    const speedRatio = Math.min(1.6, movement.speed / 13.5);
+    const speedRatio = Math.min(1.5, movement.speed / 13.5);
     if (isMoving) {
-      this.walkPhase += dt * (8.6 * speedRatio);
+      this.walkPhase += dt * (6.4 * speedRatio);
     }
 
-    const breatheY = Math.sin(this.elapsed * 2.1) * 0.0065;
-    const breatheX = Math.cos(this.elapsed * 1.05) * 0.003;
-    const bobX = Math.sin(this.walkPhase * 0.5) * 0.022 * this.walkWeight;
-    const bobY = Math.abs(Math.sin(this.walkPhase)) * -0.024 * this.walkWeight;
-    const bobPitch = Math.sin(this.walkPhase) * 0.022 * this.walkWeight;
-    const bobRoll = Math.cos(this.walkPhase * 0.5) * 0.018 * this.walkWeight;
+    const breatheY = Math.sin(this.elapsed * 1.8) * 0.0028;
+    const breatheX = Math.cos(this.elapsed * 0.9) * 0.0012;
+    const bobX = Math.sin(this.walkPhase * 0.5) * 0.007 * this.walkWeight;
+    const bobY = Math.abs(Math.sin(this.walkPhase)) * -0.008 * this.walkWeight;
+    const bobPitch = Math.sin(this.walkPhase) * 0.008 * this.walkWeight;
+    const bobRoll = Math.cos(this.walkPhase * 0.5) * 0.006 * this.walkWeight;
 
     // --- 3. Jump / Fall / Landing Thud ---
     if (!this.wasGrounded && movement.grounded && this.prevVertSpeed < -3.0) {
