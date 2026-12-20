@@ -1,5 +1,6 @@
 import { ATMOSPHERE_PRESETS } from '../world/atmosphere';
 import { AtmospherePresetId, BiomeId, WorldParams } from '../world/types';
+import { ViewmodelSystem } from '../player/viewmodel';
 import { PlayerMovementState } from './controls';
 
 export interface HudCallbacks {
@@ -39,7 +40,7 @@ export class WorldHud {
   private gasWarningEl: HTMLElement;
   private lastDashBarCount = 0;
 
-  constructor(container: HTMLElement, params: WorldParams, callbacks: HudCallbacks) {
+  constructor(container: HTMLElement, params: WorldParams, callbacks: HudCallbacks, viewmodel?: ViewmodelSystem) {
     container.innerHTML = `
       <div id="hud">
         <div id="telemetry" class="panel">
@@ -107,6 +108,33 @@ export class WorldHud {
                 <button id="btn-lock" class="btn btn-subtle" type="button">FPS Look</button>
               </div>
             </div>
+
+            ${
+              viewmodel
+                ? `
+            <div class="control-group">
+              <div class="control-label"><span>FP Arms Tuner</span><span id="val-vm-status" class="val">Live</span></div>
+              <div class="control-label"><span>Offset X</span><span id="val-vm-x" class="val">${viewmodel.config.offsetX.toFixed(2)}</span></div>
+              <input id="rng-vm-x" type="range" min="-0.4" max="0.4" step="0.01" value="${viewmodel.config.offsetX}" />
+              <div class="control-label"><span>Offset Y</span><span id="val-vm-y" class="val">${viewmodel.config.offsetY.toFixed(2)}</span></div>
+              <input id="rng-vm-y" type="range" min="-0.7" max="0.2" step="0.01" value="${viewmodel.config.offsetY}" />
+              <div class="control-label"><span>Offset Z</span><span id="val-vm-z" class="val">${viewmodel.config.offsetZ.toFixed(2)}</span></div>
+              <input id="rng-vm-z" type="range" min="-0.8" max="0.4" step="0.01" value="${viewmodel.config.offsetZ}" />
+              <div class="control-label"><span>Pitch</span><span id="val-vm-rx" class="val">${viewmodel.config.rotX.toFixed(2)}</span></div>
+              <input id="rng-vm-rx" type="range" min="-0.8" max="0.8" step="0.01" value="${viewmodel.config.rotX}" />
+              <div class="control-label"><span>Scale</span><span id="val-vm-s" class="val">${viewmodel.config.scale.toFixed(4)}</span></div>
+              <input id="rng-vm-s" type="range" min="0.004" max="0.025" step="0.0005" value="${viewmodel.config.scale}" />
+              <div class="control-label"><span>VM FOV</span><span id="val-vm-fov" class="val">${viewmodel.config.fov.toFixed(0)}°</span></div>
+              <input id="rng-vm-fov" type="range" min="40" max="90" step="1" value="${viewmodel.config.fov}" />
+              <div class="btn-grid">
+                <button id="btn-vm-fire" class="btn btn-subtle" type="button">Test Fire</button>
+                <button id="btn-vm-reload" class="btn btn-subtle" type="button">Reload (R)</button>
+                <button id="btn-vm-melee" class="btn" type="button" style="grid-column: span 2">Test Melee Bash (F)</button>
+              </div>
+            </div>
+            `
+                : ''
+            }
 
             <div class="control-group">
               <div class="control-label"><span>Jump to Biome / POI</span></div>
@@ -264,6 +292,28 @@ export class WorldHud {
 
     const depotBtn = container.querySelector('#btn-train-depot') as HTMLButtonElement;
     depotBtn.addEventListener('click', () => callbacks.onTeleportTrainDepot());
+
+    if (viewmodel) {
+      const bindVm = (sel: string, valSel: string, apply: (v: number) => string) => {
+        const rng = container.querySelector(sel) as HTMLInputElement | null;
+        const val = container.querySelector(valSel);
+        if (!rng || !val) return;
+        rng.addEventListener('input', () => {
+          val.textContent = apply(parseFloat(rng.value));
+          viewmodel.applyConfig();
+        });
+      };
+      bindVm('#rng-vm-x', '#val-vm-x', (v) => { viewmodel.config.offsetX = v; return v.toFixed(2); });
+      bindVm('#rng-vm-y', '#val-vm-y', (v) => { viewmodel.config.offsetY = v; return v.toFixed(2); });
+      bindVm('#rng-vm-z', '#val-vm-z', (v) => { viewmodel.config.offsetZ = v; return v.toFixed(2); });
+      bindVm('#rng-vm-rx', '#val-vm-rx', (v) => { viewmodel.config.rotX = v; return v.toFixed(2); });
+      bindVm('#rng-vm-s', '#val-vm-s', (v) => { viewmodel.config.scale = v; return v.toFixed(4); });
+      bindVm('#rng-vm-fov', '#val-vm-fov', (v) => { viewmodel.config.fov = v; return `${v.toFixed(0)}°`; });
+
+      container.querySelector('#btn-vm-fire')?.addEventListener('click', () => viewmodel.playFire());
+      container.querySelector('#btn-vm-reload')?.addEventListener('click', () => viewmodel.playReload());
+      container.querySelector('#btn-vm-melee')?.addEventListener('click', () => viewmodel.playMelee());
+    }
   }
 
   private bindRebuildSlider(

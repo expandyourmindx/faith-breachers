@@ -17,6 +17,7 @@ import { ValleyMistSystem } from './world/valleyMist';
 import { BiomeId, GAS_START_RADIUS, PLAYABLE_RADIUS, WorldParams } from './world/types';
 import { ExplorerControls } from './ui/controls';
 import { WorldHud } from './ui/hud';
+import { ViewmodelSystem } from './player/viewmodel';
 
 const app = document.getElementById('app')!;
 
@@ -66,8 +67,28 @@ const propAssets = createSharedPropAssets();
 const chunkManager = new ChunkManager(scene, sampler, propAssets, atmosphere.waterMaterial);
 const setDressing = new SetDressingSystem(scene);
 
-// Controls & HUD
+// Controls, Viewmodel & HUD
 const controls = new ExplorerControls(camera, renderer.domElement);
+const viewmodel = new ViewmodelSystem(window.innerWidth / window.innerHeight, params.atmosphere);
+
+// Render the first-person arms on top of the world with a depth clear so they never clip walls/terrain
+const viewmodelPass = new RenderPass(viewmodel.scene, viewmodel.camera);
+viewmodelPass.clear = false;
+viewmodelPass.clearDepth = true;
+composer.passes.splice(1, 0, viewmodelPass);
+
+// Quick test keys for viewmodel action animations (ignored inside inputs)
+window.addEventListener('keydown', (e: KeyboardEvent) => {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if (params.flyMode) return;
+  if (e.code === 'KeyF') viewmodel.playMelee();
+  else if (e.code === 'KeyR') viewmodel.playReload();
+});
+renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
+  if (e.button === 0 && controls.isPointerLocked && !params.flyMode) {
+    viewmodel.playFire();
+  }
+});
 
 function spawnPlayerWithObeliskSightline(): void {
   const sp = layout.spawnPos;
@@ -88,6 +109,7 @@ const hud = new WorldHud(hudRoot, params, {
     atmosphere.applyPreset(params.atmosphere, params.fogDensity, scene);
     valleyMist.applyPreset(params.atmosphere);
     valleyMist.setWaterLevel(params.waterLevel);
+    viewmodel.applyAtmosphere(params.atmosphere);
     audioBus.emit('world:atmosphere', { preset: params.atmosphere, fogDensity: params.fogDensity });
     if (rebuildTerrain) {
       layout = sampler.initLayout(params);
@@ -177,13 +199,14 @@ const hud = new WorldHud(hudRoot, params, {
   onTogglePointerLock: () => {
     controls.requestPointerLock();
   },
-});
+}, viewmodel);
 
 controls.onLockChange = (locked) => hud.setPointerLocked(locked);
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  viewmodel.setAspect(window.innerWidth / window.innerHeight);
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
 });
@@ -217,6 +240,9 @@ function animate(now: number): void {
   }
 
   controls.update(dt, sampler, params, chunkManager.collisions);
+  const movementState = controls.getState();
+  viewmodel.config.visible = !params.flyMode;
+  viewmodel.update(dt, movementState, camera);
   atmosphere.setBeaconTarget(
     layout.obeliskPos.x,
     360,
@@ -266,7 +292,7 @@ function animate(now: number): void {
     activeChunks,
     currentFps,
     gasIntensity,
-    controls.getState()
+    movementState
   );
 
   composer.render();
