@@ -1,7 +1,88 @@
 import * as THREE from 'three';
+import { audioBus, SurfaceType } from '../audio/events';
 import { WorldSampler } from '../world/biomes';
 import { CollisionWorld } from '../world/collision';
-import { PLAYABLE_RADIUS, WorldParams } from '../world/types';
+import { PLAYABLE_RADIUS, TerrainSample, WorldParams } from '../world/types';
+
+/**
+ * Tunable movement parameters designed to be scaled by roguelike run upgrades.
+ * Baseline values aim for a powerful, weighty, punchy feel (Doom Eternal-inspired)
+ * with plenty of headroom for speed, dash, jump, and slam power scaling.
+ */
+export interface PlayerMovementStats {
+  baseSpeed: number;
+  groundAccel: number;
+  groundFriction: number;
+  airAccel: number;
+  airDrag: number;
+  gravity: number;
+  jumpVelocity: number;
+  maxAirJumps: number;
+  coyoteTime: number;
+  jumpBufferTime: number;
+  eyeHeight: number;
+  crouchHeight: number;
+  crouchSpeedMultiplier: number;
+  slideBoost: number;
+  slideDuration: number;
+  slideCooldown: number;
+  dashSpeed: number;
+  dashDuration: number;
+  dashCooldown: number;
+  maxDashCharges: number;
+  slamSpeed: number;
+  maxSlopeAngleDeg: number;
+  stepIntervalBase: number;
+  fovBase: number;
+  fovSpeedBoost: number;
+  fovDashBoost: number;
+}
+
+export const DEFAULT_PLAYER_STATS: PlayerMovementStats = {
+  baseSpeed: 13.5,
+  groundAccel: 115,
+  groundFriction: 11.5,
+  airAccel: 42,
+  airDrag: 1.2,
+  gravity: 32,
+  jumpVelocity: 11.8,
+  maxAirJumps: 1,
+  coyoteTime: 0.14,
+  jumpBufferTime: 0.14,
+  eyeHeight: 2.15,
+  crouchHeight: 1.25,
+  crouchSpeedMultiplier: 0.62,
+  slideBoost: 24,
+  slideDuration: 0.62,
+  slideCooldown: 0.5,
+  dashSpeed: 40,
+  dashDuration: 0.17,
+  dashCooldown: 1.35,
+  maxDashCharges: 2,
+  slamSpeed: 44,
+  maxSlopeAngleDeg: 52,
+  stepIntervalBase: 0.36,
+  fovBase: 72,
+  fovSpeedBoost: 7,
+  fovDashBoost: 14,
+};
+
+export interface PlayerMovementState {
+  grounded: boolean;
+  speed: number;
+  verticalSpeed: number;
+  dashCharges: number;
+  maxDashCharges: number;
+  dashRechargeProgress: number;
+  airJumpsLeft: number;
+  isDashing: boolean;
+  isSliding: boolean;
+  isCrouching: boolean;
+  isSlamming: boolean;
+}
+
+const SLIDE_MIN_SPEED = 8.0;
+const PLAYER_RADIUS = 0.7;
 
 export class ExplorerControls {
   private camera: THREE.PerspectiveCamera;
@@ -12,6 +93,51 @@ export class ExplorerControls {
   private isDragging = false;
   private lastMouseX = 0;
   private lastMouseY = 0;
+
+  // Scalable movement stats (mutate or replace during roguelike runs)
+  public stats: PlayerMovementStats = { ...DEFAULT_PLAYER_STATS };
+
+  // Dynamic physics state
+  private velocity = new THREE.Vector3();
+  private grounded = false;
+  private coyoteTimer = 0;
+  private jumpBufferTimer = 0;
+  private airJumpsLeft = DEFAULT_PLAYER_STATS.maxAirJumps;
+
+  // Dash state
+  private dashCharges = DEFAULT_PLAYER_STATS.maxDashCharges;
+  private dashRechargeTimer = 0;
+  private dashTimer = 0;
+  private dashDir = new THREE.Vector3();
+
+  // Crouch / slide / slam state
+  private currentEyeHeight = DEFAULT_PLAYER_STATS.eyeHeight;
+  private isSliding = false;
+  private isCrouching = false;
+  private slideTimer = 0;
+  private slideCooldownTimer = 0;
+  private slideDir = new THREE.Vector3();
+  private slideStartPending = false;
+  private isSlamming = false;
+
+  // Camera juice (head-bob, strafe roll, landing punch, micro-shake, FOV)
+  private bobPhase = 0;
+  private stepTimer = 0;
+  private currentRoll = 0;
+  private landOffset = 0;
+  private landVel = 0;
+  private shakeIntensity = 0;
+  private currentFov = DEFAULT_PLAYER_STATS.fovBase;
+  private lastCamOffsetY = 0;
+  private lastFlyMode = false;
+
+  // Reusable scratch vectors to avoid per-frame allocations
+  private readonly forwardVec = new THREE.Vector3();
+  private readonly rightVec = new THREE.Vector3();
+  private readonly wishDir = new THREE.Vector3();
+  private readonly flyEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly yawEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
   public isPointerLocked = false;
   public onLockChange?: (locked: boolean) => void;
 
@@ -19,9 +145,13 @@ export class ExplorerControls {
     this.camera = camera;
     this.domElement = domElement;
     this.camera.rotation.order = 'YXZ';
+    this.currentFov = this.stats.fovBase;
+    this.camera.fov = this.currentFov;
+    this.camera.updateProjectionMatrix();
 
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
     this.domElement.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('mousemove', this.onMouseMove);
@@ -30,6 +160,32 @@ export class ExplorerControls {
 
   public requestPointerLock(): void {
     this.domElement.requestPointerLock?.();
+  }
+
+  public resetStats(): void {
+    this.stats = { ...DEFAULT_PLAYER_STATS };
+    this.dashCharges = this.stats.maxDashCharges;
+    this.airJumpsLeft = this.stats.maxAirJumps;
+    this.dashRechargeTimer = 0;
+  }
+
+  public getState(): PlayerMovementState {
+    return {
+      grounded: this.grounded,
+      speed: Math.hypot(this.velocity.x, this.velocity.z),
+      verticalSpeed: this.velocity.y,
+      dashCharges: this.dashCharges,
+      maxDashCharges: this.stats.maxDashCharges,
+      dashRechargeProgress:
+        this.dashCharges < this.stats.maxDashCharges
+          ? 1 - Math.max(0, this.dashRechargeTimer) / this.stats.dashCooldown
+          : 1,
+      airJumpsLeft: this.airJumpsLeft,
+      isDashing: this.dashTimer > 0,
+      isSliding: this.isSliding,
+      isCrouching: this.isCrouching,
+      isSlamming: this.isSlamming,
+    };
   }
 
   public lookAt(tx: number, ty: number, tz: number): void {
@@ -48,9 +204,32 @@ export class ExplorerControls {
     this.onLockChange?.(this.isPointerLocked);
   };
 
+  private onBlur = (): void => {
+    this.keys.clear();
+    this.isDragging = false;
+  };
+
   private onKeyDown = (e: KeyboardEvent): void => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+      e.preventDefault();
+    }
+    const isFresh = !this.keys.has(e.code);
     this.keys.add(e.code);
+
+    if (!isFresh || this.lastFlyMode) return;
+
+    if (e.code === 'Space') {
+      this.jumpBufferTimer = this.stats.jumpBufferTime;
+    }
+
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      this.tryDash();
+    }
+
+    if (e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'KeyC') {
+      this.trySlideOrSlam();
+    }
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
@@ -88,39 +267,388 @@ export class ExplorerControls {
     this.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, this.pitch - dy * sensitivity));
   };
 
-  public update(dt: number, sampler: WorldSampler, params: WorldParams, collisions?: CollisionWorld): void {
-    this.camera.rotation.y = this.yaw;
-    this.camera.rotation.x = this.pitch;
+  private computeWishDirection(includePitch: boolean): THREE.Vector3 {
+    const euler = includePitch ? this.flyEuler.set(this.pitch, this.yaw, 0, 'YXZ') : this.yawEuler.set(0, this.yaw, 0, 'YXZ');
+    this.forwardVec.set(0, 0, -1).applyEuler(euler);
+    this.rightVec.set(1, 0, 0).applyEuler(this.yawEuler.set(0, this.yaw, 0, 'YXZ'));
 
-    const speed = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 48 : 16) * dt;
-    const forward = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(params.flyMode ? this.pitch : 0, this.yaw, 0, 'YXZ'));
-    const right = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(0, this.yaw, 0, 'YXZ'));
+    this.wishDir.set(0, 0, 0);
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) this.wishDir.add(this.forwardVec);
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) this.wishDir.sub(this.forwardVec);
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) this.wishDir.add(this.rightVec);
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this.wishDir.sub(this.rightVec);
 
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) this.camera.position.addScaledVector(forward, speed);
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) this.camera.position.addScaledVector(forward, -speed);
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) this.camera.position.addScaledVector(right, speed);
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this.camera.position.addScaledVector(right, -speed);
+    if (this.wishDir.lengthSq() > 0) this.wishDir.normalize();
+    return this.wishDir;
+  }
 
-    const bridgeY = sampler.layout?.getBridgeDeckHeight(this.camera.position.x, this.camera.position.z) ?? null;
-    const terrainY = sampler.sample(this.camera.position.x, this.camera.position.z, params).height;
+  private tryDash(): void {
+    if (this.dashCharges <= 0 || this.dashTimer > 0) return;
+
+    const dir = this.computeWishDirection(false);
+    if (dir.lengthSq() < 0.01) {
+      this.dashDir.set(0, 0, -1).applyEuler(this.yawEuler.set(0, this.yaw, 0, 'YXZ'));
+    } else {
+      this.dashDir.copy(dir);
+    }
+
+    this.dashCharges--;
+    this.dashTimer = this.stats.dashDuration;
+    this.isSliding = false;
+    this.isSlamming = false;
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
+
+    // Cancel downward fall slightly so dashes feel crisp & aerial
+    if (this.velocity.y < 0) this.velocity.y = 0;
+
+    if (this.dashRechargeTimer <= 0) {
+      this.dashRechargeTimer = this.stats.dashCooldown;
+    }
+
+    audioBus.emit('player:dash', {
+      chargesLeft: this.dashCharges,
+      direction: { x: this.dashDir.x, y: 0, z: this.dashDir.z },
+      position: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+    });
+  }
+
+  private trySlideOrSlam(): void {
+    if (!this.grounded) {
+      if (!this.isSlamming) {
+        this.isSlamming = true;
+        this.dashTimer = 0;
+        this.velocity.y = -this.stats.slamSpeed;
+      }
+      return;
+    }
+
+    const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    if (horizSpeed >= SLIDE_MIN_SPEED && this.slideCooldownTimer <= 0 && !this.isSliding) {
+      this.isSliding = true;
+      this.slideTimer = this.stats.slideDuration;
+      this.slideCooldownTimer = this.stats.slideCooldown;
+      const dir = this.computeWishDirection(false);
+      if (dir.lengthSq() > 0.01) {
+        this.slideDir.copy(dir);
+      } else {
+        this.slideDir.set(this.velocity.x, 0, this.velocity.z).normalize();
+      }
+      const boost = Math.max(horizSpeed, this.stats.slideBoost);
+      this.velocity.x = this.slideDir.x * boost;
+      this.velocity.z = this.slideDir.z * boost;
+      this.slideStartPending = true;
+    }
+  }
+
+  private detectSurface(bridgeY: number | null, terrainY: number, sample: TerrainSample, waterLevel: number): SurfaceType {
+    if (bridgeY !== null && bridgeY >= terrainY - 0.15) return 'bridge';
+    if (terrainY < waterLevel - 0.05) return 'water';
+    if (sample.pathFactor > 0.45) return 'path';
+    if (sample.trenchFactor > 0.4) return 'trenches';
+    return sample.biomes.dominant;
+  }
+
+  private sampleFloor(x: number, z: number, sampler: WorldSampler, params: WorldParams) {
+    const bridgeY = sampler.layout?.getBridgeDeckHeight(x, z) ?? null;
+    const sample = sampler.sample(x, z, params);
+    const terrainY = sample.height;
     const floorY = bridgeY !== null ? Math.max(terrainY, bridgeY) : terrainY;
+    const ground = Math.max(params.waterLevel - 0.5, floorY);
+    return { bridgeY, sample, terrainY, floorY, ground };
+  }
 
+  public update(dt: number, sampler: WorldSampler, params: WorldParams, collisions?: CollisionWorld): void {
+    this.lastFlyMode = params.flyMode;
+
+    // Remove previous frame's visual camera offset so physics height never drifts
+    if (this.lastCamOffsetY !== 0) {
+      this.camera.position.y -= this.lastCamOffsetY;
+      this.lastCamOffsetY = 0;
+    }
+
+    // --- FLY MODE (debug / world inspection) ---
     if (params.flyMode) {
-      if (this.keys.has('Space') || this.keys.has('KeyE')) this.camera.position.y += speed * 0.85;
-      if (this.keys.has('KeyC') || this.keys.has('KeyQ')) this.camera.position.y -= speed * 0.85;
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.y = this.yaw;
+      this.camera.rotation.x = this.pitch;
+      this.camera.rotation.z = 0;
+
+      const flySpeed = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 48 : 16) * dt;
+      const dir = this.computeWishDirection(true);
+      this.camera.position.addScaledVector(dir, flySpeed);
+
+      if (this.keys.has('Space') || this.keys.has('KeyE')) this.camera.position.y += flySpeed * 0.85;
+      if (this.keys.has('KeyC') || this.keys.has('KeyQ')) this.camera.position.y -= flySpeed * 0.85;
+
+      const { floorY } = this.sampleFloor(this.camera.position.x, this.camera.position.z, sampler, params);
       if (this.camera.position.y < floorY + 1.5) {
         this.camera.position.y = floorY + 1.5;
       }
-    } else {
-      const ground = Math.max(params.waterLevel - 0.5, floorY);
-      const targetY = ground + 2.2;
-      this.camera.position.y += (targetY - this.camera.position.y) * Math.min(1, dt * 12);
+
+      collisions?.resolve(this.camera.position, PLAYER_RADIUS);
+      this.clampToWorldBoundary();
+      this.velocity.set(0, 0, 0);
+      this.isSliding = false;
+      this.isSlamming = false;
+      this.dashTimer = 0;
+      return;
     }
 
-    // Resolve smooth sliding collisions against props, trees, spikes, walls, and POIs
-    collisions?.resolve(this.camera.position, 0.7);
+    // --- GROUNDED COMBAT CONTROLLER (Doom Eternal-inspired) ---
+    const s = this.stats;
 
-    // Clamp player within the mustard gas world boundary
+    // Timers
+    if (this.jumpBufferTimer > 0) this.jumpBufferTimer -= dt;
+    if (this.coyoteTimer > 0) this.coyoteTimer -= dt;
+    if (this.slideCooldownTimer > 0) this.slideCooldownTimer -= dt;
+
+    if (this.dashCharges < s.maxDashCharges) {
+      this.dashRechargeTimer -= dt;
+      if (this.dashRechargeTimer <= 0) {
+        this.dashCharges++;
+        this.dashRechargeTimer = this.dashCharges < s.maxDashCharges ? s.dashCooldown : 0;
+      }
+    }
+
+    const crouchHeld = this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.keys.has('KeyC');
+    const wish = this.computeWishDirection(false);
+
+    // Handle active dash vs normal movement
+    if (this.dashTimer > 0) {
+      this.dashTimer -= dt;
+      this.velocity.x = this.dashDir.x * s.dashSpeed;
+      this.velocity.z = this.dashDir.z * s.dashSpeed;
+      if (this.dashTimer <= 0) {
+        // Carry brisk momentum out of the dash so chaining feels lethal
+        const carry = s.baseSpeed * 1.35;
+        this.velocity.x = this.dashDir.x * carry;
+        this.velocity.z = this.dashDir.z * carry;
+      }
+    } else if (this.isSliding) {
+      this.slideTimer -= dt;
+      const slideDecel = 14;
+      const curSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+      const nextSpeed = Math.max(s.baseSpeed * 0.7, curSpeed - slideDecel * dt);
+      this.velocity.x = this.slideDir.x * nextSpeed;
+      this.velocity.z = this.slideDir.z * nextSpeed;
+
+      // Small lateral steering during slide
+      const strafeSteer = wish.dot(this.rightVec);
+      this.velocity.addScaledVector(this.rightVec, strafeSteer * 12 * dt);
+
+      if (this.slideTimer <= 0 || !crouchHeld) {
+        this.isSliding = false;
+        const floorInfo = this.sampleFloor(this.camera.position.x, this.camera.position.z, sampler, params);
+        audioBus.emit('player:slide', {
+          active: false,
+          surface: this.detectSurface(floorInfo.bridgeY, floorInfo.terrainY, floorInfo.sample, params.waterLevel),
+          position: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+        });
+      }
+    } else {
+      this.isCrouching = this.grounded && crouchHeld;
+      const targetSpeed = s.baseSpeed * (this.isCrouching ? s.crouchSpeedMultiplier : 1.0);
+
+      if (this.grounded) {
+        // Crisp ground friction
+        const curSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+        if (curSpeed > 0.001) {
+          const drop = curSpeed * s.groundFriction * dt;
+          const scale = Math.max(0, curSpeed - drop) / curSpeed;
+          this.velocity.x *= scale;
+          this.velocity.z *= scale;
+        }
+        // Punchy acceleration toward wish direction
+        if (wish.lengthSq() > 0) {
+          this.velocity.x += wish.x * s.groundAccel * dt;
+          this.velocity.z += wish.z * s.groundAccel * dt;
+          const newSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+          if (newSpeed > targetSpeed) {
+            const overScale = Math.max(targetSpeed, newSpeed - s.groundFriction * 4.5 * dt) / newSpeed;
+            this.velocity.x *= overScale;
+            this.velocity.z *= overScale;
+          }
+        }
+      } else {
+        // Strong Doom-style air control with gentle drag
+        const drag = Math.max(0, 1 - s.airDrag * dt);
+        this.velocity.x *= drag;
+        this.velocity.z *= drag;
+        if (wish.lengthSq() > 0) {
+          this.velocity.x += wish.x * s.airAccel * dt;
+          this.velocity.z += wish.z * s.airAccel * dt;
+          const maxAir = Math.max(s.baseSpeed * 1.4, Math.hypot(this.velocity.x, this.velocity.z));
+          const cap = Math.min(maxAir, s.dashSpeed);
+          const curAir = Math.hypot(this.velocity.x, this.velocity.z);
+          if (curAir > cap) {
+            this.velocity.x *= cap / curAir;
+            this.velocity.z *= cap / curAir;
+          }
+        }
+      }
+    }
+
+    // Jump / Double Jump with coyote time & jump buffering
+    if (this.jumpBufferTimer > 0) {
+      if (this.grounded || this.coyoteTimer > 0) {
+        this.executeJump(false);
+      } else if (this.airJumpsLeft > 0) {
+        this.airJumpsLeft--;
+        this.executeJump(true);
+      }
+    }
+
+    // Gravity
+    if (!this.grounded && this.dashTimer <= 0) {
+      this.velocity.y -= s.gravity * dt;
+    }
+
+    // Slope resistance when grounded and trying to climb overly steep cliffs/trench walls
+    const prevX = this.camera.position.x;
+    const prevZ = this.camera.position.z;
+    const nextX = prevX + this.velocity.x * dt;
+    const nextZ = prevZ + this.velocity.z * dt;
+
+    if (this.grounded && this.velocity.y <= 0.1) {
+      const prevFloor = this.sampleFloor(prevX, prevZ, sampler, params).ground;
+      const nextFloor = this.sampleFloor(nextX, nextZ, sampler, params).ground;
+      const stepDist = Math.hypot(nextX - prevX, nextZ - prevZ);
+      if (stepDist > 0.001) {
+        const slopeDeg = Math.atan2(nextFloor - prevFloor, stepDist) * (180 / Math.PI);
+        if (slopeDeg > s.maxSlopeAngleDeg) {
+          // Heavily resist climbing sheer faces while keeping lateral slide
+          this.camera.position.x += this.velocity.x * dt * 0.25;
+          this.camera.position.z += this.velocity.z * dt * 0.25;
+        } else {
+          this.camera.position.x = nextX;
+          this.camera.position.z = nextZ;
+        }
+      }
+    } else {
+      this.camera.position.x = nextX;
+      this.camera.position.z = nextZ;
+    }
+
+    // Smooth horizontal collision resolution
+    collisions?.resolve(this.camera.position, PLAYER_RADIUS);
+    this.clampToWorldBoundary();
+
+    // Vertical ground check & landing impact
+    const targetEye = this.isSliding || this.isCrouching ? s.crouchHeight : s.eyeHeight;
+    this.currentEyeHeight += (targetEye - this.currentEyeHeight) * Math.min(1, dt * 16);
+
+    const floorInfo = this.sampleFloor(this.camera.position.x, this.camera.position.z, sampler, params);
+    const feetY = this.camera.position.y - this.currentEyeHeight + this.velocity.y * dt;
+    const surface = this.detectSurface(floorInfo.bridgeY, floorInfo.terrainY, floorInfo.sample, params.waterLevel);
+
+    if (this.slideStartPending) {
+      this.slideStartPending = false;
+      audioBus.emit('player:slide', {
+        active: true,
+        surface,
+        position: { x: this.camera.position.x, y: floorInfo.ground, z: this.camera.position.z },
+      });
+    }
+
+    const wasGrounded = this.grounded;
+    if (feetY <= floorInfo.ground + (wasGrounded && this.velocity.y <= 0 ? 0.55 : 0.05)) {
+      const impactSpeed = -this.velocity.y;
+      if (!wasGrounded && impactSpeed > 3.5) {
+        const wasSlam = this.isSlamming;
+        this.landVel -= Math.min(14, impactSpeed * (wasSlam ? 0.52 : 0.28));
+        this.shakeIntensity = Math.max(this.shakeIntensity, wasSlam ? 0.55 : Math.min(0.28, impactSpeed * 0.012));
+        audioBus.emit('player:land', {
+          impactSpeed,
+          surface,
+          slam: wasSlam,
+          position: { x: this.camera.position.x, y: floorInfo.ground, z: this.camera.position.z },
+        });
+      }
+      this.grounded = true;
+      this.isSlamming = false;
+      this.coyoteTimer = s.coyoteTime;
+      this.airJumpsLeft = s.maxAirJumps;
+      this.velocity.y = 0;
+      this.camera.position.y = floorInfo.ground + this.currentEyeHeight;
+    } else {
+      this.grounded = false;
+      this.camera.position.y = feetY + this.currentEyeHeight;
+    }
+
+    // Footsteps audio events & head-bob
+    const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    if (this.grounded && horizSpeed > 1.8 && !this.isSliding) {
+      const speedRatio = Math.min(1.8, horizSpeed / s.baseSpeed);
+      this.bobPhase += dt * (8.2 * speedRatio);
+      this.stepTimer -= dt * speedRatio;
+      if (this.stepTimer <= 0) {
+        this.stepTimer = s.stepIntervalBase * (this.isCrouching ? 1.35 : 1.0);
+        audioBus.emit('player:step', {
+          surface,
+          position: { x: this.camera.position.x, y: floorInfo.ground, z: this.camera.position.z },
+          speed: horizSpeed,
+        });
+      }
+    } else {
+      this.stepTimer = Math.min(this.stepTimer, 0.08);
+    }
+
+    // Landing camera spring dip (weighty Doom thud)
+    const springK = 190;
+    const damping = 18;
+    this.landVel += (-this.landOffset * springK - this.landVel * damping) * dt;
+    this.landOffset += this.landVel * dt;
+
+    // Micro screen shake decay
+    this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.1);
+    const shakeX = this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 0.25 : 0;
+    const shakeY = this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 0.25 : 0;
+
+    // Strafe & dash camera roll (subtle tactile bank)
+    const strafeInput =
+      (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
+      (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+    const targetRoll = -strafeInput * (this.dashTimer > 0 ? 0.055 : 0.028) - (this.isSliding ? 0.025 : 0);
+    this.currentRoll += (targetRoll - this.currentRoll) * Math.min(1, dt * 12);
+
+    // Subtle head-bob offset applied strictly to camera height & pitch feel
+    const bobAmp = this.grounded && !this.isSliding && horizSpeed > 1.8 ? Math.min(0.085, (horizSpeed / s.baseSpeed) * 0.065) : 0;
+    const bobY = Math.sin(this.bobPhase) * bobAmp;
+
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.y = this.yaw + shakeX * 0.04;
+    this.camera.rotation.x = this.pitch + shakeY * 0.04;
+    this.camera.rotation.z = this.currentRoll;
+    const camOffsetY = this.landOffset * 0.28 + bobY + shakeY * 0.14;
+    this.camera.position.y += camOffsetY;
+    this.lastCamOffsetY = camOffsetY;
+
+    // Dynamic FOV kick for speed, slide, and dash
+    const speedFactor = Math.max(0, Math.min(1, (horizSpeed - s.baseSpeed * 0.4) / (s.baseSpeed * 1.1)));
+    const targetFov = s.fovBase + speedFactor * s.fovSpeedBoost + (this.dashTimer > 0 ? s.fovDashBoost : 0);
+    if (Math.abs(targetFov - this.currentFov) > 0.02) {
+      this.currentFov += (targetFov - this.currentFov) * Math.min(1, dt * 11);
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private executeJump(isAirJump: boolean): void {
+    this.jumpBufferTimer = 0;
+    this.coyoteTimer = 0;
+    this.grounded = false;
+    this.isSliding = false;
+    this.isSlamming = false;
+    this.velocity.y = this.stats.jumpVelocity * (isAirJump ? 0.96 : 1.0);
+    this.landVel += isAirJump ? 2.2 : 1.4;
+
+    audioBus.emit('player:jump', {
+      airJump: isAirJump,
+      position: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+    });
+  }
+
+  private clampToWorldBoundary(): void {
     const distSq = this.camera.position.x * this.camera.position.x + this.camera.position.z * this.camera.position.z;
     if (distSq > PLAYABLE_RADIUS * PLAYABLE_RADIUS) {
       const dist = Math.sqrt(distSq);

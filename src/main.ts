@@ -28,12 +28,12 @@ const params: WorldParams = {
   spikeIntensity: 1.0,
   warScars: 1.0,
   foliageDensity: 1.0,
-  flyMode: true,
+  flyMode: false,
 };
 
 // Scene, Camera, Renderer
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.2, 2100);
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.2, 2100);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -265,7 +265,8 @@ function animate(now: number): void {
     curSample.biomes.dominant,
     activeChunks,
     currentFps,
-    gasIntensity
+    gasIntensity,
+    controls.getState()
   );
 
   composer.render();

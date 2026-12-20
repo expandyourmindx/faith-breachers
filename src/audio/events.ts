@@ -19,6 +19,14 @@ export interface AudioEventMap {
   'player:gas': { intensity: number; inside: boolean };
   /** Fired periodically while walking on the ground (great for footsteps/surface foley). */
   'player:step': { surface: SurfaceType; position: Vec3Like; speed: number };
+  /** Fired on jump or mid-air double-jump takeoff. */
+  'player:jump': { airJump: boolean; position: Vec3Like };
+  /** Fired on landing from a jump, fall, or ground slam. */
+  'player:land': { impactSpeed: number; surface: SurfaceType; slam: boolean; position: Vec3Like };
+  /** Fired when triggering a directional dash. */
+  'player:dash': { chargesLeft: number; direction: Vec3Like; position: Vec3Like };
+  /** Fired when entering or exiting a power slide. */
+  'player:slide': { active: boolean; surface: SurfaceType; position: Vec3Like };
   /** Fired when a zeppelin airship fires a distant shell. */
   'airship:fire': { position: Vec3Like; target: Vec3Like; distance: number };
   /** Fired when a zeppelin shell bursts in the distance. */

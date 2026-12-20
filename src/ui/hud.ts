@@ -1,5 +1,6 @@
 import { ATMOSPHERE_PRESETS } from '../world/atmosphere';
 import { AtmospherePresetId, BiomeId, WorldParams } from '../world/types';
+import { PlayerMovementState } from './controls';
 
 export interface HudCallbacks {
   onParamsChange: (rebuildTerrain: boolean) => void;
@@ -27,6 +28,8 @@ export class WorldHud {
   private biomeEl: HTMLElement;
   private chunksEl: HTMLElement;
   private fpsEl: HTMLElement;
+  private speedEl: HTMLElement;
+  private dashEl: HTMLElement;
   private crosshairEl: HTMLElement;
   private gasVignetteEl: HTMLElement;
   private gasWarningEl: HTMLElement;
@@ -40,6 +43,8 @@ export class WorldHud {
           <div class="telemetry-row"><span>COORDS</span><span id="hud-coords">0, 0, 0</span></div>
           <div class="telemetry-row"><span>CHUNKS</span><span id="hud-chunks">0</span></div>
           <div class="telemetry-row"><span>FPS</span><span id="hud-fps">60</span></div>
+          <div class="telemetry-row"><span>SPEED</span><span id="hud-speed">0.0 m/s</span></div>
+          <div class="telemetry-row"><span>DASH</span><span id="hud-dash">■■</span></div>
           <div id="gas-warning">⚠ MUSTARD GAS PERIMETER</div>
         </div>
 
@@ -120,9 +125,10 @@ export class WorldHud {
 
         <div id="hint" class="panel">
           <span><span class="kbd">WASD</span> Move</span>
-          <span><span class="kbd">Drag</span> or <span class="kbd">FPS Look</span> Turn</span>
-          <span><span class="kbd">Shift</span> Boost</span>
-          <span><span class="kbd">Space/Q</span> Up/Down</span>
+          <span><span class="kbd">Space</span> Jump ×2</span>
+          <span><span class="kbd">Shift</span> Dash</span>
+          <span><span class="kbd">C/Ctrl</span> Slide / Slam</span>
+          <span><span class="kbd">FPS Look</span> Turn</span>
         </div>
 
         <div id="crosshair"></div>
@@ -134,6 +140,8 @@ export class WorldHud {
     this.biomeEl = container.querySelector('#hud-biome')!;
     this.chunksEl = container.querySelector('#hud-chunks')!;
     this.fpsEl = container.querySelector('#hud-fps')!;
+    this.speedEl = container.querySelector('#hud-speed')!;
+    this.dashEl = container.querySelector('#hud-dash')!;
     this.crosshairEl = container.querySelector('#crosshair')!;
     this.gasVignetteEl = container.querySelector('#gas-vignette')!;
     this.gasWarningEl = container.querySelector('#gas-warning')!;
@@ -258,12 +266,19 @@ export class WorldHud {
     biome: BiomeId,
     chunks: number,
     fps: number,
-    gasIntensity = 0
+    gasIntensity = 0,
+    movement?: PlayerMovementState
   ): void {
     this.coordsEl.textContent = `${x.toFixed(0)}, ${y.toFixed(1)}, ${z.toFixed(0)}`;
     this.biomeEl.textContent = BIOME_LABELS[biome];
     this.chunksEl.textContent = String(chunks);
     this.fpsEl.textContent = String(Math.round(fps));
+    if (movement) {
+      this.speedEl.textContent = `${movement.speed.toFixed(1)} m/s`;
+      const full = '■'.repeat(Math.max(0, movement.dashCharges));
+      const empty = '□'.repeat(Math.max(0, movement.maxDashCharges - movement.dashCharges));
+      this.dashEl.textContent = full + empty;
+    }
     this.gasVignetteEl.style.opacity = String(Math.min(1, Math.max(0, gasIntensity)));
     this.gasWarningEl.classList.toggle('active', gasIntensity > 0.05);
   }
