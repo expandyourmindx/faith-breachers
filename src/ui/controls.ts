@@ -122,6 +122,7 @@ export class ExplorerControls {
 
   // Camera juice (head-bob, strafe roll, landing punch, micro-shake, FOV)
   private bobPhase = 0;
+  private bobWeight = 0;
   private stepTimer = 0;
   private currentRoll = 0;
   private landOffset = 0;
@@ -569,17 +570,27 @@ export class ExplorerControls {
       this.coyoteTimer = s.coyoteTime;
       this.airJumpsLeft = s.maxAirJumps;
       this.velocity.y = 0;
-      this.camera.position.y = floorInfo.ground + this.currentEyeHeight;
+      const targetCamY = floorInfo.ground + this.currentEyeHeight;
+      if (wasGrounded) {
+        // Smooth out micro-bumps/facets in procedural terrain while hugging slopes tightly
+        this.camera.position.y += (targetCamY - this.camera.position.y) * Math.min(1, dt * 16);
+      } else {
+        this.camera.position.y = targetCamY;
+      }
     } else {
       this.grounded = false;
       this.camera.position.y = feetY + this.currentEyeHeight;
     }
 
-    // Footsteps audio events & head-bob
+    // Footsteps audio events & smooth subtle head-bob
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-    if (this.grounded && horizSpeed > 1.8 && !this.isSliding) {
-      const speedRatio = Math.min(1.8, horizSpeed / s.baseSpeed);
-      this.bobPhase += dt * (8.2 * speedRatio);
+    const isWalking = this.grounded && horizSpeed > 1.8 && !this.isSliding;
+    const targetBobWeight = isWalking ? 1 : 0;
+    this.bobWeight += (targetBobWeight - this.bobWeight) * Math.min(1, dt * 8);
+
+    if (isWalking) {
+      const speedRatio = Math.min(1.6, horizSpeed / s.baseSpeed);
+      this.bobPhase += dt * (6.8 * speedRatio);
       this.stepTimer -= dt * speedRatio;
       if (this.stepTimer <= 0) {
         this.stepTimer = s.stepIntervalBase * (this.isCrouching ? 1.35 : 1.0);
@@ -611,8 +622,8 @@ export class ExplorerControls {
     const targetRoll = -strafeInput * (this.dashTimer > 0 ? 0.055 : 0.028) - (this.isSliding ? 0.025 : 0);
     this.currentRoll += (targetRoll - this.currentRoll) * Math.min(1, dt * 12);
 
-    // Subtle head-bob offset applied strictly to camera height & pitch feel
-    const bobAmp = this.grounded && !this.isSliding && horizSpeed > 1.8 ? Math.min(0.085, (horizSpeed / s.baseSpeed) * 0.065) : 0;
+    // Smooth, subtle head-bob offset (blended via bobWeight so starts/stops never pop)
+    const bobAmp = Math.min(0.036, (horizSpeed / s.baseSpeed) * 0.028) * this.bobWeight;
     const bobY = Math.sin(this.bobPhase) * bobAmp;
 
     this.camera.rotation.order = 'YXZ';
