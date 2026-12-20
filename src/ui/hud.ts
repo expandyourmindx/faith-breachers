@@ -284,7 +284,7 @@ export class WorldHud {
   }
 
   public toggleDevPanel(): void {
-    this.controlsPanelEl.classList.toggle('hidden');
+    this.hudRootEl.classList.toggle('dev-hidden');
   }
 
   public toggleHud(): void {

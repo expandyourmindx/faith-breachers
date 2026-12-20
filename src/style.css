@@ -96,7 +96,10 @@ canvas {
   gap: 14px;
 }
 
-#controls.hidden {
+#controls.hidden,
+#hud.dev-hidden #controls,
+#hud.dev-hidden #telemetry,
+#hud.dev-hidden #hint {
   display: none;
 }
 
