@@ -29,10 +29,15 @@ export class WorldHud {
   private chunksEl: HTMLElement;
   private fpsEl: HTMLElement;
   private speedEl: HTMLElement;
-  private dashEl: HTMLElement;
+  private dashHudEl: HTMLElement;
+  private dashBarsEl: HTMLElement;
+  private dashCountEl: HTMLElement;
+  private controlsPanelEl: HTMLElement;
+  private hudRootEl: HTMLElement;
   private crosshairEl: HTMLElement;
   private gasVignetteEl: HTMLElement;
   private gasWarningEl: HTMLElement;
+  private lastDashBarCount = 0;
 
   constructor(container: HTMLElement, params: WorldParams, callbacks: HudCallbacks) {
     container.innerHTML = `
@@ -44,7 +49,6 @@ export class WorldHud {
           <div class="telemetry-row"><span>CHUNKS</span><span id="hud-chunks">0</span></div>
           <div class="telemetry-row"><span>FPS</span><span id="hud-fps">60</span></div>
           <div class="telemetry-row"><span>SPEED</span><span id="hud-speed">0.0 m/s</span></div>
-          <div class="telemetry-row"><span>DASH</span><span id="hud-dash">■■</span></div>
           <div id="gas-warning">⚠ MUSTARD GAS PERIMETER</div>
         </div>
 
@@ -127,8 +131,17 @@ export class WorldHud {
           <span><span class="kbd">WASD</span> Move</span>
           <span><span class="kbd">Space</span> Jump ×2</span>
           <span><span class="kbd">Shift</span> Dash</span>
-          <span><span class="kbd">C/Ctrl</span> Slide / Slam</span>
-          <span><span class="kbd">FPS Look</span> Turn</span>
+          <span><span class="kbd">C/Ctrl</span> Slide/Slam</span>
+          <span><span class="kbd">F1</span> Panel</span>
+          <span><span class="kbd">F2</span> HUD</span>
+        </div>
+
+        <div id="dash-hud" class="panel">
+          <div class="dash-header">
+            <span class="dash-label">DASH</span>
+            <span id="dash-count" class="dash-count">2/2</span>
+          </div>
+          <div id="dash-bars" class="dash-bars"></div>
         </div>
 
         <div id="crosshair"></div>
@@ -141,16 +154,31 @@ export class WorldHud {
     this.chunksEl = container.querySelector('#hud-chunks')!;
     this.fpsEl = container.querySelector('#hud-fps')!;
     this.speedEl = container.querySelector('#hud-speed')!;
-    this.dashEl = container.querySelector('#hud-dash')!;
+    this.dashHudEl = container.querySelector('#dash-hud')!;
+    this.dashBarsEl = container.querySelector('#dash-bars')!;
+    this.dashCountEl = container.querySelector('#dash-count')!;
+    this.hudRootEl = container.querySelector('#hud')!;
+    this.controlsPanelEl = container.querySelector('#controls')!;
     this.crosshairEl = container.querySelector('#crosshair')!;
     this.gasVignetteEl = container.querySelector('#gas-vignette')!;
     this.gasWarningEl = container.querySelector('#gas-warning')!;
 
-    const controlsPanel = container.querySelector('#controls')!;
+    const controlsPanel = this.controlsPanelEl;
     const collapseBtn = container.querySelector('#btn-collapse') as HTMLButtonElement;
     collapseBtn.addEventListener('click', () => {
       controlsPanel.classList.toggle('collapsed');
       collapseBtn.textContent = controlsPanel.classList.contains('collapsed') ? 'Controls' : 'Hide';
+    });
+
+    window.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (e.code === 'F1') {
+        e.preventDefault();
+        this.toggleDevPanel();
+      } else if (e.code === 'F2') {
+        e.preventDefault();
+        this.toggleHud();
+      }
     });
 
     const seedInput = container.querySelector('#inp-seed') as HTMLInputElement;
@@ -255,8 +283,30 @@ export class WorldHud {
     });
   }
 
+  public toggleDevPanel(): void {
+    this.controlsPanelEl.classList.toggle('hidden');
+  }
+
+  public toggleHud(): void {
+    this.hudRootEl.classList.toggle('hud-hidden');
+  }
+
   public setPointerLocked(locked: boolean): void {
     this.crosshairEl.classList.toggle('active', locked);
+  }
+
+  private renderDashBars(maxCharges: number): void {
+    if (this.lastDashBarCount === maxCharges) return;
+    this.lastDashBarCount = maxCharges;
+    this.dashBarsEl.innerHTML = '';
+    for (let i = 0; i < maxCharges; i++) {
+      const pip = document.createElement('div');
+      pip.className = 'dash-pip';
+      const fill = document.createElement('div');
+      fill.className = 'dash-pip-fill';
+      pip.appendChild(fill);
+      this.dashBarsEl.appendChild(pip);
+    }
   }
 
   public updateTelemetry(
@@ -275,9 +325,24 @@ export class WorldHud {
     this.fpsEl.textContent = String(Math.round(fps));
     if (movement) {
       this.speedEl.textContent = `${movement.speed.toFixed(1)} m/s`;
-      const full = '■'.repeat(Math.max(0, movement.dashCharges));
-      const empty = '□'.repeat(Math.max(0, movement.maxDashCharges - movement.dashCharges));
-      this.dashEl.textContent = full + empty;
+      this.renderDashBars(movement.maxDashCharges);
+      this.dashCountEl.textContent = `${movement.dashCharges}/${movement.maxDashCharges}`;
+      this.dashHudEl.classList.toggle('dashing', movement.isDashing);
+      const pips = this.dashBarsEl.children;
+      for (let i = 0; i < pips.length; i++) {
+        const pip = pips[i] as HTMLElement;
+        const fill = pip.firstElementChild as HTMLElement;
+        if (i < movement.dashCharges) {
+          pip.classList.add('ready');
+          fill.style.width = '100%';
+        } else if (i === movement.dashCharges) {
+          pip.classList.remove('ready');
+          fill.style.width = `${Math.max(0, Math.min(100, movement.dashRechargeProgress * 100)).toFixed(1)}%`;
+        } else {
+          pip.classList.remove('ready');
+          fill.style.width = '0%';
+        }
+      }
     }
     this.gasVignetteEl.style.opacity = String(Math.min(1, Math.max(0, gasIntensity)));
     this.gasWarningEl.classList.toggle('active', gasIntensity > 0.05);
