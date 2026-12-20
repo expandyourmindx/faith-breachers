@@ -42,10 +42,10 @@ export const DEFAULT_PLAYER_STATS: PlayerMovementStats = {
   baseSpeed: 13.5,
   groundAccel: 115,
   groundFriction: 11.5,
-  airAccel: 42,
-  airDrag: 1.2,
-  gravity: 32,
-  jumpVelocity: 11.8,
+  airAccel: 18,
+  airDrag: 2.4,
+  gravity: 38,
+  jumpVelocity: 12.2,
   maxAirJumps: 1,
   coyoteTime: 0.14,
   jumpBufferTime: 0.14,
@@ -470,19 +470,18 @@ export class ExplorerControls {
           }
         }
       } else {
-        // Strong Doom-style air control with gentle drag
+        // Controlled mid-air steering without runaway speed gain or gliding
         const drag = Math.max(0, 1 - s.airDrag * dt);
         this.velocity.x *= drag;
         this.velocity.z *= drag;
         if (wish.lengthSq() > 0) {
-          this.velocity.x += wish.x * s.airAccel * dt;
-          this.velocity.z += wish.z * s.airAccel * dt;
-          const maxAir = Math.max(s.baseSpeed * 1.4, Math.hypot(this.velocity.x, this.velocity.z));
-          const cap = Math.min(maxAir, s.dashSpeed);
-          const curAir = Math.hypot(this.velocity.x, this.velocity.z);
-          if (curAir > cap) {
-            this.velocity.x *= cap / curAir;
-            this.velocity.z *= cap / curAir;
+          const targetAirSpeed = s.baseSpeed * 0.92;
+          const speedInWish = this.velocity.x * wish.x + this.velocity.z * wish.z;
+          const addCap = targetAirSpeed - speedInWish;
+          if (addCap > 0) {
+            const accel = Math.min(addCap, s.airAccel * dt);
+            this.velocity.x += wish.x * accel;
+            this.velocity.z += wish.z * accel;
           }
         }
       }
@@ -553,10 +552,11 @@ export class ExplorerControls {
     const wasGrounded = this.grounded;
     if (feetY <= floorInfo.ground + (wasGrounded && this.velocity.y <= 0 ? 0.55 : 0.05)) {
       const impactSpeed = -this.velocity.y;
-      if (!wasGrounded && impactSpeed > 3.5) {
+      if (!wasGrounded && impactSpeed > 3.0) {
         const wasSlam = this.isSlamming;
-        this.landVel -= Math.min(14, impactSpeed * (wasSlam ? 0.52 : 0.28));
-        this.shakeIntensity = Math.max(this.shakeIntensity, wasSlam ? 0.55 : Math.min(0.28, impactSpeed * 0.012));
+        this.landVel -= Math.min(18, impactSpeed * (wasSlam ? 0.85 : 0.48));
+        const landShake = wasSlam ? 0.65 : Math.min(0.32, Math.max(0.08, (impactSpeed - 4) * 0.022));
+        this.shakeIntensity = Math.max(this.shakeIntensity, landShake);
         audioBus.emit('player:land', {
           impactSpeed,
           surface,
@@ -600,9 +600,9 @@ export class ExplorerControls {
     this.landOffset += this.landVel * dt;
 
     // Micro screen shake decay
-    this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.1);
-    const shakeX = this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 0.25 : 0;
-    const shakeY = this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 0.25 : 0;
+    this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.6);
+    const shakeX = this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 0.34 : 0;
+    const shakeY = this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 0.34 : 0;
 
     // Strafe & dash camera roll (subtle tactile bank)
     const strafeInput =
@@ -616,10 +616,10 @@ export class ExplorerControls {
     const bobY = Math.sin(this.bobPhase) * bobAmp;
 
     this.camera.rotation.order = 'YXZ';
-    this.camera.rotation.y = this.yaw + shakeX * 0.04;
-    this.camera.rotation.x = this.pitch + shakeY * 0.04;
+    this.camera.rotation.y = this.yaw + shakeX * 0.055;
+    this.camera.rotation.x = this.pitch + this.landOffset * 0.032 + shakeY * 0.055;
     this.camera.rotation.z = this.currentRoll;
-    const camOffsetY = this.landOffset * 0.28 + bobY + shakeY * 0.14;
+    const camOffsetY = this.landOffset * 0.42 + bobY + shakeY * 0.22;
     this.camera.position.y += camOffsetY;
     this.lastCamOffsetY = camOffsetY;
 
