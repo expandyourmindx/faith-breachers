@@ -207,46 +207,67 @@ export class RigStudio {
   private createPlayerHelper(): THREE.Group {
     const group = new THREE.Group();
 
-    // Wireframe cylinder matching PLAYER_RADIUS = 0.7m and eyeHeight = 2.15m (camera eye at y=0)
+    // Player Collider Cylinder matching PLAYER_RADIUS = 0.7m and eyeHeight = 2.15m (eye at y=0)
+    // Uses DoubleSide + crisp rings so it stays clearly visible even when orbiting INSIDE the cylinder!
     const eyeHeight = 2.15;
-    const cylGeo = new THREE.CylinderGeometry(0.7, 0.7, eyeHeight, 20, 1, true);
+    const r = 0.7;
+
+    const cylGeo = new THREE.CylinderGeometry(r, r, eyeHeight, 24, 1, true);
     const cylMat = new THREE.MeshBasicMaterial({
       color: 0x6ba6ff,
       wireframe: true,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.28,
+      side: THREE.DoubleSide,
       depthWrite: false,
     });
     const cyl = new THREE.Mesh(cylGeo, cylMat);
     cyl.position.set(0, -eyeHeight * 0.5, 0);
     group.add(cyl);
 
-    // Subtle foot ring on the floor
-    const ringGeo = new THREE.RingGeometry(0.68, 0.72, 32);
-    ringGeo.rotateX(-Math.PI / 2);
+    // Crisp horizontal reference rings at feet, knee, waist, chest, and eye height
     const ringMat = new THREE.MeshBasicMaterial({
       color: 0x6ba6ff,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.65,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.position.set(0, -eyeHeight + 0.005, 0);
-    group.add(ring);
+    for (const y of [-eyeHeight + 0.005, -1.5, -1.0, -0.45, 0]) {
+      const ringGeo = new THREE.RingGeometry(r - 0.012, r + 0.012, 40);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.set(0, y, 0);
+      group.add(ring);
+    }
 
     // Eye camera point + forward sightline arrow along -Z
-    const eyeGeo = new THREE.SphereGeometry(0.035, 10, 8);
+    const eyeGeo = new THREE.SphereGeometry(0.032, 12, 10);
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffd066, depthWrite: false });
     const eyeDot = new THREE.Mesh(eyeGeo, eyeMat);
     group.add(eyeDot);
 
+    // Tiny wireframe camera frustum cone pointing down -Z so exact 1st-person POV is obvious
+    const frustumGeo = new THREE.ConeGeometry(0.16, 0.28, 4, 1, true);
+    frustumGeo.rotateX(Math.PI / 2);
+    frustumGeo.rotateZ(Math.PI / 4);
+    const frustumMat = new THREE.MeshBasicMaterial({
+      color: 0xffd066,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.75,
+      depthWrite: false,
+    });
+    const frustum = new THREE.Mesh(frustumGeo, frustumMat);
+    frustum.position.set(0, 0, -0.14);
+    group.add(frustum);
+
     const arrow = new THREE.ArrowHelper(
       new THREE.Vector3(0, 0, -1),
       new THREE.Vector3(0, 0, 0),
-      0.85,
+      1.1,
       0xffd066,
-      0.14,
+      0.16,
       0.08
     );
     group.add(arrow);
@@ -361,6 +382,7 @@ export class RigStudio {
     else if (e.code === 'KeyV') this.cycleViewMode();
     else if (e.code === 'KeyQ') this.toggleSpace();
     else if (e.code === 'KeyZ') this.focusOrbitOnTarget();
+    else if (e.code === 'Digit0') this.setTarget('armsRoot');
     else if (e.code === 'Digit1') this.setTarget('gun');
     else if (e.code === 'Digit2') this.setTarget('R_arm_024');
     else if (e.code === 'Digit3') this.setTarget('R_elbow_025');
