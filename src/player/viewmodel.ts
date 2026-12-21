@@ -19,17 +19,17 @@ export interface ViewmodelConfig {
 }
 
 export const DEFAULT_VIEWMODEL_CONFIG: ViewmodelConfig = {
-  offsetX: 0.0,
-  offsetY: -0.26,
-  offsetZ: -0.14,
-  rotX: 0.0,
-  rotY: Math.PI,
-  rotZ: 0.0,
-  scale: 0.01,
-  fov: 62,
-  idleSway: 0.15,
-  walkBob: 0.5,
-  lookSway: 0.5,
+  offsetX: 0,
+  offsetY: -0.015,
+  offsetZ: -0.02,
+  rotX: -0.67,
+  rotY: 3.14,
+  rotZ: 0,
+  scale: 0.03,
+  fov: 35,
+  idleSway: 0.02,
+  walkBob: 0.02,
+  lookSway: 0.02,
   visible: true,
 };
 
