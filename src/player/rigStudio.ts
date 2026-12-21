@@ -13,7 +13,13 @@ interface JointGroup {
 }
 
 const JOINT_GROUPS: JointGroup[] = [
-  { label: 'Weapon', items: [{ id: 'gun', label: 'Gun (Mannlicher)' }] },
+  {
+    label: 'Rig & Weapon',
+    items: [
+      { id: 'armsRoot', label: 'Arms Root (Framing)' },
+      { id: 'gun', label: 'Gun (Mannlicher)' },
+    ],
+  },
   {
     label: 'Right Arm',
     items: [
@@ -110,6 +116,7 @@ export class RigStudio {
   private readonly gizmo: TransformControls;
   private readonly gizmoHelper: THREE.Object3D;
   private readonly gridHelper: THREE.GridHelper;
+  private readonly playerHelperGroup: THREE.Group;
   private readonly pillEl: HTMLElement;
   private readonly splitOverlayEl: HTMLElement;
   private readonly jointSelectEl: HTMLSelectElement;
@@ -160,10 +167,15 @@ export class RigStudio {
     this.gizmoHelper.visible = false;
     this.viewmodel.scene.add(this.gizmoHelper);
 
-    this.gridHelper = new THREE.GridHelper(2.0, 20, 0xb8382c, 0x333036);
-    this.gridHelper.position.set(0, -0.65, -0.2);
+    this.gridHelper = new THREE.GridHelper(3.0, 24, 0xb8382c, 0x333036);
+    this.gridHelper.position.set(0, -2.15, 0);
     this.gridHelper.visible = false;
     this.viewmodel.scene.add(this.gridHelper);
+
+    // Subtle Player Collider Cylinder (r=0.7m, eye=2.15m) + 1st-Person Eye/Forward indicator
+    this.playerHelperGroup = this.createPlayerHelper();
+    this.playerHelperGroup.visible = false;
+    this.viewmodel.scene.add(this.playerHelperGroup);
 
     // Pause OrbitControls while dragging a gizmo handle & snapshot for Undo on drag start
     this.gizmo.addEventListener('dragging-changed', (event) => {
@@ -190,6 +202,56 @@ export class RigStudio {
     document.body.appendChild(this.pillEl);
 
     window.addEventListener('keydown', this.onKeyDown);
+  }
+
+  private createPlayerHelper(): THREE.Group {
+    const group = new THREE.Group();
+
+    // Wireframe cylinder matching PLAYER_RADIUS = 0.7m and eyeHeight = 2.15m (camera eye at y=0)
+    const eyeHeight = 2.15;
+    const cylGeo = new THREE.CylinderGeometry(0.7, 0.7, eyeHeight, 20, 1, true);
+    const cylMat = new THREE.MeshBasicMaterial({
+      color: 0x6ba6ff,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    });
+    const cyl = new THREE.Mesh(cylGeo, cylMat);
+    cyl.position.set(0, -eyeHeight * 0.5, 0);
+    group.add(cyl);
+
+    // Subtle foot ring on the floor
+    const ringGeo = new THREE.RingGeometry(0.68, 0.72, 32);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x6ba6ff,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.set(0, -eyeHeight + 0.005, 0);
+    group.add(ring);
+
+    // Eye camera point + forward sightline arrow along -Z
+    const eyeGeo = new THREE.SphereGeometry(0.035, 10, 8);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffd066, depthWrite: false });
+    const eyeDot = new THREE.Mesh(eyeGeo, eyeMat);
+    group.add(eyeDot);
+
+    const arrow = new THREE.ArrowHelper(
+      new THREE.Vector3(0, 0, -1),
+      new THREE.Vector3(0, 0, 0),
+      0.85,
+      0xffd066,
+      0.14,
+      0.08
+    );
+    group.add(arrow);
+
+    return group;
   }
 
   private createSplitOverlay(): HTMLElement {
@@ -335,7 +397,18 @@ export class RigStudio {
 
   public resetSelected(): void {
     this.pushUndoSnapshot();
-    if (this.targetId === 'gun') {
+    if (this.targetId === 'armsRoot') {
+      Object.assign(this.viewmodel.config, {
+        offsetX: 0,
+        offsetY: -0.005,
+        offsetZ: -0.015,
+        rotX: -0.49,
+        rotY: 3.14,
+        rotZ: 0.03,
+        scale: 0.03,
+      });
+      this.viewmodel.applyConfig();
+    } else if (this.targetId === 'gun') {
       Object.assign(this.viewmodel.weaponFit, DEFAULT_WEAPON_FIT);
       this.viewmodel.weaponAnchor.position.set(
         DEFAULT_WEAPON_FIT.offsetX,
@@ -378,6 +451,7 @@ export class RigStudio {
     this.viewmodel.studioMode = next;
     this.gizmoHelper.visible = next;
     this.gridHelper.visible = next;
+    this.playerHelperGroup.visible = next;
     this.pillEl.classList.toggle('active', next);
 
     if (next) {
@@ -403,8 +477,10 @@ export class RigStudio {
 
   private focusOrbitOnTarget(): void {
     const focusObj =
-      (this.targetId === 'gun' ? this.viewmodel.rightHandSocket : this.viewmodel.getBone(this.targetId)) ??
-      this.viewmodel.weaponAnchor;
+      this.targetId === 'armsRoot'
+        ? this.viewmodel.modelAnchor
+        : (this.targetId === 'gun' ? this.viewmodel.rightHandSocket : this.viewmodel.getBone(this.targetId)) ??
+          this.viewmodel.weaponAnchor;
     focusObj.updateWorldMatrix(true, false);
     focusObj.getWorldPosition(this.tmpWorldPos);
     if (this.tmpWorldPos.lengthSq() > 0.0001) {
@@ -421,10 +497,14 @@ export class RigStudio {
     }
   }
 
+  private isTransformableTarget(): boolean {
+    return this.targetId === 'gun' || this.targetId === 'armsRoot';
+  }
+
   public setTarget(target: string): void {
     this.targetId = target;
     this.jointSelectEl.value = target;
-    if (target !== 'gun' && this.gizmoMode !== 'rotate') {
+    if (!this.isTransformableTarget() && this.gizmoMode !== 'rotate') {
       this.gizmoMode = 'rotate';
     }
     this.attachTarget();
@@ -432,7 +512,7 @@ export class RigStudio {
   }
 
   public setMode(mode: GizmoMode): void {
-    if (this.targetId !== 'gun' && mode !== 'rotate') {
+    if (!this.isTransformableTarget() && mode !== 'rotate') {
       this.gizmoMode = 'rotate';
     } else {
       this.gizmoMode = mode;
@@ -475,7 +555,12 @@ export class RigStudio {
   }
 
   private attachTarget(): void {
-    const obj = this.targetId === 'gun' ? this.viewmodel.weaponAnchor : this.viewmodel.getBone(this.targetId);
+    const obj =
+      this.targetId === 'armsRoot'
+        ? this.viewmodel.modelAnchor
+        : this.targetId === 'gun'
+          ? this.viewmodel.weaponAnchor
+          : this.viewmodel.getBone(this.targetId);
     if (obj) {
       this.gizmo.setMode(this.gizmoMode);
       this.gizmo.attach(obj);
@@ -489,7 +574,7 @@ export class RigStudio {
     this.pillEl.querySelectorAll('[data-mode]').forEach((btn) => {
       const m = (btn as HTMLElement).dataset.mode as GizmoMode;
       btn.classList.toggle('active', m === this.gizmoMode);
-      (btn as HTMLButtonElement).disabled = this.targetId !== 'gun' && m !== 'rotate';
+      (btn as HTMLButtonElement).disabled = !this.isTransformableTarget() && m !== 'rotate';
     });
     const viewBtn = this.pillEl.querySelector('#rs-view-btn');
     if (viewBtn) viewBtn.textContent = VIEW_MODE_LABELS[this.viewMode];
@@ -580,6 +665,7 @@ export class RigStudio {
       renderer.clear(true, true, true);
       this.gizmoHelper.visible = true;
       this.gridHelper.visible = true;
+      this.playerHelperGroup.visible = true;
       renderer.render(this.viewmodel.scene, this.orbitCamera);
 
       // --- Right Half: Clean 1st-Person Preview over the live world ---
@@ -599,10 +685,12 @@ export class RigStudio {
       renderer.clearDepth();
       this.gizmoHelper.visible = false;
       this.gridHelper.visible = false;
+      this.playerHelperGroup.visible = false;
       renderer.render(this.viewmodel.scene, this.viewmodel.camera);
 
       this.gizmoHelper.visible = true;
       this.gridHelper.visible = true;
+      this.playerHelperGroup.visible = true;
       worldCamera.aspect = prevWorldAspect;
       worldCamera.updateProjectionMatrix();
       this.viewmodel.camera.aspect = prevVmAspect;
@@ -616,6 +704,7 @@ export class RigStudio {
       renderer.clear(true, true, true);
       this.gizmoHelper.visible = true;
       this.gridHelper.visible = true;
+      this.playerHelperGroup.visible = true;
       renderer.render(this.viewmodel.scene, this.orbitCamera);
     } else {
       renderer.setViewport(0, 0, w, h);
@@ -625,6 +714,7 @@ export class RigStudio {
       renderer.clearDepth();
       this.gizmoHelper.visible = true;
       this.gridHelper.visible = false;
+      this.playerHelperGroup.visible = false;
       renderer.render(this.viewmodel.scene, this.viewmodel.camera);
     }
 

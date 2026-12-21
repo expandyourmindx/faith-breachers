@@ -96,13 +96,13 @@ export class ViewmodelSystem {
   public weaponLoaded = false;
   public studioMode = false;
 
-  private readonly modelAnchor = new THREE.Group();
+  public readonly modelAnchor = new THREE.Group();
   private readonly animPivot = new THREE.Group();
   public readonly weaponAnchor = new THREE.Group();
   private readonly bones = new Map<string, THREE.Object3D>();
   private readonly restQuats = new Map<string, THREE.Quaternion>();
   private readonly savedBoneDeltas = new Map<string, [number, number, number]>(
-    Object.entries((savedRig.bones ?? {}) as Record<string, [number, number, number]>)
+    Object.entries((savedRig.bones ?? {}) as unknown as Record<string, [number, number, number]>)
   );
 
   // Animated weapon sub-meshes & rest positions
@@ -151,7 +151,7 @@ export class ViewmodelSystem {
   private readonly tmpDir = new THREE.Vector3();
 
   constructor(aspect: number, atmosphere: AtmospherePresetId = 'crimson') {
-    this.camera = new THREE.PerspectiveCamera(this.config.fov, aspect, 0.02, 6.0);
+    this.camera = new THREE.PerspectiveCamera(this.config.fov, aspect, 0.002, 6.0);
 
     // 3-point lighting rig synced to the world atmosphere
     this.hemiLight = new THREE.HemisphereLight(0xc8b8b0, 0x2b2426, 1.0);
@@ -204,6 +204,7 @@ export class ViewmodelSystem {
             if (mat && mat.isMeshStandardMaterial) {
               mat.roughness = Math.min(0.85, mat.roughness ?? 0.65);
               mat.metalness = mat.metalness ?? 0.15;
+              mat.side = THREE.DoubleSide;
               mat.needsUpdate = true;
             }
           }
@@ -363,10 +364,20 @@ export class ViewmodelSystem {
   }
 
   /**
-   * Read the live weaponAnchor transform and bone rotations back into `weaponFit`
-   * after dragging gizmos in Rig Studio (`F3`).
+   * Read the live modelAnchor, weaponAnchor transform, and bone rotations back into
+   * `config` / `weaponFit` after dragging gizmos in Rig Studio (`F3`).
    */
   public syncWeaponFitFromRig(): WeaponFitConfig {
+    // Sync Arms Root framing from modelAnchor
+    this.config.offsetX = this.modelAnchor.position.x;
+    this.config.offsetY = this.modelAnchor.position.y;
+    this.config.offsetZ = this.modelAnchor.position.z;
+    const mEuler = new THREE.Euler().setFromQuaternion(this.modelAnchor.quaternion, 'YXZ');
+    this.config.rotX = mEuler.x;
+    this.config.rotY = mEuler.y;
+    this.config.rotZ = mEuler.z;
+    this.config.scale = this.modelAnchor.scale.x;
+
     const wf = this.weaponFit;
     wf.offsetX = this.weaponAnchor.position.x;
     wf.offsetY = this.weaponAnchor.position.y;
@@ -421,8 +432,11 @@ export class ViewmodelSystem {
     this.savedBoneDeltas.delete(name);
   }
 
-  /** Restore a full snapshot of weaponAnchor + all bone quaternions (used by Undo/Redo). */
+  /** Restore a full snapshot of arms framing + weaponAnchor + all bone quaternions (used by Undo/Redo). */
   public applyRigSnapshot(data: SavedRigData): void {
+    Object.assign(this.config, data.viewmodel);
+    this.applyConfig();
+
     Object.assign(this.weaponFit, data.weaponFit);
     this.weaponAnchor.position.set(this.weaponFit.offsetX, this.weaponFit.offsetY, this.weaponFit.offsetZ);
     this.weaponAnchor.rotation.set(this.weaponFit.rotX, this.weaponFit.rotY, this.weaponFit.rotZ, 'YXZ');
