@@ -78,23 +78,23 @@ export class MegaStatuesPOI {
     root.position.set(this.center.x, this.groundY, this.center.z);
     root.rotation.y = this.yaw;
 
-    // Materials tailored to Mega Statues.jpg (dark ochre-umber robes, pale weathered skulls, deep shadow hollows)
+    // Materials tailored to Mega Statues.jpg (real Poly Haven ruins masonry catching crimson light)
     const robeMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#3d322c'),
+      color: new THREE.Color('#786357'),
       map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.42,
+      normalMap: assets.textures.stoneNormal,
+      normalScale: new THREE.Vector2(1.25, 1.25),
+      roughnessMap: assets.textures.stoneRoughness,
       roughness: 0.94,
-      metalness: 0.04,
-      flatShading: true,
+      metalness: 0.05,
     });
     const wallMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#2d2420'),
+      color: new THREE.Color('#5a4840'),
       map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.5,
+      normalMap: assets.textures.stoneNormal,
+      normalScale: new THREE.Vector2(1.3, 1.3),
+      roughnessMap: assets.textures.stoneRoughness,
       roughness: 0.96,
-      flatShading: true,
     });
     const skullMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color('#7a6c60'),

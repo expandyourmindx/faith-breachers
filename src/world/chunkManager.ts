@@ -60,13 +60,14 @@ export class ChunkManager {
     this.assets = assets;
     this.waterMaterial = waterMaterial;
     this.terrainMaterial = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(1.45, 1.38, 1.32),
       vertexColors: true,
       map: assets.textures.terrainAlbedo,
-      bumpMap: assets.textures.terrainBump,
-      bumpScale: 0.45,
+      normalMap: assets.textures.terrainNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
       roughnessMap: assets.textures.terrainRoughness,
       roughness: 1.0,
-      metalness: 0.05,
+      metalness: 0.04,
       flatShading: false,
     });
   }
