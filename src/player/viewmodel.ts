@@ -411,41 +411,107 @@ export class ViewmodelSystem {
     bone.quaternion.copy(rest).multiply(this.tmpQuat);
   }
 
+  /** Reset a single bone back to its authored rest quaternion (or clear from saved deltas). */
+  public resetBone(name: string): void {
+    const bone = this.bones.get(name);
+    const rest = this.restQuats.get(name);
+    if (bone && rest) {
+      bone.quaternion.copy(rest);
+    }
+    this.savedBoneDeltas.delete(name);
+  }
+
+  /** Restore a full snapshot of weaponAnchor + all bone quaternions (used by Undo/Redo). */
+  public applyRigSnapshot(data: SavedRigData): void {
+    Object.assign(this.weaponFit, data.weaponFit);
+    this.weaponAnchor.position.set(this.weaponFit.offsetX, this.weaponFit.offsetY, this.weaponFit.offsetZ);
+    this.weaponAnchor.rotation.set(this.weaponFit.rotX, this.weaponFit.rotY, this.weaponFit.rotZ, 'YXZ');
+    this.weaponAnchor.scale.setScalar(this.weaponFit.scale);
+
+    this.savedBoneDeltas.clear();
+    for (const [name, bone] of this.bones.entries()) {
+      const rest = this.restQuats.get(name);
+      if (!rest) continue;
+      const d = data.bones[name];
+      if (d) {
+        this.savedBoneDeltas.set(name, [...d] as [number, number, number]);
+        this.tmpEuler.set(d[0], d[1], d[2], 'YXZ');
+        this.tmpQuat.setFromEuler(this.tmpEuler);
+        bone.quaternion.copy(rest).multiply(this.tmpQuat);
+      } else {
+        bone.quaternion.copy(rest);
+      }
+    }
+  }
+
   /** Apply heavy one-handed trench pistol stance & grip curl to the skeleton bones. */
   public applyPose(leftReloadLift = 0, meleeSwing = 0): void {
     if (!this.loaded) return;
     const wf = this.weaponFit;
 
-    // First restore any exact bone poses saved via Rig Studio (`savedRig.json`)
+    // 1. Start from exact authored rest pose for all saved/controlled bones
     for (const [name, delta] of this.savedBoneDeltas.entries()) {
       this.rotateBoneAdditive(name, delta[0], delta[1], delta[2]);
     }
 
-    // Right arm: raised forward, sturdy one-handed pistol presentation
-    this.rotateBoneAdditive(
-      'R_arm_024',
-      wf.rArmPitch + meleeSwing * -0.55,
-      wf.rArmYaw + meleeSwing * 0.45,
-      wf.rArmRoll
-    );
-    this.rotateBoneAdditive('R_elbow_025', wf.rElbowPitch + meleeSwing * -0.25, 0, 0);
+    // 2. If a bone is NOT explicitly posed in savedBoneDeltas, apply fallback defaults
+    if (!this.savedBoneDeltas.has('R_arm_024')) {
+      this.rotateBoneAdditive('R_arm_024', wf.rArmPitch, wf.rArmYaw, wf.rArmRoll);
+    }
+    if (!this.savedBoneDeltas.has('R_elbow_025')) {
+      this.rotateBoneAdditive('R_elbow_025', wf.rElbowPitch, 0, 0);
+    }
 
-    // Right hand fingers wrapped tightly around grip
+    // Layer transient melee swing cleanly on top of whatever R_arm / R_elbow pose is saved
+    if (Math.abs(meleeSwing) > 0.001) {
+      const rArm = this.bones.get('R_arm_024');
+      if (rArm) {
+        this.tmpEuler.set(meleeSwing * -0.55, meleeSwing * 0.45, 0, 'YXZ');
+        this.tmpQuat.setFromEuler(this.tmpEuler);
+        rArm.quaternion.multiply(this.tmpQuat);
+      }
+      const rElbow = this.bones.get('R_elbow_025');
+      if (rElbow) {
+        this.tmpEuler.set(meleeSwing * -0.25, 0, 0, 'YXZ');
+        this.tmpQuat.setFromEuler(this.tmpEuler);
+        rElbow.quaternion.multiply(this.tmpQuat);
+      }
+    }
+
+    // Right hand fingers: only apply blanket rGripCurl to fingers not explicitly saved in Rig Studio
     const curl = wf.rGripCurl;
     for (const name of RIGHT_GRIP_FINGERS) {
-      this.rotateBoneAdditive(name, curl, 0, -0.04);
+      if (!this.savedBoneDeltas.has(name)) this.rotateBoneAdditive(name, curl, 0, -0.04);
     }
     for (const name of RIGHT_TRIGGER_FINGER) {
-      this.rotateBoneAdditive(name, curl * 0.45, 0, 0);
+      if (!this.savedBoneDeltas.has(name)) this.rotateBoneAdditive(name, curl * 0.45, 0, 0);
     }
     for (const name of RIGHT_THUMB) {
-      this.rotateBoneAdditive(name, curl * 0.42, 0.12, 0.15);
+      if (!this.savedBoneDeltas.has(name)) this.rotateBoneAdditive(name, curl * 0.42, 0.12, 0.15);
     }
 
-    // Left arm: tucked down & out of frame during aim; lifts up on reload / shove
-    const lPitch = wf.lArmDrop * (1 - leftReloadLift) - leftReloadLift * 0.35;
-    this.rotateBoneAdditive('L_arm_01', lPitch, leftReloadLift * -0.28, leftReloadLift * -0.15);
-    this.rotateBoneAdditive('L_elbow_02', leftReloadLift * -0.45, 0, 0);
+    // Left arm: fallback drop when not explicitly saved, plus transient reload lift
+    if (!this.savedBoneDeltas.has('L_arm_01')) {
+      const lPitch = wf.lArmDrop * (1 - leftReloadLift) - leftReloadLift * 0.35;
+      this.rotateBoneAdditive('L_arm_01', lPitch, leftReloadLift * -0.28, leftReloadLift * -0.15);
+    } else if (leftReloadLift > 0.001) {
+      const lArm = this.bones.get('L_arm_01');
+      if (lArm) {
+        this.tmpEuler.set(-leftReloadLift * 0.55, leftReloadLift * -0.28, leftReloadLift * -0.15, 'YXZ');
+        this.tmpQuat.setFromEuler(this.tmpEuler);
+        lArm.quaternion.multiply(this.tmpQuat);
+      }
+    }
+    if (!this.savedBoneDeltas.has('L_elbow_02')) {
+      this.rotateBoneAdditive('L_elbow_02', leftReloadLift * -0.45, 0, 0);
+    } else if (leftReloadLift > 0.001) {
+      const lElbow = this.bones.get('L_elbow_02');
+      if (lElbow) {
+        this.tmpEuler.set(leftReloadLift * -0.45, 0, 0, 'YXZ');
+        this.tmpQuat.setFromEuler(this.tmpEuler);
+        lElbow.quaternion.multiply(this.tmpQuat);
+      }
+    }
   }
 
   public applyWeaponFit(): void {

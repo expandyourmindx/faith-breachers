@@ -1,16 +1,86 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { ViewmodelSystem } from './viewmodel';
+import { DEFAULT_WEAPON_FIT, SavedRigData, ViewmodelSystem } from './viewmodel';
 
-type StudioTargetId = 'gun' | 'rArm' | 'rElbow' | 'lArm';
 type GizmoMode = 'translate' | 'rotate' | 'scale';
 export type StudioViewMode = 'split' | 'orbit' | 'fps';
+type HandPresetId = 'open' | 'relaxed' | 'pistol' | 'trigger' | 'fist';
 
-const TARGET_BONES: Record<Exclude<StudioTargetId, 'gun'>, string> = {
-  rArm: 'R_arm_024',
-  rElbow: 'R_elbow_025',
-  lArm: 'L_arm_01',
+interface JointGroup {
+  label: string;
+  items: Array<{ id: string; label: string }>;
+}
+
+const JOINT_GROUPS: JointGroup[] = [
+  { label: 'Weapon', items: [{ id: 'gun', label: 'Gun (Mannlicher)' }] },
+  {
+    label: 'Right Arm',
+    items: [
+      { id: 'R_arm_024', label: 'R Shoulder' },
+      { id: 'R_elbow_025', label: 'R Elbow' },
+      { id: 'R_wrist_026', label: 'R Wrist' },
+      { id: 'R_palm_039', label: 'R Palm' },
+    ],
+  },
+  {
+    label: 'Right Fingers',
+    items: [
+      { id: 'R_thumb1_027', label: 'R Thumb 1' }, { id: 'R_thumb2_028', label: 'R Thumb 2' }, { id: 'R_thumb3_029', label: 'R Thumb 3' },
+      { id: 'R_point1_031', label: 'R Index 1' }, { id: 'R_point2_032', label: 'R Index 2' }, { id: 'R_point3_033', label: 'R Index 3' },
+      { id: 'R_middle1_035', label: 'R Middle 1' }, { id: 'R_middle2_036', label: 'R Middle 2' }, { id: 'R_middle3_037', label: 'R Middle 3' },
+      { id: 'R_ring1_040', label: 'R Ring 1' }, { id: 'R_ring2_041', label: 'R Ring 2' }, { id: 'R_ring3_042', label: 'R Ring 3' },
+      { id: 'R_pink1_044', label: 'R Pinky 1' }, { id: 'R_pink2_045', label: 'R Pinky 2' }, { id: 'R_pink3_046', label: 'R Pinky 3' },
+    ],
+  },
+  {
+    label: 'Left Arm',
+    items: [
+      { id: 'L_arm_01', label: 'L Shoulder' },
+      { id: 'L_elbow_02', label: 'L Elbow' },
+      { id: 'L_wrist_03', label: 'L Wrist' },
+      { id: 'L_palm_015', label: 'L Palm' },
+    ],
+  },
+  {
+    label: 'Left Fingers',
+    items: [
+      { id: 'L_thumb1_04', label: 'L Thumb 1' }, { id: 'L_thumb2_05', label: 'L Thumb 2' }, { id: 'L_thumb3_06', label: 'L Thumb 3' },
+      { id: 'L_point1_08', label: 'L Index 1' }, { id: 'L_point2_09', label: 'L Index 2' }, { id: 'L_point3_010', label: 'L Index 3' },
+      { id: 'L_middle1_012', label: 'L Middle 1' }, { id: 'L_middle2_013', label: 'L Middle 2' }, { id: 'L_middle3_00', label: 'L Middle 3' },
+      { id: 'L_ring1_016', label: 'L Ring 1' }, { id: 'L_ring2_017', label: 'L Ring 2' }, { id: 'L_ring3_018', label: 'L Ring 3' },
+      { id: 'L_pink1_020', label: 'L Pinky 1' }, { id: 'L_pink2_021', label: 'L Pinky 2' }, { id: 'L_pink3_022', label: 'L Pinky 3' },
+    ],
+  },
+];
+
+const HAND_BONES = {
+  R: {
+    thumb: ['R_thumb1_027', 'R_thumb2_028', 'R_thumb3_029'],
+    index: ['R_point1_031', 'R_point2_032', 'R_point3_033'],
+    grip: [
+      'R_middle1_035', 'R_middle2_036', 'R_middle3_037',
+      'R_ring1_040', 'R_ring2_041', 'R_ring3_042',
+      'R_pink1_044', 'R_pink2_045', 'R_pink3_046',
+    ],
+  },
+  L: {
+    thumb: ['L_thumb1_04', 'L_thumb2_05', 'L_thumb3_06'],
+    index: ['L_point1_08', 'L_point2_09', 'L_point3_010'],
+    grip: [
+      'L_middle1_012', 'L_middle2_013', 'L_middle3_00',
+      'L_ring1_016', 'L_ring2_017', 'L_ring3_018',
+      'L_pink1_020', 'L_pink2_021', 'L_pink3_022',
+    ],
+  },
+};
+
+const HAND_PRESET_CURL: Record<HandPresetId, { thumb: number; index: number; grip: number }> = {
+  open: { thumb: 0.0, index: 0.0, grip: 0.0 },
+  relaxed: { thumb: 0.14, index: 0.22, grip: 0.28 },
+  pistol: { thumb: 0.38, index: 0.34, grip: 0.92 },
+  trigger: { thumb: 0.42, index: 0.62, grip: 0.96 },
+  fist: { thumb: 0.62, index: 1.05, grip: 1.08 },
 };
 
 const VIEW_MODE_LABELS: Record<StudioViewMode, string> = {
@@ -20,14 +90,15 @@ const VIEW_MODE_LABELS: Record<StudioViewMode, string> = {
 };
 
 const STUDIO_BG = new THREE.Color(0x111014);
+const MAX_HISTORY = 60;
 
 /**
- * Interactive 3D Rig Studio (`F3`):
- * - Default **50/50 Split View**: left half is Orbit + 3D TransformControls gizmos,
- *   right half is a clean live 1st-Person preview over the real game world.
- * - `V` cycles: Split -> Orbit Only -> 1st-Person Only.
- * - Minimal bottom-center pill UI so nothing blocks the model.
- * - Exports clean JSON matching `DEFAULT_WEAPON_FIT`.
+ * Interactive 3D Viewmodel Studio (`F3`):
+ * - Default **50/50 Split View**: Orbit + 3D gizmos on left, live 1st-Person preview on right.
+ * - Full skeleton Joint Picker dropdown (Gun + shoulders, elbows, wrists, palms, ALL finger joints).
+ * - One-click Hand Pose Presets (Open / Relaxed / Pistol Grip / Trigger / Fist) per hand.
+ * - `Ctrl+Z` / `Ctrl+Shift+Z` Undo/Redo stack + Reset Selected Joint (`Backspace`).
+ * - Direct `Save` to `src/player/savedRig.json` + `Copy All`.
  */
 export class RigStudio {
   public active = false;
@@ -41,13 +112,21 @@ export class RigStudio {
   private readonly gridHelper: THREE.GridHelper;
   private readonly pillEl: HTMLElement;
   private readonly splitOverlayEl: HTMLElement;
+  private readonly jointSelectEl: HTMLSelectElement;
+  private readonly presetSelectEl: HTMLSelectElement;
+  private readonly undoBtnEl: HTMLButtonElement;
+  private readonly redoBtnEl: HTMLButtonElement;
 
-  private targetId: StudioTargetId = 'gun';
+  private targetId = 'gun';
   private gizmoMode: GizmoMode = 'translate';
   private gizmoSpace: 'local' | 'world' = 'local';
   private onToggleCallback?: (active: boolean) => void;
   private fullWidth = window.innerWidth;
   private fullHeight = window.innerHeight;
+
+  // Undo / Redo history stack
+  private undoStack: SavedRigData[] = [];
+  private redoStack: SavedRigData[] = [];
 
   private readonly tmpWorldPos = new THREE.Vector3();
   private readonly prevBg = new THREE.Color();
@@ -86,9 +165,13 @@ export class RigStudio {
     this.gridHelper.visible = false;
     this.viewmodel.scene.add(this.gridHelper);
 
-    // Pause OrbitControls while dragging a gizmo handle so arrows don't spin the camera
+    // Pause OrbitControls while dragging a gizmo handle & snapshot for Undo on drag start
     this.gizmo.addEventListener('dragging-changed', (event) => {
-      this.orbit.enabled = this.active && this.viewMode !== 'fps' && !event.value;
+      const isDragging = Boolean(event.value);
+      this.orbit.enabled = this.active && this.viewMode !== 'fps' && !isDragging;
+      if (isDragging && this.active) {
+        this.pushUndoSnapshot();
+      }
     });
     this.gizmo.addEventListener('objectChange', () => {
       if (this.active) {
@@ -100,6 +183,10 @@ export class RigStudio {
     document.body.appendChild(this.splitOverlayEl);
 
     this.pillEl = this.createPillUI();
+    this.jointSelectEl = this.pillEl.querySelector('#rs-joint-select') as HTMLSelectElement;
+    this.presetSelectEl = this.pillEl.querySelector('#rs-preset-select') as HTMLSelectElement;
+    this.undoBtnEl = this.pillEl.querySelector('#rs-undo-btn') as HTMLButtonElement;
+    this.redoBtnEl = this.pillEl.querySelector('#rs-redo-btn') as HTMLButtonElement;
     document.body.appendChild(this.pillEl);
 
     window.addEventListener('keydown', this.onKeyDown);
@@ -117,38 +204,62 @@ export class RigStudio {
   }
 
   private createPillUI(): HTMLElement {
+    const jointOptions = JOINT_GROUPS.map(
+      (g) =>
+        `<optgroup label="${g.label}">${g.items
+          .map((item) => `<option value="${item.id}">${item.label}</option>`)
+          .join('')}</optgroup>`
+    ).join('');
+
     const el = document.createElement('div');
     el.id = 'rig-studio-pill';
     el.innerHTML = `
-      <span class="rs-badge">RIG STUDIO</span>
+      <span class="rs-badge">RIG</span>
+      <select id="rs-joint-select" class="rs-select" title="Select Gun or Joint">${jointOptions}</select>
+      <select id="rs-preset-select" class="rs-select rs-select-sm" title="Apply Hand Preset to Active Hand">
+        <option value="">Hand…</option>
+        <option value="open">Open</option>
+        <option value="relaxed">Relaxed</option>
+        <option value="pistol">Pistol Grip</option>
+        <option value="trigger">Trigger</option>
+        <option value="fist">Fist</option>
+      </select>
       <div class="rs-group">
-        <button data-target="gun" class="rs-btn active" type="button">1 Gun</button>
-        <button data-target="rArm" class="rs-btn" type="button">2 R Arm</button>
-        <button data-target="rElbow" class="rs-btn" type="button">3 Elbow</button>
-        <button data-target="lArm" class="rs-btn" type="button">4 L Arm</button>
+        <button data-mode="translate" class="rs-btn active" type="button" title="Move (W)">W</button>
+        <button data-mode="rotate" class="rs-btn" type="button" title="Rotate (E)">E</button>
+        <button data-mode="scale" class="rs-btn" type="button" title="Scale (R)">R</button>
       </div>
       <div class="rs-group">
-        <button data-mode="translate" class="rs-btn active" type="button">W Move</button>
-        <button data-mode="rotate" class="rs-btn" type="button">E Rot</button>
-        <button data-mode="scale" class="rs-btn" type="button">R Scale</button>
+        <button id="rs-undo-btn" class="rs-btn" type="button" title="Undo (Ctrl+Z)" disabled>↶</button>
+        <button id="rs-redo-btn" class="rs-btn" type="button" title="Redo (Ctrl+Shift+Z)" disabled>↷</button>
+        <button id="rs-reset-btn" class="rs-btn" type="button" title="Reset Selected Joint (Backspace)">↺</button>
       </div>
       <button id="rs-view-btn" class="rs-btn" type="button">V: Split</button>
       <button id="rs-space-btn" class="rs-btn" type="button">Q: Local</button>
       <button id="rs-save-btn" class="rs-btn rs-accent" type="button">Save</button>
-      <button id="rs-copy-btn" class="rs-btn" type="button">Copy All</button>
-      <button id="rs-exit-btn" class="rs-btn" type="button">F3 Exit</button>
+      <button id="rs-copy-btn" class="rs-btn" type="button">Copy</button>
+      <button id="rs-exit-btn" class="rs-btn" type="button">F3</button>
     `;
 
-    el.querySelectorAll('[data-target]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.setTarget((btn as HTMLElement).dataset.target as StudioTargetId);
-      });
+    el.querySelector('#rs-joint-select')?.addEventListener('change', (e) => {
+      this.setTarget((e.target as HTMLSelectElement).value);
+    });
+    el.querySelector('#rs-preset-select')?.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      const val = sel.value as HandPresetId | '';
+      if (val) {
+        this.applyHandPreset(val);
+        sel.value = '';
+      }
     });
     el.querySelectorAll('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.setMode((btn as HTMLElement).dataset.mode as GizmoMode);
       });
     });
+    el.querySelector('#rs-undo-btn')?.addEventListener('click', () => this.undo());
+    el.querySelector('#rs-redo-btn')?.addEventListener('click', () => this.redo());
+    el.querySelector('#rs-reset-btn')?.addEventListener('click', () => this.resetSelected());
     el.querySelector('#rs-view-btn')?.addEventListener('click', () => this.cycleViewMode());
     el.querySelector('#rs-space-btn')?.addEventListener('click', () => this.toggleSpace());
     el.querySelector('#rs-save-btn')?.addEventListener('click', () => this.saveToDisk());
@@ -166,17 +277,101 @@ export class RigStudio {
     }
     if (!this.active) return;
 
-    if (e.code === 'KeyW') this.setMode('translate');
+    // Undo / Redo
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
+      e.preventDefault();
+      if (e.shiftKey) this.redo();
+      else this.undo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') {
+      e.preventDefault();
+      this.redo();
+      return;
+    }
+
+    if (e.code === 'Backspace') {
+      e.preventDefault();
+      this.resetSelected();
+    } else if (e.code === 'KeyW') this.setMode('translate');
     else if (e.code === 'KeyE') this.setMode('rotate');
     else if (e.code === 'KeyR') this.setMode('scale');
     else if (e.code === 'KeyV') this.cycleViewMode();
     else if (e.code === 'KeyQ') this.toggleSpace();
-    else if (e.code === 'KeyZ') this.focusOrbitOnHand();
+    else if (e.code === 'KeyZ') this.focusOrbitOnTarget();
     else if (e.code === 'Digit1') this.setTarget('gun');
-    else if (e.code === 'Digit2') this.setTarget('rArm');
-    else if (e.code === 'Digit3') this.setTarget('rElbow');
-    else if (e.code === 'Digit4') this.setTarget('lArm');
+    else if (e.code === 'Digit2') this.setTarget('R_arm_024');
+    else if (e.code === 'Digit3') this.setTarget('R_elbow_025');
+    else if (e.code === 'Digit4') this.setTarget('L_arm_01');
   };
+
+  private pushUndoSnapshot(): void {
+    this.undoStack.push(this.viewmodel.exportFullRig());
+    if (this.undoStack.length > MAX_HISTORY) this.undoStack.shift();
+    this.redoStack.length = 0;
+    this.updateHistoryUI();
+  }
+
+  public undo(): void {
+    const prev = this.undoStack.pop();
+    if (!prev) return;
+    this.redoStack.push(this.viewmodel.exportFullRig());
+    this.viewmodel.applyRigSnapshot(prev);
+    this.updateHistoryUI();
+  }
+
+  public redo(): void {
+    const next = this.redoStack.pop();
+    if (!next) return;
+    this.undoStack.push(this.viewmodel.exportFullRig());
+    this.viewmodel.applyRigSnapshot(next);
+    this.updateHistoryUI();
+  }
+
+  private updateHistoryUI(): void {
+    this.undoBtnEl.disabled = this.undoStack.length === 0;
+    this.redoBtnEl.disabled = this.redoStack.length === 0;
+  }
+
+  public resetSelected(): void {
+    this.pushUndoSnapshot();
+    if (this.targetId === 'gun') {
+      Object.assign(this.viewmodel.weaponFit, DEFAULT_WEAPON_FIT);
+      this.viewmodel.weaponAnchor.position.set(
+        DEFAULT_WEAPON_FIT.offsetX,
+        DEFAULT_WEAPON_FIT.offsetY,
+        DEFAULT_WEAPON_FIT.offsetZ
+      );
+      this.viewmodel.weaponAnchor.rotation.set(
+        DEFAULT_WEAPON_FIT.rotX,
+        DEFAULT_WEAPON_FIT.rotY,
+        DEFAULT_WEAPON_FIT.rotZ,
+        'YXZ'
+      );
+      this.viewmodel.weaponAnchor.scale.setScalar(DEFAULT_WEAPON_FIT.scale);
+    } else {
+      this.viewmodel.resetBone(this.targetId);
+    }
+  }
+
+  public applyHandPreset(preset: HandPresetId): void {
+    const side: 'R' | 'L' = this.targetId.startsWith('L_') ? 'L' : 'R';
+    const set = HAND_BONES[side];
+    const curls = HAND_PRESET_CURL[preset];
+    const s = side === 'L' ? 1 : -1;
+
+    this.pushUndoSnapshot();
+    for (const b of set.thumb) {
+      this.viewmodel.rotateBoneAdditive(b, curls.thumb * 0.65, s * -0.1, s * -0.12);
+    }
+    for (const b of set.index) {
+      this.viewmodel.rotateBoneAdditive(b, curls.index, 0, s * 0.03);
+    }
+    for (const b of set.grip) {
+      this.viewmodel.rotateBoneAdditive(b, curls.grip, 0, s * 0.04);
+    }
+    this.viewmodel.commitLiveBones();
+  }
 
   public setActive(next: boolean): void {
     this.active = next;
@@ -189,10 +384,11 @@ export class RigStudio {
       if (document.pointerLockElement) document.exitPointerLock?.();
       this.viewMode = 'split';
       this.viewmodel.config.visible = true;
-      this.focusOrbitOnHand();
+      this.focusOrbitOnTarget();
       this.attachTarget();
       this.applyCameraProjection();
       this.updateUI();
+      this.updateHistoryUI();
     } else {
       this.gizmo.detach();
       this.orbit.enabled = false;
@@ -205,23 +401,29 @@ export class RigStudio {
     this.onToggleCallback?.(next);
   }
 
-  private focusOrbitOnHand(): void {
-    const focusObj = this.viewmodel.rightHandSocket ?? this.viewmodel.weaponAnchor;
+  private focusOrbitOnTarget(): void {
+    const focusObj =
+      (this.targetId === 'gun' ? this.viewmodel.rightHandSocket : this.viewmodel.getBone(this.targetId)) ??
+      this.viewmodel.weaponAnchor;
     focusObj.updateWorldMatrix(true, false);
     focusObj.getWorldPosition(this.tmpWorldPos);
     if (this.tmpWorldPos.lengthSq() > 0.0001) {
+      const dist = this.targetId.includes('thumb') || this.targetId.includes('point') || this.targetId.includes('middle') || this.targetId.includes('ring') || this.targetId.includes('pink')
+        ? 0.22
+        : 0.34;
       this.orbit.target.copy(this.tmpWorldPos);
       this.orbitCamera.position.set(
-        this.tmpWorldPos.x + 0.3,
-        this.tmpWorldPos.y + 0.14,
-        this.tmpWorldPos.z + 0.34
+        this.tmpWorldPos.x + dist * 0.85,
+        this.tmpWorldPos.y + dist * 0.42,
+        this.tmpWorldPos.z + dist
       );
       this.orbit.update();
     }
   }
 
-  public setTarget(target: StudioTargetId): void {
+  public setTarget(target: string): void {
     this.targetId = target;
+    this.jointSelectEl.value = target;
     if (target !== 'gun' && this.gizmoMode !== 'rotate') {
       this.gizmoMode = 'rotate';
     }
@@ -273,7 +475,7 @@ export class RigStudio {
   }
 
   private attachTarget(): void {
-    const obj = this.targetId === 'gun' ? this.viewmodel.weaponAnchor : this.viewmodel.getBone(TARGET_BONES[this.targetId]);
+    const obj = this.targetId === 'gun' ? this.viewmodel.weaponAnchor : this.viewmodel.getBone(this.targetId);
     if (obj) {
       this.gizmo.setMode(this.gizmoMode);
       this.gizmo.attach(obj);
@@ -283,9 +485,7 @@ export class RigStudio {
   }
 
   private updateUI(): void {
-    this.pillEl.querySelectorAll('[data-target]').forEach((btn) => {
-      btn.classList.toggle('active', (btn as HTMLElement).dataset.target === this.targetId);
-    });
+    this.jointSelectEl.value = this.targetId;
     this.pillEl.querySelectorAll('[data-mode]').forEach((btn) => {
       const m = (btn as HTMLElement).dataset.mode as GizmoMode;
       btn.classList.toggle('active', m === this.gizmoMode);
@@ -295,6 +495,7 @@ export class RigStudio {
     if (viewBtn) viewBtn.textContent = VIEW_MODE_LABELS[this.viewMode];
     const spaceBtn = this.pillEl.querySelector('#rs-space-btn');
     if (spaceBtn) spaceBtn.textContent = this.gizmoSpace === 'local' ? 'Q: Local' : 'Q: World';
+    this.presetSelectEl.title = `Apply Hand Preset to ${this.targetId.startsWith('L_') ? 'Left' : 'Right'} Hand`;
   }
 
   private async saveToDisk(): Promise<void> {
@@ -331,8 +532,8 @@ export class RigStudio {
     try {
       await navigator.clipboard.writeText(snippet);
       if (btn) {
-        btn.textContent = 'Copied All!';
-        setTimeout(() => { btn.textContent = 'Copy All'; }, 1400);
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
       }
     } catch {
       window.prompt('Copy full rig config:', snippet);
@@ -356,12 +557,6 @@ export class RigStudio {
     }
   }
 
-  /**
-   * Renders the active Rig Studio layout directly via WebGLRenderer:
-   * - `split`: Left half = Orbit + Gizmo, Right half = live 1st-Person world + clean viewmodel.
-   * - `orbit`: Full-screen Orbit + Gizmo.
-   * - `fps`: Full-screen 1st-Person world + viewmodel with Gizmo.
-   */
   public render(
     renderer: THREE.WebGLRenderer,
     worldScene: THREE.Scene,
@@ -406,7 +601,6 @@ export class RigStudio {
       this.gridHelper.visible = false;
       renderer.render(this.viewmodel.scene, this.viewmodel.camera);
 
-      // Restore gizmo/grid & full camera aspects
       this.gizmoHelper.visible = true;
       this.gridHelper.visible = true;
       worldCamera.aspect = prevWorldAspect;

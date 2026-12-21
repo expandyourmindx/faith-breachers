@@ -499,6 +499,29 @@ input[type='range'] {
   cursor: default;
 }
 
+.rs-select {
+  width: auto;
+  max-width: 145px;
+  padding: 3px 6px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.rs-select-sm {
+  max-width: 96px;
+}
+
+.rs-select optgroup,
+.rs-select option {
+  background: #141216;
+  color: var(--text-primary);
+}
+
 /* 50/50 Split View Divider & Tags */
 #rs-split-overlay {
   position: fixed;
