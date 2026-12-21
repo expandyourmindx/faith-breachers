@@ -27,6 +27,12 @@ export interface AudioEventMap {
   'player:dash': { chargesLeft: number; direction: Vec3Like; position: Vec3Like };
   /** Fired when entering or exiting a power slide. */
   'player:slide': { active: boolean; surface: SurfaceType; position: Vec3Like };
+  /** Fired when the player fires a weapon. */
+  'player:fire': { weapon: string; position: Vec3Like; direction: Vec3Like };
+  /** Fired at the start and end of a weapon reload. */
+  'player:reload': { weapon: string; phase: 'start' | 'end'; position: Vec3Like };
+  /** Fired when the player executes a melee bash/shove. */
+  'player:melee': { position: Vec3Like };
   /** Fired when a zeppelin airship fires a distant shell. */
   'airship:fire': { position: Vec3Like; target: Vec3Like; distance: number };
   /** Fired when a zeppelin shell bursts in the distance. */

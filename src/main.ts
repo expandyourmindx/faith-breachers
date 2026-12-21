@@ -81,12 +81,12 @@ composer.passes.splice(1, 0, viewmodelPass);
 window.addEventListener('keydown', (e: KeyboardEvent) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   if (params.flyMode) return;
-  if (e.code === 'KeyF') viewmodel.playMelee();
-  else if (e.code === 'KeyR') viewmodel.playReload();
+  if (e.code === 'KeyF') viewmodel.playMelee(camera);
+  else if (e.code === 'KeyR') viewmodel.playReload(camera);
 });
 renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
   if (e.button === 0 && controls.isPointerLocked && !params.flyMode) {
-    viewmodel.playFire();
+    viewmodel.playFire(camera);
   }
 });
 

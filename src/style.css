@@ -150,7 +150,57 @@ canvas {
 .control-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+}
+
+.hud-section {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+
+.hud-section summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 7px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: background 0.15s;
+}
+
+.hud-section summary::-webkit-details-marker {
+  display: none;
+}
+
+.hud-section summary::after {
+  content: '▸';
+  font-size: 10px;
+  color: var(--text-muted);
+  transition: transform 0.15s;
+}
+
+.hud-section[open] summary::after {
+  transform: rotate(90deg);
+  color: var(--accent-glow);
+}
+
+.hud-section summary:hover {
+  background: rgba(184, 56, 44, 0.18);
+}
+
+.hud-section-body {
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .control-group {

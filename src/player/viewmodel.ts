@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { audioBus } from '../audio/events';
 import { AtmospherePresetId } from '../world/types';
 import { PlayerMovementState } from '../ui/controls';
 
@@ -18,6 +19,22 @@ export interface ViewmodelConfig {
   visible: boolean;
 }
 
+export interface WeaponFitConfig {
+  offsetX: number;
+  offsetY: number;
+  offsetZ: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  scale: number;
+  rArmPitch: number;
+  rArmYaw: number;
+  rArmRoll: number;
+  rElbowPitch: number;
+  rGripCurl: number;
+  lArmDrop: number;
+}
+
 export const DEFAULT_VIEWMODEL_CONFIG: ViewmodelConfig = {
   offsetX: 0,
   offsetY: -0.015,
@@ -33,6 +50,26 @@ export const DEFAULT_VIEWMODEL_CONFIG: ViewmodelConfig = {
   visible: true,
 };
 
+/**
+ * Heavy one-handed trench pistol stance defaults for the Mannlicher M1896
+ * mounted directly inside R_palm_039 (`rightHandSocket`).
+ */
+export const DEFAULT_WEAPON_FIT: WeaponFitConfig = {
+  offsetX: -1.6,
+  offsetY: 2.2,
+  offsetZ: 2.0,
+  rotX: 1.57,
+  rotY: 0.0,
+  rotZ: 0.0,
+  scale: 0.72,
+  rArmPitch: -0.42,
+  rArmYaw: -0.18,
+  rArmRoll: -0.12,
+  rElbowPitch: 0.35,
+  rGripCurl: 0.72,
+  lArmDrop: 0.78,
+};
+
 type ActionType = 'none' | 'fire' | 'reload' | 'melee';
 
 const ATMOSPHERE_LIGHTING: Record<
@@ -44,29 +81,54 @@ const ATMOSPHERE_LIGHTING: Record<
   beacon: { keyColor: 0xf2dfc8, keyIntensity: 2.25, fillColor: 0x4c5870, fillIntensity: 0.95, rimColor: 0xc97b53, rimIntensity: 1.15 },
 };
 
+const RIGHT_GRIP_FINGERS = [
+  'R_middle1_035', 'R_middle2_036', 'R_middle3_037',
+  'R_ring1_040', 'R_ring2_041', 'R_ring3_042',
+  'R_pink1_044', 'R_pink2_045', 'R_pink3_046',
+];
+const RIGHT_TRIGGER_FINGER = ['R_point1_031', 'R_point2_032', 'R_point3_033'];
+const RIGHT_THUMB = ['R_thumb1_027', 'R_thumb2_028', 'R_thumb3_029'];
+
 /**
- * Dedicated first-person arms viewmodel rendered in its own depth-cleared pass
- * so arms and attached weapons never clip through terrain or world geometry.
+ * Dedicated first-person arms + weapon viewmodel rendered in its own
+ * depth-cleared pass so arms and weapons never clip through terrain or walls.
  *
- * Loads `/models/fp_arms.glb` (49-bone Sketchfab rig) and drives procedural
- * breathing, figure-8 walk bob, look sway, dash/slide banking, landing thud,
- * and triggerable fire / reload / melee-bash animations.
+ * - Arms: `/models/fp_arms.glb` (49-bone rig)
+ * - Weapon: `/models/mannlicher_m1896.glb` mounted inside `rightHandSocket`
+ *   with animated bolt (`Shutter_low`), trigger (`Trigger_low`),
+ *   magazine (`Magazine_low`), and muzzle flash.
  */
 export class ViewmodelSystem {
   public readonly scene = new THREE.Scene();
   public readonly camera: THREE.PerspectiveCamera;
   public readonly root = new THREE.Group();
   public readonly config: ViewmodelConfig = { ...DEFAULT_VIEWMODEL_CONFIG };
+  public readonly weaponFit: WeaponFitConfig = { ...DEFAULT_WEAPON_FIT };
 
-  /** Weapon attachment sockets (populated once fp_arms.glb finishes loading). */
   public rightHandSocket: THREE.Object3D | null = null;
   public leftHandSocket: THREE.Object3D | null = null;
   public loaded = false;
+  public weaponLoaded = false;
 
   private readonly modelAnchor = new THREE.Group();
   private readonly animPivot = new THREE.Group();
+  private readonly weaponAnchor = new THREE.Group();
   private readonly bones = new Map<string, THREE.Object3D>();
   private readonly restQuats = new Map<string, THREE.Quaternion>();
+
+  // Animated weapon sub-meshes & rest positions
+  private shutterMesh: THREE.Object3D | null = null;
+  private shutterRestY = 0;
+  private triggerMesh: THREE.Object3D | null = null;
+  private triggerRestRotX = 0;
+  private magazineMesh: THREE.Object3D | null = null;
+  private magazineRestZ = 0;
+  private magazineRestY = 0;
+
+  // Muzzle flash
+  private muzzleFlashMesh: THREE.Mesh;
+  private muzzleLight: THREE.PointLight;
+  private muzzleFlashTimer = 0;
 
   private keyLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
@@ -92,10 +154,12 @@ export class ViewmodelSystem {
   private action: ActionType = 'none';
   private actionTimer = 0;
   private actionDuration = 0;
+  private lastReloadNotified = false;
 
   // Reusable scratch math objects
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpDir = new THREE.Vector3();
 
   constructor(aspect: number, atmosphere: AtmospherePresetId = 'crimson') {
     this.camera = new THREE.PerspectiveCamera(this.config.fov, aspect, 0.02, 6.0);
@@ -109,6 +173,25 @@ export class ViewmodelSystem {
 
     this.scene.add(this.hemiLight, this.keyLight, this.rimLight);
     this.applyAtmosphere(atmosphere);
+
+    // Muzzle flash geometry mounted in gun local space at barrel tip
+    const flashGeo = new THREE.SphereGeometry(2.2, 8, 6);
+    flashGeo.scale(0.85, 2.1, 0.85);
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: 0xffc86b,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.muzzleFlashMesh = new THREE.Mesh(flashGeo, flashMat);
+    this.muzzleFlashMesh.position.set(0, 17.5, 6.9);
+    this.muzzleFlashMesh.visible = false;
+
+    this.muzzleLight = new THREE.PointLight(0xffa448, 0, 1.6);
+    this.muzzleLight.position.set(0, 18.0, 7.2);
+
+    this.weaponAnchor.add(this.muzzleFlashMesh, this.muzzleLight);
 
     this.root.add(this.animPivot);
     this.animPivot.add(this.modelAnchor);
@@ -125,7 +208,6 @@ export class ViewmodelSystem {
       (gltf) => {
         const model = gltf.scene;
         model.traverse((obj) => {
-          // Disable frustum culling so skinned arms never pop out at close range
           if ((obj as THREE.Mesh).isMesh) {
             const mesh = obj as THREE.Mesh;
             mesh.frustumCulled = false;
@@ -144,12 +226,12 @@ export class ViewmodelSystem {
 
         this.modelAnchor.add(model);
 
-        // Expose clean weapon mount sockets on both palms
         const rPalm = this.bones.get('R_palm_039') ?? this.bones.get('R_wrist_026');
         const lPalm = this.bones.get('L_palm_015') ?? this.bones.get('L_wrist_03');
         if (rPalm) {
           this.rightHandSocket = new THREE.Object3D();
           this.rightHandSocket.name = 'weapon_socket_right';
+          this.rightHandSocket.add(this.weaponAnchor);
           rPalm.add(this.rightHandSocket);
         }
         if (lPalm) {
@@ -159,7 +241,8 @@ export class ViewmodelSystem {
         }
 
         this.loaded = true;
-        this.applyCombatRestPose();
+        this.applyPose();
+        this.loadPistol(loader);
       },
       undefined,
       (err) => {
@@ -168,9 +251,44 @@ export class ViewmodelSystem {
     );
   }
 
-  /** Keep the authored bone rest pose clean and untouched so framing matches the source rig. */
-  private applyCombatRestPose(): void {
-    // Intentionally left clean for now; weapon-specific grips will drive finger/arm bones.
+  private loadPistol(loader: GLTFLoader): void {
+    loader.load(
+      '/models/mannlicher_m1896.glb',
+      (gltf) => {
+        const gun = gltf.scene;
+        gun.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const mesh = obj as THREE.Mesh;
+            mesh.frustumCulled = false;
+            const mat = mesh.material as THREE.MeshStandardMaterial;
+            if (mat && mat.isMeshStandardMaterial) {
+              mat.roughness = Math.min(0.75, mat.roughness ?? 0.45);
+              mat.metalness = Math.max(0.45, mat.metalness ?? 0.55);
+              mat.needsUpdate = true;
+            }
+          }
+          if (obj.name === 'Shutter_low') {
+            this.shutterMesh = obj;
+            this.shutterRestY = obj.position.y;
+          } else if (obj.name === 'Trigger_low') {
+            this.triggerMesh = obj;
+            this.triggerRestRotX = obj.rotation.x;
+          } else if (obj.name === 'Magazine_low') {
+            this.magazineMesh = obj;
+            this.magazineRestZ = obj.position.z;
+            this.magazineRestY = obj.position.y;
+          }
+        });
+
+        this.weaponAnchor.add(gun);
+        this.weaponLoaded = true;
+        this.applyWeaponFit();
+      },
+      undefined,
+      (err) => {
+        console.error('[ViewmodelSystem] Failed to load /models/mannlicher_m1896.glb:', err);
+      }
+    );
   }
 
   public rotateBoneAdditive(name: string, rx: number, ry: number, rz: number): void {
@@ -180,6 +298,46 @@ export class ViewmodelSystem {
     this.tmpEuler.set(rx, ry, rz, 'YXZ');
     this.tmpQuat.setFromEuler(this.tmpEuler);
     bone.quaternion.copy(rest).multiply(this.tmpQuat);
+  }
+
+  /** Apply heavy one-handed trench pistol stance & grip curl to the skeleton bones. */
+  public applyPose(leftReloadLift = 0, meleeSwing = 0): void {
+    if (!this.loaded) return;
+    const wf = this.weaponFit;
+
+    // Right arm: raised forward, sturdy one-handed pistol presentation
+    this.rotateBoneAdditive(
+      'R_arm_024',
+      wf.rArmPitch + meleeSwing * -0.55,
+      wf.rArmYaw + meleeSwing * 0.45,
+      wf.rArmRoll
+    );
+    this.rotateBoneAdditive('R_elbow_025', wf.rElbowPitch + meleeSwing * -0.25, 0, 0);
+
+    // Right hand fingers wrapped tightly around grip
+    const curl = wf.rGripCurl;
+    for (const name of RIGHT_GRIP_FINGERS) {
+      this.rotateBoneAdditive(name, curl, 0, -0.04);
+    }
+    for (const name of RIGHT_TRIGGER_FINGER) {
+      this.rotateBoneAdditive(name, curl * 0.45, 0, 0);
+    }
+    for (const name of RIGHT_THUMB) {
+      this.rotateBoneAdditive(name, curl * 0.42, 0.12, 0.15);
+    }
+
+    // Left arm: tucked down & out of frame during aim; lifts up on reload / shove
+    const lPitch = wf.lArmDrop * (1 - leftReloadLift) - leftReloadLift * 0.35;
+    this.rotateBoneAdditive('L_arm_01', lPitch, leftReloadLift * -0.28, leftReloadLift * -0.15);
+    this.rotateBoneAdditive('L_elbow_02', leftReloadLift * -0.45, 0, 0);
+  }
+
+  public applyWeaponFit(): void {
+    const wf = this.weaponFit;
+    this.weaponAnchor.position.set(wf.offsetX, wf.offsetY, wf.offsetZ);
+    this.weaponAnchor.rotation.set(wf.rotX, wf.rotY, wf.rotZ, 'YXZ');
+    this.weaponAnchor.scale.setScalar(wf.scale);
+    this.applyPose();
   }
 
   public applyAtmosphere(preset: AtmospherePresetId): void {
@@ -209,28 +367,66 @@ export class ViewmodelSystem {
     this.camera.updateProjectionMatrix();
   }
 
-  public playFire(): void {
+  public playFire(worldCamera?: THREE.PerspectiveCamera): void {
     this.action = 'fire';
     this.actionTimer = 0;
     this.actionDuration = 0.22;
+    this.muzzleFlashTimer = 0.055;
+    this.muzzleFlashMesh.visible = true;
+    this.muzzleFlashMesh.rotation.y = Math.random() * Math.PI * 2;
+    this.muzzleLight.intensity = 6.5;
+
+    if (worldCamera) {
+      worldCamera.getWorldDirection(this.tmpDir);
+      audioBus.emit('player:fire', {
+        weapon: 'mannlicher_m1896',
+        position: { x: worldCamera.position.x, y: worldCamera.position.y, z: worldCamera.position.z },
+        direction: { x: this.tmpDir.x, y: this.tmpDir.y, z: this.tmpDir.z },
+      });
+    }
   }
 
-  public playReload(): void {
+  public playReload(worldCamera?: THREE.PerspectiveCamera): void {
     this.action = 'reload';
     this.actionTimer = 0;
-    this.actionDuration = 1.05;
+    this.actionDuration = 1.15;
+    this.lastReloadNotified = false;
+    if (worldCamera) {
+      audioBus.emit('player:reload', {
+        weapon: 'mannlicher_m1896',
+        phase: 'start',
+        position: { x: worldCamera.position.x, y: worldCamera.position.y, z: worldCamera.position.z },
+      });
+    }
   }
 
-  public playMelee(): void {
+  public playMelee(worldCamera?: THREE.PerspectiveCamera): void {
     this.action = 'melee';
     this.actionTimer = 0;
     this.actionDuration = 0.42;
+    if (worldCamera) {
+      audioBus.emit('player:melee', {
+        position: { x: worldCamera.position.x, y: worldCamera.position.y, z: worldCamera.position.z },
+      });
+    }
   }
 
   public update(dt: number, movement: PlayerMovementState, worldCamera: THREE.PerspectiveCamera): void {
     this.elapsed += dt;
     this.root.visible = this.config.visible;
     if (!this.config.visible) return;
+
+    // --- 0. Muzzle Flash Decay ---
+    if (this.muzzleFlashTimer > 0) {
+      this.muzzleFlashTimer -= dt;
+      if (this.muzzleFlashTimer <= 0) {
+        this.muzzleFlashMesh.visible = false;
+        this.muzzleLight.intensity = 0;
+      } else {
+        const k = this.muzzleFlashTimer / 0.055;
+        this.muzzleLight.intensity = 6.5 * k;
+      }
+    }
 
     // --- 1. Look Sway (weapon/arm inertia) ---
     const yaw = worldCamera.rotation.y;
@@ -297,6 +493,11 @@ export class ViewmodelSystem {
     let actPitch = 0;
     let actYaw = 0;
     let actRoll = 0;
+    let shutterKick = 0;
+    let triggerPull = 0;
+    let magDrop = 0;
+    let leftReloadLift = 0;
+    let meleeSwing = 0;
 
     if (this.action !== 'none') {
       this.actionTimer += dt;
@@ -305,35 +506,57 @@ export class ViewmodelSystem {
       if (this.action === 'fire') {
         const kick = Math.sin(t * Math.PI);
         const sharp = Math.pow(1 - t, 2.2);
-        actZ = 0.075 * sharp;
-        actY = 0.018 * kick;
-        actPitch = 0.13 * sharp;
+        actZ = 0.068 * sharp;
+        actY = 0.02 * kick;
+        actPitch = 0.16 * sharp;
+        shutterKick = sharp * 5.2;
+        triggerPull = kick * 0.35;
       } else if (this.action === 'reload') {
         const env = Math.sin(t * Math.PI);
         const twist = Math.sin(t * Math.PI * 2);
-        actY = -0.11 * env;
-        actX = -0.04 * env;
-        actPitch = -0.26 * env;
-        actRoll = 0.28 * env + twist * 0.08;
-        actYaw = -0.16 * env;
+        actY = -0.075 * env;
+        actX = -0.03 * env;
+        actPitch = -0.22 * env;
+        actRoll = 0.24 * env + twist * 0.06;
+        actYaw = -0.14 * env;
+        leftReloadLift = env;
+
+        // Drop magazine out (0.18..0.55) then slap back in
+        if (t > 0.15 && t < 0.65) {
+          const mt = (t - 0.15) / 0.5;
+          magDrop = Math.sin(mt * Math.PI) * 14.0;
+        }
+        // Rack shutter at end (0.68..0.95)
+        if (t > 0.68 && t < 0.95) {
+          const rt = (t - 0.68) / 0.27;
+          shutterKick = Math.sin(rt * Math.PI) * 6.0;
+        }
+        if (t >= 0.98 && !this.lastReloadNotified) {
+          this.lastReloadNotified = true;
+          audioBus.emit('player:reload', {
+            weapon: 'mannlicher_m1896',
+            phase: 'end',
+            position: { x: worldCamera.position.x, y: worldCamera.position.y, z: worldCamera.position.z },
+          });
+        }
       } else if (this.action === 'melee') {
-        if (t < 0.28) {
-          // Punchy windup pull-back
-          const w = t / 0.28;
-          actX = 0.09 * w;
-          actZ = 0.08 * w;
-          actY = -0.03 * w;
-          actYaw = -0.35 * w;
-          actRoll = -0.2 * w;
+        if (t < 0.26) {
+          const w = t / 0.26;
+          actX = 0.08 * w;
+          actZ = 0.065 * w;
+          actY = -0.025 * w;
+          actYaw = -0.28 * w;
+          actRoll = -0.18 * w;
+          meleeSwing = -0.4 * w;
         } else {
-          // Explosive forward shove & return
-          const p = (t - 0.28) / 0.72;
+          const p = (t - 0.26) / 0.74;
           const thrust = Math.sin(Math.pow(p, 0.45) * Math.PI);
-          actX = 0.09 * (1 - p) - 0.14 * thrust;
-          actZ = 0.08 * (1 - p) - 0.22 * thrust;
-          actPitch = 0.12 * thrust;
-          actYaw = 0.48 * thrust;
-          actRoll = 0.25 * thrust;
+          actX = 0.08 * (1 - p) - 0.12 * thrust;
+          actZ = 0.065 * (1 - p) - 0.2 * thrust;
+          actPitch = 0.1 * thrust;
+          actYaw = 0.42 * thrust;
+          actRoll = 0.22 * thrust;
+          meleeSwing = thrust;
         }
       }
 
@@ -342,7 +565,21 @@ export class ViewmodelSystem {
       }
     }
 
-    // Apply combined transform to the animation pivot
+    // Apply animated bone pose + real weapon sub-mesh offsets
+    if (this.loaded) {
+      this.applyPose(leftReloadLift, meleeSwing);
+    }
+    if (this.shutterMesh) {
+      this.shutterMesh.position.y = this.shutterRestY - shutterKick;
+    }
+    if (this.triggerMesh) {
+      this.triggerMesh.rotation.x = this.triggerRestRotX - triggerPull;
+    }
+    if (this.magazineMesh) {
+      this.magazineMesh.position.z = this.magazineRestZ - magDrop;
+      this.magazineMesh.position.y = this.magazineRestY - magDrop * 0.2;
+    }
+
     this.animPivot.position.set(
       this.swayX + breatheX + bobX + actX,
       this.swayY + breatheY + bobY + airLagY + this.landDip * 0.35 - this.crouchBlend * 0.055 + actY,
