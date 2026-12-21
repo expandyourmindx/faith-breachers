@@ -90,9 +90,11 @@ export class HangingTreePOI {
     this.swaying = [];
 
     const barkMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#241f1e'),
-      bumpMap: assets.textures.barkBump,
-      bumpScale: 0.28,
+      color: new THREE.Color('#5a4a42'),
+      map: assets.textures.barkAlbedo,
+      normalMap: assets.textures.barkNormal,
+      normalScale: new THREE.Vector2(1.25, 1.25),
+      roughnessMap: assets.textures.barkRoughness,
       roughness: 0.96,
     });
     const figureMat = new THREE.MeshStandardMaterial({

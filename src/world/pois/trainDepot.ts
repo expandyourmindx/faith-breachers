@@ -158,32 +158,36 @@ export class TrainDepotPOI {
       flatShading: true,
     });
     const rustMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#5a3c2e'),
-      map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.3,
-      roughness: 0.84,
-      metalness: 0.36,
-      flatShading: true,
+      color: new THREE.Color('#8c624f'),
+      map: assets.textures.metalAlbedo,
+      normalMap: assets.textures.metalNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: assets.textures.metalRoughness,
+      roughness: 0.88,
+      metalness: 0.42,
     });
     const concreteMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#58504a'),
-      map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.3,
+      color: new THREE.Color('#857a72'),
+      map: assets.textures.concreteAlbedo,
+      normalMap: assets.textures.concreteNormal,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      roughnessMap: assets.textures.concreteRoughness,
       roughness: 0.92,
-      flatShading: true,
     });
     const timberMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#4a3b2f'),
-      bumpMap: assets.textures.barkBump,
-      bumpScale: 0.16,
+      color: new THREE.Color('#756050'),
+      map: assets.textures.barkAlbedo,
+      normalMap: assets.textures.barkNormal,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughnessMap: assets.textures.barkRoughness,
       roughness: 0.94,
     });
     const ballastMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#302822'),
-      bumpMap: assets.textures.terrainBump,
-      bumpScale: 0.28,
+      color: new THREE.Color('#594a3f'),
+      map: assets.textures.mudAlbedo,
+      normalMap: assets.textures.mudNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: assets.textures.mudRoughness,
       roughness: 0.95,
     });
     const windowGlowMat = new THREE.MeshBasicMaterial({

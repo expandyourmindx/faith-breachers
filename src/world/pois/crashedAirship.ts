@@ -71,30 +71,37 @@ export class CrashedAirshipPOI {
     this.smokePuffs = [];
 
     const hullMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#2b2626'),
-      map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.32,
-      roughness: 0.82,
-      metalness: 0.3,
+      color: new THREE.Color('#665c58'),
+      map: assets.textures.metalAlbedo,
+      normalMap: assets.textures.metalNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: assets.textures.metalRoughness,
+      roughness: 0.88,
+      metalness: 0.38,
     });
     const ribMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#191718'),
-      roughness: 0.68,
-      metalness: 0.55,
+      color: new THREE.Color('#3d3838'),
+      map: assets.textures.metalAlbedo,
+      normalMap: assets.textures.metalNormal,
+      roughness: 0.78,
+      metalness: 0.58,
     });
     const finMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#242020'),
+      color: new THREE.Color('#4e4442'),
+      map: assets.textures.metalAlbedo,
+      normalMap: assets.textures.metalNormal,
       roughness: 0.86,
-      metalness: 0.28,
+      metalness: 0.35,
     });
     const dimLightMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#ff5e2b'),
     });
     const scorchMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#1c1714'),
-      bumpMap: assets.textures.terrainBump,
-      bumpScale: 0.32,
+      color: new THREE.Color('#362c28'),
+      map: assets.textures.mudAlbedo,
+      normalMap: assets.textures.mudNormal,
+      normalScale: new THREE.Vector2(1.2, 1.2),
+      roughnessMap: assets.textures.mudRoughness,
       roughness: 0.96,
     });
     const emberMat = new THREE.MeshBasicMaterial({

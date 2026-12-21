@@ -34,10 +34,18 @@ export interface ProceduralTextureSet {
   barkBump: THREE.Texture;
   barkNormal: THREE.Texture;
   barkRoughness: THREE.Texture;
-  // Rusted Metal (Poly Haven: rusty_metal_04 — ready for POIs/Gustav/airship/rails)
+  // Rusted Metal (Poly Haven: rusty_metal_04 — Gustav/airship/radar/rails)
   metalAlbedo: THREE.Texture;
   metalNormal: THREE.Texture;
   metalRoughness: THREE.Texture;
+  // Cracked Concrete (Poly Haven: cracked_concrete — Bombed Temple/bunkers/pads)
+  concreteAlbedo: THREE.Texture;
+  concreteNormal: THREE.Texture;
+  concreteRoughness: THREE.Texture;
+  // Muddy Tracks (Poly Haven: muddy_tracks — craters/ballast/road)
+  mudAlbedo: THREE.Texture;
+  mudNormal: THREE.Texture;
+  mudRoughness: THREE.Texture;
 }
 
 export function createProceduralTextures(): ProceduralTextureSet {
@@ -64,5 +72,13 @@ export function createProceduralTextures(): ProceduralTextureSet {
     metalAlbedo: loadTile('/textures/rusty_metal_04/rusty_metal_04_diff_1k.jpg', 2, 2, true),
     metalNormal: loadTile('/textures/rusty_metal_04/rusty_metal_04_nor_gl_1k.jpg', 2, 2, false),
     metalRoughness: loadTile('/textures/rusty_metal_04/rusty_metal_04_rough_1k.jpg', 2, 2, false),
+
+    concreteAlbedo: loadTile('/textures/cracked_concrete/cracked_concrete_diff_1k.jpg', 2, 2, true),
+    concreteNormal: loadTile('/textures/cracked_concrete/cracked_concrete_nor_gl_1k.jpg', 2, 2, false),
+    concreteRoughness: loadTile('/textures/cracked_concrete/cracked_concrete_rough_1k.jpg', 2, 2, false),
+
+    mudAlbedo: loadTile('/textures/muddy_tracks/muddy_tracks_diff_1k.jpg', 2, 2, true),
+    mudNormal: loadTile('/textures/muddy_tracks/muddy_tracks_nor_gl_1k.jpg', 2, 2, false),
+    mudRoughness: loadTile('/textures/muddy_tracks/muddy_tracks_rough_1k.jpg', 2, 2, false),
   };
 }

@@ -62,26 +62,28 @@ export class BombedTemplePOI {
     root.rotation.y = this.yaw;
 
     const stoneDarkMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#3b322e'),
-      map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.36,
+      color: new THREE.Color('#706058'),
+      map: assets.textures.concreteAlbedo,
+      normalMap: assets.textures.concreteNormal,
+      normalScale: new THREE.Vector2(1.2, 1.2),
+      roughnessMap: assets.textures.concreteRoughness,
       roughness: 0.94,
-      flatShading: true,
     });
     const columnMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#7a6c64'),
+      color: new THREE.Color('#a6968a'),
       map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.28,
+      normalMap: assets.textures.stoneNormal,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      roughnessMap: assets.textures.stoneRoughness,
       roughness: 0.88,
       metalness: 0.04,
     });
     const floorMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#524844'),
-      map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.22,
+      color: new THREE.Color('#7d7068'),
+      map: assets.textures.concreteAlbedo,
+      normalMap: assets.textures.concreteNormal,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughnessMap: assets.textures.concreteRoughness,
       roughness: 0.9,
     });
     const orbMat = new THREE.MeshBasicMaterial({

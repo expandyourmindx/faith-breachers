@@ -79,39 +79,45 @@ export class BattleLinePOI {
     this.smokePuffs = [];
 
     const ironMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#3b3736'),
-      map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.25,
-      roughness: 0.72,
-      metalness: 0.52,
-      flatShading: true,
+      color: new THREE.Color('#666260'),
+      map: assets.textures.metalAlbedo,
+      normalMap: assets.textures.metalNormal,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughnessMap: assets.textures.metalRoughness,
+      roughness: 0.85,
+      metalness: 0.62,
     });
     const rustArmorMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#665446'),
-      map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.3,
-      roughness: 0.8,
-      metalness: 0.4,
-      flatShading: true,
+      color: new THREE.Color('#8c6d5c'),
+      map: assets.textures.metalAlbedo,
+      normalMap: assets.textures.metalNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: assets.textures.metalRoughness,
+      roughness: 0.9,
+      metalness: 0.45,
     });
     const sandbagMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#8c7b64'),
-      bumpMap: assets.textures.terrainBump,
-      bumpScale: 0.24,
-      roughness: 0.94,
+      color: new THREE.Color('#9c8a72'),
+      map: assets.textures.mudAlbedo,
+      normalMap: assets.textures.mudNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: assets.textures.mudRoughness,
+      roughness: 0.96,
     });
     const timberMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#665240'),
-      bumpMap: assets.textures.barkBump,
-      bumpScale: 0.18,
+      color: new THREE.Color('#7a6252'),
+      map: assets.textures.barkAlbedo,
+      normalMap: assets.textures.barkNormal,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughnessMap: assets.textures.barkRoughness,
       roughness: 0.92,
     });
     const mudMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#3a3028'),
-      bumpMap: assets.textures.terrainBump,
-      bumpScale: 0.28,
+      color: new THREE.Color('#5c4b3f'),
+      map: assets.textures.mudAlbedo,
+      normalMap: assets.textures.mudNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: assets.textures.mudRoughness,
       roughness: 0.9,
     });
     const wireMat = new THREE.LineBasicMaterial({

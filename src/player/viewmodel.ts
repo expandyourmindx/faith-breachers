@@ -101,9 +101,9 @@ const ATMOSPHERE_LIGHTING: Record<
   AtmospherePresetId,
   { keyColor: number; keyIntensity: number; fillColor: number; fillIntensity: number; rimColor: number; rimIntensity: number }
 > = {
-  overcast: { keyColor: 0xdbe2ea, keyIntensity: 2.1, fillColor: 0x6f7a85, fillIntensity: 1.0, rimColor: 0x9aa8b8, rimIntensity: 0.9 },
-  crimson: { keyColor: 0xf0d2c2, keyIntensity: 2.2, fillColor: 0x6d3b38, fillIntensity: 1.05, rimColor: 0xe0523c, rimIntensity: 1.35 },
-  beacon: { keyColor: 0xf2dfc8, keyIntensity: 2.25, fillColor: 0x4c5870, fillIntensity: 0.95, rimColor: 0xc97b53, rimIntensity: 1.15 },
+  overcast: { keyColor: 0xcfd7df, keyIntensity: 1.9, fillColor: 0x5c646d, fillIntensity: 0.95, rimColor: 0x8d9aa8, rimIntensity: 0.85 },
+  crimson: { keyColor: 0xe6b6a0, keyIntensity: 1.95, fillColor: 0x5d2c28, fillIntensity: 0.9, rimColor: 0xd9442e, rimIntensity: 1.55 },
+  beacon: { keyColor: 0xe8cfb4, keyIntensity: 2.0, fillColor: 0x3e485c, fillIntensity: 0.9, rimColor: 0xc86f46, rimIntensity: 1.25 },
 };
 
 const RIGHT_GRIP_FINGERS = [

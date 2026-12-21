@@ -67,31 +67,32 @@ export class RadarArrayPOI {
     this.animatedDishes = [];
 
     const steelMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#272426'),
-      map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.28,
-      roughness: 0.72,
-      metalness: 0.55,
-      flatShading: true,
+      color: new THREE.Color('#5a5454'),
+      map: assets.textures.metalAlbedo,
+      normalMap: assets.textures.metalNormal,
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      roughnessMap: assets.textures.metalRoughness,
+      roughness: 0.85,
+      metalness: 0.6,
     });
     const dishMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#352e2e'),
-      map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.22,
-      roughness: 0.78,
-      metalness: 0.45,
+      color: new THREE.Color('#6e625e'),
+      map: assets.textures.metalAlbedo,
+      normalMap: assets.textures.metalNormal,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughnessMap: assets.textures.metalRoughness,
+      roughness: 0.88,
+      metalness: 0.5,
       side: THREE.DoubleSide,
     });
     const concreteMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#4d4642'),
-      map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.3,
-      roughness: 0.92,
+      color: new THREE.Color('#857a72'),
+      map: assets.textures.concreteAlbedo,
+      normalMap: assets.textures.concreteNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: assets.textures.concreteRoughness,
+      roughness: 0.94,
       metalness: 0.06,
-      flatShading: true,
     });
     const baseGlowMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#ff2e1f'),
