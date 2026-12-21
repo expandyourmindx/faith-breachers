@@ -46,6 +46,11 @@ export interface ProceduralTextureSet {
   mudAlbedo: THREE.Texture;
   mudNormal: THREE.Texture;
   mudRoughness: THREE.Texture;
+  // Additional terrain splat maps
+  burnedAlbedo: THREE.Texture;
+  trenchMudAlbedo: THREE.Texture;
+  rockGroundAlbedo: THREE.Texture;
+  snowAlbedo: THREE.Texture;
 }
 
 export function createProceduralTextures(): ProceduralTextureSet {
@@ -80,5 +85,10 @@ export function createProceduralTextures(): ProceduralTextureSet {
     mudAlbedo: loadTile('/textures/muddy_tracks/muddy_tracks_diff_1k.jpg', 2, 2, true),
     mudNormal: loadTile('/textures/muddy_tracks/muddy_tracks_nor_gl_1k.jpg', 2, 2, false),
     mudRoughness: loadTile('/textures/muddy_tracks/muddy_tracks_rough_1k.jpg', 2, 2, false),
+
+    burnedAlbedo: loadTile('/textures/burned_ground_01/burned_ground_01_diff_1k.jpg', 1, 1, true),
+    trenchMudAlbedo: loadTile('/textures/brown_mud_03/brown_mud_03_diff_1k.jpg', 1, 1, true),
+    rockGroundAlbedo: loadTile('/textures/rock_ground/rock_ground_diff_1k.jpg', 1, 1, true),
+    snowAlbedo: loadTile('/textures/snow_field_aerial/snow_field_aerial_col_1k.jpg', 1, 1, true),
   };
 }

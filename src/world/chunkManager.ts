@@ -60,7 +60,7 @@ export class ChunkManager {
     this.assets = assets;
     this.waterMaterial = waterMaterial;
     this.terrainMaterial = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(1.45, 1.38, 1.32),
+      color: new THREE.Color(1.4, 1.34, 1.28),
       vertexColors: true,
       map: assets.textures.terrainAlbedo,
       normalMap: assets.textures.terrainNormal,
@@ -70,6 +70,109 @@ export class ChunkManager {
       metalness: 0.04,
       flatShading: false,
     });
+    this.installTerrainSplatShader(this.terrainMaterial, assets.textures);
+  }
+
+  private installTerrainSplatShader(
+    mat: THREE.MeshStandardMaterial,
+    t: SharedPropAssets['textures']
+  ): void {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTexTundra = { value: t.terrainAlbedo };
+      shader.uniforms.uTexBurned = { value: t.burnedAlbedo };
+      shader.uniforms.uTexSpikes = { value: t.rockGroundAlbedo };
+      shader.uniforms.uTexTrenches = { value: t.trenchMudAlbedo };
+      shader.uniforms.uTexPath = { value: t.mudAlbedo };
+      shader.uniforms.uTexCliff = { value: t.rockAlbedo };
+      shader.uniforms.uTexSnow = { value: t.snowAlbedo };
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          attribute vec4 aBiome;
+          attribute vec3 aFeat;
+          varying vec4 vBiome;
+          varying vec3 vFeat;
+          varying vec3 vWorldPosSplat;
+          varying vec3 vWorldNormSplat;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vBiome = aBiome;
+          vFeat = aFeat;
+          vec4 wpSplat = modelMatrix * vec4(transformed, 1.0);
+          vWorldPosSplat = wpSplat.xyz;
+          vWorldNormSplat = normalize(mat3(modelMatrix) * objectNormal);`
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform sampler2D uTexTundra;
+          uniform sampler2D uTexBurned;
+          uniform sampler2D uTexSpikes;
+          uniform sampler2D uTexTrenches;
+          uniform sampler2D uTexPath;
+          uniform sampler2D uTexCliff;
+          uniform sampler2D uTexSnow;
+          varying vec4 vBiome;
+          varying vec3 vFeat;
+          varying vec3 vWorldPosSplat;
+          varying vec3 vWorldNormSplat;
+
+          vec3 sampleAntiTile(sampler2D tex, vec2 wp) {
+            vec2 uv1 = wp / 10.5;
+            vec2 uv2 = wp / 37.0 + vec2(0.37, 0.61);
+            float blend = 0.5 + 0.5 * sin(wp.x * 0.055 + sin(wp.y * 0.043) * 1.6);
+            return mix(texture2D(tex, uv1).rgb, texture2D(tex, uv2).rgb, blend * 0.36);
+          }`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `vec2 wp = vWorldPosSplat.xz;
+          vec3 cTundra = sampleAntiTile(uTexTundra, wp);
+          vec3 cBurned = sampleAntiTile(uTexBurned, wp);
+          vec3 cSpikes = sampleAntiTile(uTexSpikes, wp);
+          vec3 cTrench = sampleAntiTile(uTexTrenches, wp);
+          vec3 cPath   = sampleAntiTile(uTexPath, wp);
+          vec3 cCliff  = sampleAntiTile(uTexCliff, wp);
+          vec3 cSnow   = sampleAntiTile(uTexSnow, wp);
+
+          vec4 bw = max(vBiome, vec4(0.0));
+          float bSum = max(0.0001, bw.x + bw.y + bw.z + bw.w);
+          bw /= bSum;
+
+          vec3 splat = cTundra * bw.x + cBurned * bw.y + cSpikes * bw.z + cTrench * bw.w;
+
+          // Rule 2: Wheel-rutted compacted dirt road
+          float pathMask = smoothstep(0.08, 0.62, vFeat.x);
+          splat = mix(splat, cPath * 1.15, pathMask * 0.85);
+
+          // Rule 3: Steep cliffs / trench walls / crater rims -> dark_rock
+          float slopeMask = 1.0 - smoothstep(0.62, 0.88, vWorldNormSplat.y);
+          splat = mix(splat, cCliff * 0.92, slopeMask * 0.85);
+
+          // Rule 4: High-elevation dusty snowy dirt on ridges/plateaus
+          float snowMask = smoothstep(0.15, 0.92, vFeat.z) * (1.0 - slopeMask * 0.7) * (1.0 - pathMask * 0.65);
+          splat = mix(splat, cSnow * 0.88, snowMask * 0.42);
+
+          // Rule 5: Wet creek beds / craters / trench bottoms darken albedo
+          float wetMask = clamp(vFeat.y, 0.0, 1.0);
+          splat *= mix(1.0, 0.58, wetMask * 0.75);
+
+          diffuseColor.rgb *= splat;`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          roughnessFactor = mix(roughnessFactor, 0.28, clamp(vFeat.y, 0.0, 1.0) * 0.78);`
+        );
+    };
+    mat.customProgramCacheKey = () => 'fb-terrain-splat-v1';
+    mat.needsUpdate = true;
   }
 
   public setSampler(sampler: WorldSampler): void {
@@ -230,6 +333,8 @@ export class ChunkManager {
 
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
+    const biomesAttr = new Float32Array(pos.count * 4);
+    const featAttr = new Float32Array(pos.count * 3);
     const tmpColor = new THREE.Color();
     let hasWater = false;
 
@@ -241,6 +346,18 @@ export class ChunkManager {
 
       const s = this.sampler.sample(wx, wz, params);
       pos.setY(i, s.height);
+
+      biomesAttr[i * 4] = s.biomes.tundra;
+      biomesAttr[i * 4 + 1] = s.biomes.burned;
+      biomesAttr[i * 4 + 2] = s.biomes.spikes;
+      biomesAttr[i * 4 + 3] = s.biomes.trenches;
+
+      const waterProx = Math.max(0, Math.min(1, 1.0 - (s.height - params.waterLevel) / 1.4));
+      const wetness = Math.min(1, Math.max(waterProx * 0.9, s.riverFactor, s.trenchFactor * 0.72, s.craterFactor * 0.55));
+      const elevSnow = Math.max(0, Math.min(1, (s.height - (params.waterLevel + 7.5)) / 10.0));
+      featAttr[i * 3] = s.riverFactor < 0.35 ? s.pathFactor : 0;
+      featAttr[i * 3 + 1] = wetness;
+      featAttr[i * 3 + 2] = elevSnow;
 
       if (s.height < params.waterLevel + 0.15) {
         hasWater = true;
@@ -288,6 +405,8 @@ export class ChunkManager {
     }
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aBiome', new THREE.BufferAttribute(biomesAttr, 4));
+    geo.setAttribute('aFeat', new THREE.BufferAttribute(featAttr, 3));
     geo.computeVertexNormals();
 
     // Slope-based exposed cliff rock tinting so steep walls, embankments, and ridges pop
