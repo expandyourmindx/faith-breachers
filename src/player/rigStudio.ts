@@ -68,19 +68,21 @@ export class RigStudio {
     this.viewmodel = viewmodel;
     this.onToggleCallback = onToggle;
 
-    this.orbitCamera = new THREE.PerspectiveCamera(45, aspect, 0.01, 20);
-    this.orbitCamera.position.set(0.55, 0.15, 0.72);
+    this.orbitCamera = new THREE.PerspectiveCamera(45, aspect, 0.005, 25);
+    this.orbitCamera.position.set(0.32, 0.12, 0.42);
 
     this.orbit = new OrbitControls(this.orbitCamera, domElement);
     this.orbit.enableDamping = true;
     this.orbit.dampingFactor = 0.08;
-    this.orbit.minDistance = 0.12;
-    this.orbit.maxDistance = 3.5;
+    this.orbit.minDistance = 0.02;
+    this.orbit.maxDistance = 4.0;
+    this.orbit.zoomSpeed = 1.25;
+    this.orbit.panSpeed = 0.85;
     this.orbit.target.set(0.08, -0.1, -0.25);
     this.orbit.enabled = false;
 
     this.gizmo = new TransformControls(this.orbitCamera, domElement);
-    this.gizmo.setSize(0.75);
+    this.gizmo.setSize(0.55);
     this.gizmo.setSpace(this.gizmoSpace);
     this.gizmoHelper = this.gizmo.getHelper();
     this.gizmoHelper.visible = false;
@@ -174,6 +176,7 @@ export class RigStudio {
     else if (e.code === 'KeyR') this.setMode('scale');
     else if (e.code === 'KeyV') this.cycleViewMode();
     else if (e.code === 'KeyQ') this.toggleSpace();
+    else if (e.code === 'KeyZ') this.focusOrbitOnHand();
     else if (e.code === 'Digit1') this.setTarget('gun');
     else if (e.code === 'Digit2') this.setTarget('rArm');
     else if (e.code === 'Digit3') this.setTarget('rElbow');
@@ -213,9 +216,9 @@ export class RigStudio {
     if (this.tmpWorldPos.lengthSq() > 0.0001) {
       this.orbit.target.copy(this.tmpWorldPos);
       this.orbitCamera.position.set(
-        this.tmpWorldPos.x + 0.55,
-        this.tmpWorldPos.y + 0.25,
-        this.tmpWorldPos.z + 0.55
+        this.tmpWorldPos.x + 0.3,
+        this.tmpWorldPos.y + 0.14,
+        this.tmpWorldPos.z + 0.34
       );
       this.orbit.update();
     }
