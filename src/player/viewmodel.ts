@@ -109,10 +109,11 @@ export class ViewmodelSystem {
   public leftHandSocket: THREE.Object3D | null = null;
   public loaded = false;
   public weaponLoaded = false;
+  public studioMode = false;
 
   private readonly modelAnchor = new THREE.Group();
   private readonly animPivot = new THREE.Group();
-  private readonly weaponAnchor = new THREE.Group();
+  public readonly weaponAnchor = new THREE.Group();
   private readonly bones = new Map<string, THREE.Object3D>();
   private readonly restQuats = new Map<string, THREE.Quaternion>();
 
@@ -314,6 +315,54 @@ export class ViewmodelSystem {
     );
   }
 
+  public getBone(name: string): THREE.Object3D | undefined {
+    return this.bones.get(name);
+  }
+
+  public getRestQuat(name: string): THREE.Quaternion | undefined {
+    return this.restQuats.get(name);
+  }
+
+  /**
+   * Read the live weaponAnchor transform and bone rotations back into `weaponFit`
+   * after dragging gizmos in Rig Studio (`F3`).
+   */
+  public syncWeaponFitFromRig(): WeaponFitConfig {
+    const wf = this.weaponFit;
+    wf.offsetX = this.weaponAnchor.position.x;
+    wf.offsetY = this.weaponAnchor.position.y;
+    wf.offsetZ = this.weaponAnchor.position.z;
+    const wEuler = new THREE.Euler().setFromQuaternion(this.weaponAnchor.quaternion, 'YXZ');
+    wf.rotX = wEuler.x;
+    wf.rotY = wEuler.y;
+    wf.rotZ = wEuler.z;
+    wf.scale = this.weaponAnchor.scale.x;
+
+    const readDeltaEuler = (name: string): THREE.Euler | null => {
+      const bone = this.bones.get(name);
+      const rest = this.restQuats.get(name);
+      if (!bone || !rest) return null;
+      const dq = rest.clone().invert().multiply(bone.quaternion);
+      return new THREE.Euler().setFromQuaternion(dq, 'YXZ');
+    };
+
+    const rArm = readDeltaEuler('R_arm_024');
+    if (rArm) {
+      wf.rArmPitch = rArm.x;
+      wf.rArmYaw = rArm.y;
+      wf.rArmRoll = rArm.z;
+    }
+    const rElbow = readDeltaEuler('R_elbow_025');
+    if (rElbow) {
+      wf.rElbowPitch = rElbow.x;
+    }
+    const lArm = readDeltaEuler('L_arm_01');
+    if (lArm) {
+      wf.lArmDrop = lArm.x;
+    }
+    return { ...wf };
+  }
+
   public rotateBoneAdditive(name: string, rx: number, ry: number, rz: number): void {
     const bone = this.bones.get(name);
     const rest = this.restQuats.get(name);
@@ -438,6 +487,13 @@ export class ViewmodelSystem {
     this.elapsed += dt;
     this.root.visible = this.config.visible;
     if (!this.config.visible) return;
+
+    // In Rig Studio mode (F3), freeze procedural sway/bob/pose so gizmos have full direct control
+    if (this.studioMode) {
+      this.animPivot.position.set(0, 0, 0);
+      this.animPivot.rotation.set(0, 0, 0);
+      return;
+    }
 
     // --- 0. Muzzle Flash Decay ---
     if (this.muzzleFlashTimer > 0) {

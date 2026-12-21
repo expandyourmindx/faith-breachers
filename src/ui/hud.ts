@@ -221,6 +221,7 @@ export class WorldHud {
           <span><span class="kbd">C/Ctrl</span> Slide/Slam</span>
           <span><span class="kbd">F1</span> Panel</span>
           <span><span class="kbd">F2</span> HUD</span>
+          <span><span class="kbd">F3</span> Rig Studio</span>
         </div>
 
         <div id="dash-hud" class="panel">

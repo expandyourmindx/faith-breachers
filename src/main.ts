@@ -17,6 +17,7 @@ import { ValleyMistSystem } from './world/valleyMist';
 import { BiomeId, GAS_START_RADIUS, PLAYABLE_RADIUS, WorldParams } from './world/types';
 import { ExplorerControls } from './ui/controls';
 import { WorldHud } from './ui/hud';
+import { RigStudio } from './player/rigStudio';
 import { ViewmodelSystem } from './player/viewmodel';
 
 const app = document.getElementById('app')!;
@@ -67,7 +68,7 @@ const propAssets = createSharedPropAssets();
 const chunkManager = new ChunkManager(scene, sampler, propAssets, atmosphere.waterMaterial);
 const setDressing = new SetDressingSystem(scene);
 
-// Controls, Viewmodel & HUD
+// Controls, Viewmodel, Rig Studio & HUD
 const controls = new ExplorerControls(camera, renderer.domElement);
 const viewmodel = new ViewmodelSystem(window.innerWidth / window.innerHeight, params.atmosphere);
 
@@ -77,15 +78,20 @@ viewmodelPass.clear = false;
 viewmodelPass.clearDepth = true;
 composer.passes.splice(1, 0, viewmodelPass);
 
-// Quick test keys for viewmodel action animations (ignored inside inputs)
+const rigStudio = new RigStudio(viewmodel, renderer.domElement, window.innerWidth / window.innerHeight, (active) => {
+  const hudEl = document.getElementById('hud');
+  if (hudEl) hudEl.classList.toggle('dev-hidden', active);
+});
+
+// Quick test keys for viewmodel action animations (ignored inside inputs or Rig Studio)
 window.addEventListener('keydown', (e: KeyboardEvent) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-  if (params.flyMode) return;
+  if (params.flyMode || rigStudio.active) return;
   if (e.code === 'KeyF') viewmodel.playMelee(camera);
   else if (e.code === 'KeyR') viewmodel.playReload(camera);
 });
 renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
-  if (e.button === 0 && controls.isPointerLocked && !params.flyMode) {
+  if (e.button === 0 && controls.isPointerLocked && !params.flyMode && !rigStudio.active) {
     viewmodel.playFire(camera);
   }
 });
@@ -207,6 +213,7 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   viewmodel.setAspect(window.innerWidth / window.innerHeight);
+  rigStudio.setAspect(window.innerWidth / window.innerHeight);
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
 });
@@ -239,10 +246,14 @@ function animate(now: number): void {
     fpsFrames = 0;
   }
 
-  controls.update(dt, sampler, params, chunkManager.collisions);
+  if (!rigStudio.active) {
+    controls.update(dt, sampler, params, chunkManager.collisions);
+  }
   const movementState = controls.getState();
-  viewmodel.config.visible = !params.flyMode;
+  viewmodel.config.visible = rigStudio.active || !params.flyMode;
   viewmodel.update(dt, movementState, camera);
+  rigStudio.update();
+  viewmodelPass.camera = rigStudio.active ? rigStudio.getActiveCamera() : viewmodel.camera;
   atmosphere.setBeaconTarget(
     layout.obeliskPos.x,
     360,
