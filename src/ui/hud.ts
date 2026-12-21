@@ -115,19 +115,19 @@ export class WorldHud {
               <summary>FP Arms Framing</summary>
               <div class="hud-section-body">
                 <div class="control-label"><span>Offset X</span><span id="val-vm-x" class="val">${viewmodel.config.offsetX.toFixed(3)}</span></div>
-                <input id="rng-vm-x" type="range" min="-0.6" max="0.6" step="0.005" value="${viewmodel.config.offsetX}" />
+                <input id="rng-vm-x" type="range" min="-1.5" max="1.5" step="0.01" value="${viewmodel.config.offsetX}" />
                 <div class="control-label"><span>Offset Y</span><span id="val-vm-y" class="val">${viewmodel.config.offsetY.toFixed(3)}</span></div>
-                <input id="rng-vm-y" type="range" min="-0.8" max="0.4" step="0.005" value="${viewmodel.config.offsetY}" />
+                <input id="rng-vm-y" type="range" min="-1.5" max="1.0" step="0.01" value="${viewmodel.config.offsetY}" />
                 <div class="control-label"><span>Offset Z</span><span id="val-vm-z" class="val">${viewmodel.config.offsetZ.toFixed(3)}</span></div>
-                <input id="rng-vm-z" type="range" min="-1.0" max="0.6" step="0.005" value="${viewmodel.config.offsetZ}" />
+                <input id="rng-vm-z" type="range" min="-2.0" max="1.0" step="0.01" value="${viewmodel.config.offsetZ}" />
                 <div class="control-label"><span>Pitch (rotX)</span><span id="val-vm-rx" class="val">${viewmodel.config.rotX.toFixed(2)}</span></div>
                 <input id="rng-vm-rx" type="range" min="-3.14" max="3.14" step="0.01" value="${viewmodel.config.rotX}" />
                 <div class="control-label"><span>Yaw (rotY)</span><span id="val-vm-ry" class="val">${viewmodel.config.rotY.toFixed(2)}</span></div>
                 <input id="rng-vm-ry" type="range" min="-3.14" max="3.14" step="0.01" value="${viewmodel.config.rotY}" />
                 <div class="control-label"><span>Roll (rotZ)</span><span id="val-vm-rz" class="val">${viewmodel.config.rotZ.toFixed(2)}</span></div>
                 <input id="rng-vm-rz" type="range" min="-3.14" max="3.14" step="0.01" value="${viewmodel.config.rotZ}" />
-                <div class="control-label"><span>Scale</span><span id="val-vm-s" class="val">${viewmodel.config.scale.toFixed(4)}</span></div>
-                <input id="rng-vm-s" type="range" min="0.002" max="0.03" step="0.0005" value="${viewmodel.config.scale}" />
+                <div class="control-label"><span>Scale</span><span id="val-vm-s" class="val">${viewmodel.config.scale.toFixed(3)}</span></div>
+                <input id="rng-vm-s" type="range" min="0.2" max="2.5" step="0.01" value="${viewmodel.config.scale}" />
                 <div class="control-label"><span>VM FOV</span><span id="val-vm-fov" class="val">${viewmodel.config.fov.toFixed(0)}°</span></div>
                 <input id="rng-vm-fov" type="range" min="35" max="100" step="1" value="${viewmodel.config.fov}" />
                 <div class="control-label"><span>Idle Sway</span><span id="val-vm-idle" class="val">${viewmodel.config.idleSway.toFixed(2)}</span></div>

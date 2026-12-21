@@ -151,7 +151,7 @@ export class ViewmodelSystem {
   private readonly tmpDir = new THREE.Vector3();
 
   constructor(aspect: number, atmosphere: AtmospherePresetId = 'crimson') {
-    this.camera = new THREE.PerspectiveCamera(this.config.fov, aspect, 0.002, 6.0);
+    this.camera = new THREE.PerspectiveCamera(this.config.fov, aspect, 0.01, 10.0);
 
     // 3-point lighting rig synced to the world atmosphere
     this.hemiLight = new THREE.HemisphereLight(0xc8b8b0, 0x2b2426, 1.0);
@@ -177,7 +177,7 @@ export class ViewmodelSystem {
     this.muzzleFlashMesh.position.set(0, 12.0, 0);
     this.muzzleFlashMesh.visible = false;
 
-    this.muzzleLight = new THREE.PointLight(0xffa448, 0, 1.8);
+    this.muzzleLight = new THREE.PointLight(0xffa448, 0, 3.5);
     this.muzzleLight.position.set(0, 12.5, 0);
 
     this.weaponAnchor.add(this.muzzleFlashMesh, this.muzzleLight);

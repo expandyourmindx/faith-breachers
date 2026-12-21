@@ -147,21 +147,21 @@ export class RigStudio {
     this.viewmodel = viewmodel;
     this.onToggleCallback = onToggle;
 
-    this.orbitCamera = new THREE.PerspectiveCamera(45, aspect, 0.005, 25);
-    this.orbitCamera.position.set(0.32, 0.12, 0.42);
+    this.orbitCamera = new THREE.PerspectiveCamera(45, aspect, 0.02, 40);
+    this.orbitCamera.position.set(1.3, 0.45, 1.6);
 
     this.orbit = new OrbitControls(this.orbitCamera, domElement);
     this.orbit.enableDamping = true;
     this.orbit.dampingFactor = 0.08;
-    this.orbit.minDistance = 0.02;
-    this.orbit.maxDistance = 4.0;
+    this.orbit.minDistance = 0.08;
+    this.orbit.maxDistance = 8.0;
     this.orbit.zoomSpeed = 1.25;
     this.orbit.panSpeed = 0.85;
-    this.orbit.target.set(0.08, -0.1, -0.25);
+    this.orbit.target.set(0.1, -0.35, -0.45);
     this.orbit.enabled = false;
 
     this.gizmo = new TransformControls(this.orbitCamera, domElement);
-    this.gizmo.setSize(0.55);
+    this.gizmo.setSize(0.75);
     this.gizmo.setSpace(this.gizmoSpace);
     this.gizmoHelper = this.gizmo.getHelper();
     this.gizmoHelper.visible = false;
@@ -422,12 +422,12 @@ export class RigStudio {
     if (this.targetId === 'armsRoot') {
       Object.assign(this.viewmodel.config, {
         offsetX: 0,
-        offsetY: -0.005,
-        offsetZ: -0.015,
+        offsetY: -0.1667,
+        offsetZ: -0.5,
         rotX: -0.49,
         rotY: 3.14,
         rotZ: 0.03,
-        scale: 0.03,
+        scale: 1,
       });
       this.viewmodel.applyConfig();
     } else if (this.targetId === 'gun') {
@@ -506,9 +506,11 @@ export class RigStudio {
     focusObj.updateWorldMatrix(true, false);
     focusObj.getWorldPosition(this.tmpWorldPos);
     if (this.tmpWorldPos.lengthSq() > 0.0001) {
-      const dist = this.targetId.includes('thumb') || this.targetId.includes('point') || this.targetId.includes('middle') || this.targetId.includes('ring') || this.targetId.includes('pink')
-        ? 0.22
-        : 0.34;
+      const dist = this.targetId === 'armsRoot'
+        ? 1.9
+        : this.targetId.includes('thumb') || this.targetId.includes('point') || this.targetId.includes('middle') || this.targetId.includes('ring') || this.targetId.includes('pink')
+          ? 0.42
+          : 0.95;
       this.orbit.target.copy(this.tmpWorldPos);
       this.orbitCamera.position.set(
         this.tmpWorldPos.x + dist * 0.85,
