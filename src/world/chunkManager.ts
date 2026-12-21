@@ -36,6 +36,8 @@ export class ChunkManager {
   private assets: SharedPropAssets;
   private waterMaterial: THREE.Material;
   private terrainMaterial: THREE.MeshStandardMaterial;
+  private terrainBeaconDir = new THREE.Vector3(0.0, 0.9, -0.4).normalize();
+  private terrainBeaconColor = new THREE.Color('#ff7a48');
   public readonly collisions = new CollisionWorld();
   private chunks = new Map<string, ChunkData>();
   private landmarks = new Map<string, THREE.Group>();
@@ -85,6 +87,8 @@ export class ChunkManager {
       shader.uniforms.uTexPath = { value: t.mudAlbedo };
       shader.uniforms.uTexCliff = { value: t.rockAlbedo };
       shader.uniforms.uTexSnow = { value: t.snowAlbedo };
+      shader.uniforms.uBeaconDir = { value: this.terrainBeaconDir };
+      shader.uniforms.uBeaconColor = { value: this.terrainBeaconColor };
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -118,6 +122,8 @@ export class ChunkManager {
           uniform sampler2D uTexPath;
           uniform sampler2D uTexCliff;
           uniform sampler2D uTexSnow;
+          uniform vec3 uBeaconDir;
+          uniform vec3 uBeaconColor;
           varying vec4 vBiome;
           varying vec3 vFeat;
           varying vec3 vWorldPosSplat;
@@ -169,10 +175,28 @@ export class ChunkManager {
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
           roughnessFactor = mix(roughnessFactor, 0.28, clamp(vFeat.y, 0.0, 1.0) * 0.78);`
+        )
+        .replace(
+          '#include <fog_fragment>',
+          `#include <fog_fragment>
+          // Subtle directional Mie forward-scatter haze toward the obelisk + low-valley mist pooling
+          vec3 fragToCam = vWorldPosSplat - cameraPosition;
+          float fDist = length(fragToCam);
+          vec2 fXZ = normalize(fragToCam.xz + vec2(1e-5));
+          vec2 bXZ = normalize(uBeaconDir.xz + vec2(1e-5));
+          float fwdScatter = pow(max(dot(fXZ, bXZ), 0.0), 5.0) * smoothstep(25.0, 260.0, fDist);
+          float valleyPool = (1.0 - smoothstep(0.5, 11.0, vWorldPosSplat.y)) * smoothstep(18.0, 180.0, fDist);
+          gl_FragColor.rgb += uBeaconColor * fwdScatter * (0.14 + valleyPool * 0.16);`
         );
     };
-    mat.customProgramCacheKey = () => 'fb-terrain-splat-v2';
+    mat.customProgramCacheKey = () => 'fb-terrain-splat-v3';
     mat.needsUpdate = true;
+  }
+
+  public setBeaconTarget(worldX: number, worldY: number, worldZ: number, cameraPos: THREE.Vector3): void {
+    this.terrainBeaconDir
+      .set(worldX - cameraPos.x, worldY - cameraPos.y, worldZ - cameraPos.z)
+      .normalize();
   }
 
   public setSampler(sampler: WorldSampler): void {
@@ -426,6 +450,7 @@ export class ChunkManager {
 
     const terrainMesh = new THREE.Mesh(geo, this.terrainMaterial);
     terrainMesh.position.set(worldX + CHUNK_SIZE * 0.5, 0, worldZ + CHUNK_SIZE * 0.5);
+    terrainMesh.receiveShadow = true;
     group.add(terrainMesh);
 
     // Add creek/water plane if chunk dips below waterLevel
@@ -562,11 +587,11 @@ export class ChunkManager {
       }
     }
 
-    this.addInstanced(group, this.assets.grassGeo, this.assets.grassMat, grassMatrices);
-    this.addInstanced(group, this.assets.deadTreeGeo, this.assets.deadTreeMat, deadTreeMatrices);
-    this.addInstanced(group, this.assets.pineTreeGeo, this.assets.pineTreeMat, pineMatrices);
-    this.addInstanced(group, this.assets.spikeGeo, this.assets.spikeMat, spikeMatrices);
-    this.addInstanced(group, this.assets.stakeGeo, this.assets.stakeMat, stakeMatrices);
+    this.addInstanced(group, this.assets.grassGeo, this.assets.grassMat, grassMatrices, false);
+    this.addInstanced(group, this.assets.deadTreeGeo, this.assets.deadTreeMat, deadTreeMatrices, true);
+    this.addInstanced(group, this.assets.pineTreeGeo, this.assets.pineTreeMat, pineMatrices, true);
+    this.addInstanced(group, this.assets.spikeGeo, this.assets.spikeMat, spikeMatrices, true);
+    this.addInstanced(group, this.assets.stakeGeo, this.assets.stakeMat, stakeMatrices, true);
   }
 
   private isNearObeliskOrSpawn(x: number, z: number): boolean {
@@ -591,13 +616,16 @@ export class ChunkManager {
     group: THREE.Group,
     geo: THREE.BufferGeometry,
     mat: THREE.Material,
-    matrices: THREE.Matrix4[]
+    matrices: THREE.Matrix4[],
+    castShadow = false
   ): void {
     if (matrices.length === 0) return;
     const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
     for (let i = 0; i < matrices.length; i++) {
       inst.setMatrixAt(i, matrices[i]);
     }
+    inst.castShadow = castShadow;
+    inst.receiveShadow = true;
     inst.instanceMatrix.needsUpdate = true;
     group.add(inst);
   }

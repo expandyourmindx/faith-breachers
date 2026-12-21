@@ -14,6 +14,8 @@ const MIST_VERT = /* glsl */ `
 const MIST_FRAG = /* glsl */ `
   uniform float uTime;
   uniform vec3 uColor;
+  uniform vec3 uBeaconColor;
+  uniform vec3 uBeaconDir;
   uniform float uOpacity;
   uniform float uMaxR;
   varying vec3 vWorldPos;
@@ -53,7 +55,14 @@ const MIST_FRAG = /* glsl */ `
     float wisp = smoothstep(0.38, 0.82, n);
     float alpha = wisp * edgeFade * uOpacity;
     if (alpha < 0.005) discard;
-    gl_FragColor = vec4(uColor, alpha);
+
+    // Backlight mist warmer and brighter when looking toward the blazing obelisk
+    vec2 toFragXZ = normalize(vWorldPos.xz - cameraPosition.xz + vec2(1e-5));
+    vec2 beacXZ = normalize(uBeaconDir.xz + vec2(1e-5));
+    float scatter = pow(max(dot(toFragXZ, beacXZ), 0.0), 4.0);
+    vec3 litCol = mix(uColor, uBeaconColor * 1.15, scatter * 0.55);
+
+    gl_FragColor = vec4(litCol, alpha * (1.0 + scatter * 0.35));
   }
 `;
 
@@ -79,6 +88,8 @@ export class ValleyMistSystem {
         uniforms: {
           uTime: { value: 0 },
           uColor: { value: baseColor.clone().lerp(new THREE.Color('#c8c4be'), 0.25) },
+          uBeaconColor: { value: ATMOSPHERE_PRESETS[presetId].sunColor.clone() },
+          uBeaconDir: { value: new THREE.Vector3(0, 0.9, -0.4).normalize() },
           uOpacity: { value: layer.opacity },
           uMaxR: { value: GAS_START_RADIUS - 8 },
         },
@@ -97,9 +108,19 @@ export class ValleyMistSystem {
   }
 
   public applyPreset(presetId: AtmospherePresetId): void {
-    const col = ATMOSPHERE_PRESETS[presetId].fogColor.clone().lerp(new THREE.Color('#c8c4be'), 0.25);
+    const preset = ATMOSPHERE_PRESETS[presetId];
+    const col = preset.fogColor.clone().lerp(new THREE.Color('#c8c4be'), 0.25);
     for (const mat of this.materials) {
       mat.uniforms.uColor.value.copy(col);
+      mat.uniforms.uBeaconColor.value.copy(preset.sunColor);
+    }
+  }
+
+  public setBeaconTarget(worldX: number, worldY: number, worldZ: number, cameraPos: THREE.Vector3): void {
+    for (const mat of this.materials) {
+      (mat.uniforms.uBeaconDir.value as THREE.Vector3)
+        .set(worldX - cameraPos.x, worldY - cameraPos.y, worldZ - cameraPos.z)
+        .normalize();
     }
   }
 
