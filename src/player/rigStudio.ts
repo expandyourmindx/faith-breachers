@@ -7,13 +7,6 @@ type StudioTargetId = 'gun' | 'rArm' | 'rElbow' | 'lArm';
 type GizmoMode = 'translate' | 'rotate' | 'scale';
 export type StudioViewMode = 'split' | 'orbit' | 'fps';
 
-const TARGET_LABELS: Record<StudioTargetId, string> = {
-  gun: 'Gun',
-  rArm: 'R Arm',
-  rElbow: 'R Elbow',
-  lArm: 'L Arm',
-};
-
 const TARGET_BONES: Record<Exclude<StudioTargetId, 'gun'>, string> = {
   rArm: 'R_arm_024',
   rElbow: 'R_elbow_025',
@@ -141,7 +134,8 @@ export class RigStudio {
       </div>
       <button id="rs-view-btn" class="rs-btn" type="button">V: Split</button>
       <button id="rs-space-btn" class="rs-btn" type="button">Q: Local</button>
-      <button id="rs-copy-btn" class="rs-btn rs-accent" type="button">Copy Config</button>
+      <button id="rs-save-btn" class="rs-btn rs-accent" type="button">Save</button>
+      <button id="rs-copy-btn" class="rs-btn" type="button">Copy All</button>
       <button id="rs-exit-btn" class="rs-btn" type="button">F3 Exit</button>
     `;
 
@@ -157,6 +151,7 @@ export class RigStudio {
     });
     el.querySelector('#rs-view-btn')?.addEventListener('click', () => this.cycleViewMode());
     el.querySelector('#rs-space-btn')?.addEventListener('click', () => this.toggleSpace());
+    el.querySelector('#rs-save-btn')?.addEventListener('click', () => this.saveToDisk());
     el.querySelector('#rs-copy-btn')?.addEventListener('click', () => this.copyConfig());
     el.querySelector('#rs-exit-btn')?.addEventListener('click', () => this.setActive(false));
     return el;
@@ -204,6 +199,7 @@ export class RigStudio {
       this.orbitCamera.clearViewOffset();
       this.splitOverlayEl.classList.remove('active');
       this.viewmodel.syncWeaponFitFromRig();
+      this.viewmodel.commitLiveBones();
     }
 
     this.onToggleCallback?.(next);
@@ -301,22 +297,45 @@ export class RigStudio {
     if (spaceBtn) spaceBtn.textContent = this.gizmoSpace === 'local' ? 'Q: Local' : 'Q: World';
   }
 
+  private async saveToDisk(): Promise<void> {
+    const data = this.viewmodel.exportFullRig();
+    const btn = this.pillEl.querySelector('#rs-save-btn');
+    try {
+      const res = await fetch('/__rig-save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (btn) {
+        btn.textContent = 'Saved!';
+        setTimeout(() => { btn.textContent = 'Save'; }, 1400);
+      }
+    } catch {
+      try {
+        localStorage.setItem('faith_breachers_rig', JSON.stringify(data));
+      } catch {
+        // ignore storage errors
+      }
+      if (btn) {
+        btn.textContent = 'Cached!';
+        setTimeout(() => { btn.textContent = 'Save'; }, 1400);
+      }
+    }
+  }
+
   private async copyConfig(): Promise<void> {
-    const w = this.viewmodel.syncWeaponFitFromRig();
-    const snippet = JSON.stringify(
-      Object.fromEntries(Object.entries(w).map(([k, v]) => [k, Number((v as number).toFixed(3))])),
-      null,
-      2
-    );
+    const data = this.viewmodel.exportFullRig();
+    const snippet = JSON.stringify(data, null, 2);
     const btn = this.pillEl.querySelector('#rs-copy-btn');
     try {
       await navigator.clipboard.writeText(snippet);
       if (btn) {
-        btn.textContent = `Copied (${TARGET_LABELS[this.targetId]})!`;
-        setTimeout(() => { btn.textContent = 'Copy Config'; }, 1400);
+        btn.textContent = 'Copied All!';
+        setTimeout(() => { btn.textContent = 'Copy All'; }, 1400);
       }
     } catch {
-      window.prompt('Copy pistol config:', snippet);
+      window.prompt('Copy full rig config:', snippet);
     }
   }
 

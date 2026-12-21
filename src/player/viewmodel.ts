@@ -3,6 +3,13 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { audioBus } from '../audio/events';
 import { AtmospherePresetId } from '../world/types';
 import { PlayerMovementState } from '../ui/controls';
+import savedRig from './savedRig.json';
+
+export interface SavedRigData {
+  viewmodel: Omit<ViewmodelConfig, 'visible'>;
+  weaponFit: WeaponFitConfig;
+  bones: Record<string, [number, number, number]>;
+}
 
 export interface ViewmodelConfig {
   offsetX: number;
@@ -36,38 +43,16 @@ export interface WeaponFitConfig {
 }
 
 export const DEFAULT_VIEWMODEL_CONFIG: ViewmodelConfig = {
-  offsetX: 0,
-  offsetY: -0.015,
-  offsetZ: -0.02,
-  rotX: -0.67,
-  rotY: 3.14,
-  rotZ: 0,
-  scale: 0.03,
-  fov: 35,
-  idleSway: 0.02,
-  walkBob: 0.02,
-  lookSway: 0.02,
+  ...savedRig.viewmodel,
   visible: true,
 };
 
 /**
- * Heavy one-handed trench pistol stance defaults for the Mannlicher M1896
- * mounted directly inside R_palm_039 (`rightHandSocket`).
+ * Heavy one-handed trench pistol stance defaults loaded from `savedRig.json`
+ * (updated automatically when you hit Save in Rig Studio `F3`).
  */
 export const DEFAULT_WEAPON_FIT: WeaponFitConfig = {
-  offsetX: -11.1,
-  offsetY: -1.8,
-  offsetZ: -13.1,
-  rotX: 0.1,
-  rotY: 0.06,
-  rotZ: 1.82,
-  scale: 1.17,
-  rArmPitch: 0.36,
-  rArmYaw: 0.08,
-  rArmRoll: 0.3,
-  rElbowPitch: 0.32,
-  rGripCurl: -0.1,
-  lArmDrop: -0.16,
+  ...savedRig.weaponFit,
 };
 
 type ActionType = 'none' | 'fire' | 'reload' | 'melee';
@@ -116,6 +101,9 @@ export class ViewmodelSystem {
   public readonly weaponAnchor = new THREE.Group();
   private readonly bones = new Map<string, THREE.Object3D>();
   private readonly restQuats = new Map<string, THREE.Quaternion>();
+  private readonly savedBoneDeltas = new Map<string, [number, number, number]>(
+    Object.entries((savedRig.bones ?? {}) as Record<string, [number, number, number]>)
+  );
 
   // Animated weapon sub-meshes & rest positions
   private shutterMesh: THREE.Object3D | null = null;
@@ -323,6 +311,57 @@ export class ViewmodelSystem {
     return this.restQuats.get(name);
   }
 
+  /** Capture all bones whose rotation differs from rest as `[rx, ry, rz]` Euler deltas (radians). */
+  public captureAllBoneDeltas(): Record<string, [number, number, number]> {
+    const out: Record<string, [number, number, number]> = {};
+    for (const [name, bone] of this.bones.entries()) {
+      const rest = this.restQuats.get(name);
+      if (!rest) continue;
+      const dq = rest.clone().invert().multiply(bone.quaternion);
+      const e = new THREE.Euler().setFromQuaternion(dq, 'YXZ');
+      if (Math.abs(e.x) + Math.abs(e.y) + Math.abs(e.z) > 0.002) {
+        out[name] = [Number(e.x.toFixed(4)), Number(e.y.toFixed(4)), Number(e.z.toFixed(4))];
+      }
+    }
+    return out;
+  }
+
+  /** Capture live bone deltas into `savedBoneDeltas` so exiting Rig Studio preserves every joint. */
+  public commitLiveBones(): void {
+    this.savedBoneDeltas.clear();
+    const all = this.captureAllBoneDeltas();
+    for (const [name, delta] of Object.entries(all)) {
+      this.savedBoneDeltas.set(name, delta);
+    }
+  }
+
+  /** Export the complete rig state (arms framing, gun fit, and ALL modified bones). */
+  public exportFullRig(): SavedRigData {
+    this.syncWeaponFitFromRig();
+    this.commitLiveBones();
+    const c = this.config;
+    const w = this.weaponFit;
+    return {
+      viewmodel: {
+        offsetX: Number(c.offsetX.toFixed(4)),
+        offsetY: Number(c.offsetY.toFixed(4)),
+        offsetZ: Number(c.offsetZ.toFixed(4)),
+        rotX: Number(c.rotX.toFixed(4)),
+        rotY: Number(c.rotY.toFixed(4)),
+        rotZ: Number(c.rotZ.toFixed(4)),
+        scale: Number(c.scale.toFixed(4)),
+        fov: Number(c.fov.toFixed(1)),
+        idleSway: Number(c.idleSway.toFixed(3)),
+        walkBob: Number(c.walkBob.toFixed(3)),
+        lookSway: Number(c.lookSway.toFixed(3)),
+      },
+      weaponFit: Object.fromEntries(
+        Object.entries(w).map(([k, v]) => [k, Number((v as number).toFixed(4))])
+      ) as unknown as WeaponFitConfig,
+      bones: this.captureAllBoneDeltas(),
+    };
+  }
+
   /**
    * Read the live weaponAnchor transform and bone rotations back into `weaponFit`
    * after dragging gizmos in Rig Studio (`F3`).
@@ -376,6 +415,11 @@ export class ViewmodelSystem {
   public applyPose(leftReloadLift = 0, meleeSwing = 0): void {
     if (!this.loaded) return;
     const wf = this.weaponFit;
+
+    // First restore any exact bone poses saved via Rig Studio (`savedRig.json`)
+    for (const [name, delta] of this.savedBoneDeltas.entries()) {
+      this.rotateBoneAdditive(name, delta[0], delta[1], delta[2]);
+    }
 
     // Right arm: raised forward, sturdy one-handed pistol presentation
     this.rotateBoneAdditive(

@@ -1,0 +1,31 @@
+{
+  "viewmodel": {
+    "offsetX": 0,
+    "offsetY": -0.015,
+    "offsetZ": -0.02,
+    "rotX": -0.67,
+    "rotY": 3.14,
+    "rotZ": 0,
+    "scale": 0.03,
+    "fov": 35,
+    "idleSway": 0.02,
+    "walkBob": 0.02,
+    "lookSway": 0.02
+  },
+  "weaponFit": {
+    "offsetX": -11.1,
+    "offsetY": -1.8,
+    "offsetZ": -13.1,
+    "rotX": 0.1,
+    "rotY": 0.06,
+    "rotZ": 1.82,
+    "scale": 1.17,
+    "rArmPitch": 0.36,
+    "rArmYaw": 0.08,
+    "rArmRoll": 0.3,
+    "rElbowPitch": 0.32,
+    "rGripCurl": -0.1,
+    "lArmDrop": -0.16
+  },
+  "bones": {}
+}
