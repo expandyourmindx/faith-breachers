@@ -5,12 +5,20 @@ import { AtmospherePresetId } from '../world/types';
 import { PlayerMovementState } from '../ui/controls';
 import savedRig from './savedRig.json';
 
+export type PoseSlotId = 'idle' | 'fire_peak' | 'reload_mid' | 'melee_peak';
+
+export interface PoseKeyframe {
+  weaponFit: WeaponFitConfig;
+  bones: Record<string, [number, number, number]>;
+}
+
 export interface WeaponProfile {
   model: string;
   targetLength: number;
   muzzle: [number, number, number];
   weaponFit: WeaponFitConfig;
   bones: Record<string, [number, number, number]>;
+  poses?: Partial<Record<PoseSlotId, PoseKeyframe>>;
 }
 
 export interface SavedRigData {
@@ -187,6 +195,8 @@ export class ViewmodelSystem {
   // Reusable scratch math objects
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpQuatA = new THREE.Quaternion();
+  private readonly tmpQuatB = new THREE.Quaternion();
   private readonly tmpDir = new THREE.Vector3();
 
   constructor(aspect: number, atmosphere: AtmospherePresetId = 'crimson') {
@@ -460,6 +470,111 @@ export class ViewmodelSystem {
     }
   }
 
+  public getPoseSlots(weaponId = this.activeWeaponId): PoseSlotId[] {
+    const p = this.weaponProfiles[weaponId]?.poses;
+    if (!p) return [];
+    return Object.keys(p) as PoseSlotId[];
+  }
+
+  public hasPose(slot: PoseSlotId, weaponId = this.activeWeaponId): boolean {
+    return Boolean(this.weaponProfiles[weaponId]?.poses?.[slot]);
+  }
+
+  /** Capture the current gun transform + ALL modified bones into a named keyframe pose slot. */
+  public keyPose(slot: PoseSlotId): void {
+    this.syncWeaponFitFromRig();
+    this.commitLiveBones();
+    const profile = this.weaponProfiles[this.activeWeaponId];
+    if (!profile) return;
+    if (!profile.poses) profile.poses = {};
+    const wfCopy = Object.fromEntries(
+      Object.entries(this.weaponFit).map(([k, v]) => [k, Number((v as number).toFixed(4))])
+    ) as unknown as WeaponFitConfig;
+    const bonesCopy = this.captureAllBoneDeltas();
+    profile.poses[slot] = { weaponFit: wfCopy, bones: bonesCopy };
+
+    // Keep base profile synced when keying `idle`
+    if (slot === 'idle') {
+      profile.weaponFit = structuredClone(wfCopy);
+      profile.bones = structuredClone(bonesCopy);
+    }
+  }
+
+  /** Load a named pose slot onto the live rig for editing in Rig Studio. */
+  public loadPose(slot: PoseSlotId): boolean {
+    const profile = this.weaponProfiles[this.activeWeaponId];
+    if (!profile) return false;
+    const pose = profile.poses?.[slot];
+    const source: PoseKeyframe = pose ?? profile.poses?.idle ?? { weaponFit: profile.weaponFit, bones: profile.bones };
+
+    Object.assign(this.weaponFit, source.weaponFit);
+    this.weaponAnchor.position.set(this.weaponFit.offsetX, this.weaponFit.offsetY, this.weaponFit.offsetZ);
+    this.weaponAnchor.rotation.set(this.weaponFit.rotX, this.weaponFit.rotY, this.weaponFit.rotZ, 'YXZ');
+    this.weaponAnchor.scale.setScalar(this.weaponFit.scale);
+
+    this.savedBoneDeltas.clear();
+    for (const [name, bone] of this.bones.entries()) {
+      const rest = this.restQuats.get(name);
+      if (!rest) continue;
+      const d = source.bones[name];
+      if (d) {
+        this.savedBoneDeltas.set(name, [...d] as [number, number, number]);
+        this.tmpEuler.set(d[0], d[1], d[2], 'YXZ');
+        this.tmpQuat.setFromEuler(this.tmpEuler);
+        bone.quaternion.copy(rest).multiply(this.tmpQuat);
+      } else {
+        bone.quaternion.copy(rest);
+      }
+    }
+    return Boolean(pose);
+  }
+
+  /** Blend smoothly between the `idle` base pose and a keyed action peak pose (`blend`: 0..1). */
+  private applyBlendedKeyframe(slot: PoseSlotId, blend: number): boolean {
+    const profile = this.weaponProfiles[this.activeWeaponId];
+    const target = profile?.poses?.[slot];
+    if (!target) return false;
+    const base: PoseKeyframe = profile?.poses?.idle ?? { weaponFit: profile.weaponFit, bones: profile.bones };
+
+    const wfA = base.weaponFit;
+    const wfB = target.weaponFit;
+    this.weaponAnchor.position.set(
+      THREE.MathUtils.lerp(wfA.offsetX, wfB.offsetX, blend),
+      THREE.MathUtils.lerp(wfA.offsetY, wfB.offsetY, blend),
+      THREE.MathUtils.lerp(wfA.offsetZ, wfB.offsetZ, blend)
+    );
+    this.weaponAnchor.scale.setScalar(THREE.MathUtils.lerp(wfA.scale, wfB.scale, blend));
+    this.tmpEuler.set(wfA.rotX, wfA.rotY, wfA.rotZ, 'YXZ');
+    this.tmpQuatA.setFromEuler(this.tmpEuler);
+    this.tmpEuler.set(wfB.rotX, wfB.rotY, wfB.rotZ, 'YXZ');
+    this.tmpQuatB.setFromEuler(this.tmpEuler);
+    this.weaponAnchor.quaternion.slerpQuaternions(this.tmpQuatA, this.tmpQuatB, blend);
+
+    // Slerp every bone present in either base or target pose
+    const boneNames = new Set<string>([...Object.keys(base.bones), ...Object.keys(target.bones)]);
+    for (const name of boneNames) {
+      const bone = this.bones.get(name);
+      const rest = this.restQuats.get(name);
+      if (!bone || !rest) continue;
+      const dA = base.bones[name];
+      const dB = target.bones[name];
+      if (dA) {
+        this.tmpEuler.set(dA[0], dA[1], dA[2], 'YXZ');
+        this.tmpQuatA.copy(rest).multiply(this.tmpQuat.setFromEuler(this.tmpEuler));
+      } else {
+        this.tmpQuatA.copy(rest);
+      }
+      if (dB) {
+        this.tmpEuler.set(dB[0], dB[1], dB[2], 'YXZ');
+        this.tmpQuatB.copy(rest).multiply(this.tmpQuat.setFromEuler(this.tmpEuler));
+      } else {
+        this.tmpQuatB.copy(rest);
+      }
+      bone.quaternion.slerpQuaternions(this.tmpQuatA, this.tmpQuatB, blend);
+    }
+    return true;
+  }
+
   private saveActiveIntoProfiles(): void {
     this.syncWeaponFitFromRig();
     this.commitLiveBones();
@@ -477,6 +592,7 @@ export class ViewmodelSystem {
         Object.entries(w).map(([k, v]) => [k, Number((v as number).toFixed(4))])
       ) as unknown as WeaponFitConfig,
       bones: this.captureAllBoneDeltas(),
+      ...(prev?.poses ? { poses: structuredClone(prev.poses) } : {}),
     };
   }
 
@@ -850,6 +966,7 @@ export class ViewmodelSystem {
     let leftReloadLift = 0;
     let meleeSwing = 0;
 
+    let usedKeyframe = false;
     if (this.action !== 'none') {
       this.actionTimer += dt;
       const t = Math.min(1, this.actionTimer / this.actionDuration);
@@ -857,41 +974,49 @@ export class ViewmodelSystem {
       if (this.action === 'fire') {
         const kick = Math.sin(t * Math.PI);
         const sharp = Math.pow(1 - t, 2.2);
-        actZ = 0.068 * sharp;
-        actY = 0.02 * kick;
-        actPitch = 0.16 * sharp;
         shutterKick = sharp * 5.2;
         triggerPull = kick * 0.35;
+        if (this.applyBlendedKeyframe('fire_peak', sharp)) {
+          usedKeyframe = true;
+        } else {
+          actZ = 0.068 * sharp;
+          actY = 0.02 * kick;
+          actPitch = 0.16 * sharp;
+        }
       } else if (this.action === 'reload') {
         const env = Math.sin(t * Math.PI);
-        const twist = Math.sin(t * Math.PI * 2);
-        actY = -0.075 * env;
-        actX = -0.03 * env;
-        actPitch = -0.22 * env;
-        actRoll = 0.24 * env + twist * 0.06;
-        actYaw = -0.14 * env;
-        leftReloadLift = env;
-
-        // Drop magazine out (0.18..0.55) then slap back in
         if (t > 0.15 && t < 0.65) {
           const mt = (t - 0.15) / 0.5;
           magDrop = Math.sin(mt * Math.PI) * 14.0;
         }
-        // Rack shutter at end (0.68..0.95)
         if (t > 0.68 && t < 0.95) {
           const rt = (t - 0.68) / 0.27;
           shutterKick = Math.sin(rt * Math.PI) * 6.0;
         }
+        if (this.applyBlendedKeyframe('reload_mid', env)) {
+          usedKeyframe = true;
+        } else {
+          const twist = Math.sin(t * Math.PI * 2);
+          actY = -0.075 * env;
+          actX = -0.03 * env;
+          actPitch = -0.22 * env;
+          actRoll = 0.24 * env + twist * 0.06;
+          actYaw = -0.14 * env;
+          leftReloadLift = env;
+        }
         if (t >= 0.98 && !this.lastReloadNotified) {
           this.lastReloadNotified = true;
           audioBus.emit('player:reload', {
-            weapon: 'mannlicher_m1896',
+            weapon: this.activeWeaponId,
             phase: 'end',
             position: { x: worldCamera.position.x, y: worldCamera.position.y, z: worldCamera.position.z },
           });
         }
       } else if (this.action === 'melee') {
-        if (t < 0.26) {
+        const blend = t < 0.28 ? t / 0.28 : Math.sin(Math.pow((t - 0.28) / 0.72, 0.45) * Math.PI);
+        if (this.applyBlendedKeyframe('melee_peak', t < 0.26 ? 0.2 * (t / 0.26) : blend)) {
+          usedKeyframe = true;
+        } else if (t < 0.26) {
           const w = t / 0.26;
           actX = 0.08 * w;
           actZ = 0.065 * w;
@@ -913,11 +1038,12 @@ export class ViewmodelSystem {
 
       if (t >= 1) {
         this.action = 'none';
+        if (usedKeyframe) this.loadPose('idle');
       }
     }
 
     // Apply animated bone pose + real weapon sub-mesh offsets
-    if (this.loaded) {
+    if (this.loaded && !usedKeyframe) {
       this.applyPose(leftReloadLift, meleeSwing);
     }
     if (this.shutterMesh) {

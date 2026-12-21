@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { DEFAULT_WEAPON_FIT, SavedRigData, ViewmodelSystem } from './viewmodel';
+import { DEFAULT_WEAPON_FIT, PoseSlotId, SavedRigData, ViewmodelSystem } from './viewmodel';
+
+const POSE_SLOTS: Array<{ id: PoseSlotId; label: string }> = [
+  { id: 'idle', label: 'idle' },
+  { id: 'fire_peak', label: 'fire_peak' },
+  { id: 'reload_mid', label: 'reload_mid' },
+  { id: 'melee_peak', label: 'melee_peak' },
+];
 
 type GizmoMode = 'translate' | 'rotate' | 'scale';
 export type StudioViewMode = 'split' | 'orbit' | 'fps';
@@ -121,11 +128,14 @@ export class RigStudio {
   private readonly pillEl: HTMLElement;
   private readonly splitOverlayEl: HTMLElement;
   private readonly weaponSelectEl: HTMLSelectElement;
+  private readonly poseSelectEl: HTMLSelectElement;
   private readonly jointSelectEl: HTMLSelectElement;
   private readonly presetSelectEl: HTMLSelectElement;
   private readonly undoBtnEl: HTMLButtonElement;
   private readonly redoBtnEl: HTMLButtonElement;
   private readonly slowMoBtnEl: HTMLButtonElement;
+
+  private activePoseSlot: PoseSlotId = 'idle';
 
   private targetId = 'gun';
   private gizmoMode: GizmoMode = 'translate';
@@ -199,6 +209,7 @@ export class RigStudio {
 
     this.pillEl = this.createPillUI();
     this.weaponSelectEl = this.pillEl.querySelector('#rs-weapon-select') as HTMLSelectElement;
+    this.poseSelectEl = this.pillEl.querySelector('#rs-pose-select') as HTMLSelectElement;
     this.jointSelectEl = this.pillEl.querySelector('#rs-joint-select') as HTMLSelectElement;
     this.presetSelectEl = this.pillEl.querySelector('#rs-preset-select') as HTMLSelectElement;
     this.undoBtnEl = this.pillEl.querySelector('#rs-undo-btn') as HTMLButtonElement;
@@ -308,6 +319,10 @@ export class RigStudio {
         <select id="rs-weapon-select" class="rs-select rs-select-sm" title="Switch Weapon GLB"></select>
         <button id="rs-refresh-btn" class="rs-btn" type="button" title="Rescan public/models/*.glb">↻</button>
       </div>
+      <div class="rs-group">
+        <select id="rs-pose-select" class="rs-select rs-select-sm" title="Edit Pose Keyframe Slot"></select>
+        <button id="rs-key-btn" class="rs-btn rs-accent" type="button" title="Capture Keyframe (K)">Key</button>
+      </div>
       <select id="rs-joint-select" class="rs-select" title="Select Rig, Gun, Muzzle, or Joint">${jointOptions}</select>
       <select id="rs-preset-select" class="rs-select rs-select-sm" title="Apply Hand Preset to Active Hand">
         <option value="">Hand…</option>
@@ -345,9 +360,18 @@ export class RigStudio {
       if (id) {
         this.pushUndoSnapshot();
         this.viewmodel.switchWeapon(id, `/models/${id}.glb`);
+        this.activePoseSlot = 'idle';
+        this.refreshPoseList();
         this.attachTarget();
       }
     });
+    el.querySelector('#rs-pose-select')?.addEventListener('change', (e) => {
+      const slot = (e.target as HTMLSelectElement).value as PoseSlotId;
+      this.activePoseSlot = slot;
+      this.viewmodel.loadPose(slot);
+      this.refreshPoseList();
+    });
+    el.querySelector('#rs-key-btn')?.addEventListener('click', () => this.keyCurrentPose());
     el.querySelector('#rs-refresh-btn')?.addEventListener('click', () => this.refreshWeaponList());
     el.querySelector('#rs-joint-select')?.addEventListener('change', (e) => {
       this.setTarget((e.target as HTMLSelectElement).value);
@@ -401,6 +425,25 @@ export class RigStudio {
       .map((id) => `<option value="${id}">${id}</option>`)
       .join('');
     this.weaponSelectEl.value = this.viewmodel.activeWeaponId;
+    this.refreshPoseList();
+  }
+
+  private refreshPoseList(): void {
+    this.poseSelectEl.innerHTML = POSE_SLOTS.map(({ id, label }) => {
+      const keyed = this.viewmodel.hasPose(id) ? '● ' : '';
+      return `<option value="${id}">${keyed}${label}</option>`;
+    }).join('');
+    this.poseSelectEl.value = this.activePoseSlot;
+  }
+
+  private keyCurrentPose(): void {
+    this.viewmodel.keyPose(this.activePoseSlot);
+    this.refreshPoseList();
+    const btn = this.pillEl.querySelector('#rs-key-btn');
+    if (btn) {
+      btn.textContent = 'Keyed!';
+      setTimeout(() => { btn.textContent = 'Key'; }, 900);
+    }
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -434,6 +477,7 @@ export class RigStudio {
     else if (e.code === 'KeyV') this.cycleViewMode();
     else if (e.code === 'KeyQ') this.toggleSpace();
     else if (e.code === 'KeyZ') this.focusOrbitOnTarget();
+    else if (e.code === 'KeyK') this.keyCurrentPose();
     else if (e.code === 'KeyM') this.setTarget('muzzle');
     else if (e.code === 'Digit0') this.setTarget('armsRoot');
     else if (e.code === 'Digit1') this.setTarget('gun');
@@ -550,6 +594,7 @@ export class RigStudio {
       this.splitOverlayEl.classList.remove('active');
       this.viewmodel.syncWeaponFitFromRig();
       this.viewmodel.commitLiveBones();
+      this.viewmodel.loadPose('idle');
     }
 
     this.onToggleCallback?.(next);
