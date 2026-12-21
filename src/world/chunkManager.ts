@@ -3,6 +3,12 @@ import { WorldSampler } from './biomes';
 import { CollisionWorld } from './collision';
 import { hash2D } from './noise';
 import { SharedPropAssets } from './props';
+import {
+  OBELISK_SCATTER_MULT,
+  applySharedFogToGroup,
+  patchMaterialWithSharedFog,
+  updateSharedFogUniforms,
+} from './sharedFog';
 import { WorldParams } from './types';
 
 export const CHUNK_SIZE = 88;
@@ -36,8 +42,6 @@ export class ChunkManager {
   private assets: SharedPropAssets;
   private waterMaterial: THREE.Material;
   private terrainMaterial: THREE.MeshStandardMaterial;
-  private terrainBeaconDir = new THREE.Vector3(0.0, 0.9, -0.4).normalize();
-  private terrainBeaconColor = new THREE.Color('#ff7a48');
   public readonly collisions = new CollisionWorld();
   private chunks = new Map<string, ChunkData>();
   private landmarks = new Map<string, THREE.Group>();
@@ -73,6 +77,13 @@ export class ChunkManager {
       flatShading: false,
     });
     this.installTerrainSplatShader(this.terrainMaterial, assets.textures);
+    patchMaterialWithSharedFog(this.terrainMaterial);
+    patchMaterialWithSharedFog(assets.grassMat);
+    patchMaterialWithSharedFog(assets.deadTreeMat);
+    patchMaterialWithSharedFog(assets.pineTreeMat);
+    patchMaterialWithSharedFog(assets.spikeMat);
+    patchMaterialWithSharedFog(assets.stakeMat);
+    patchMaterialWithSharedFog(assets.stoneMat);
   }
 
   private installTerrainSplatShader(
@@ -87,8 +98,6 @@ export class ChunkManager {
       shader.uniforms.uTexPath = { value: t.mudAlbedo };
       shader.uniforms.uTexCliff = { value: t.rockAlbedo };
       shader.uniforms.uTexSnow = { value: t.snowAlbedo };
-      shader.uniforms.uBeaconDir = { value: this.terrainBeaconDir };
-      shader.uniforms.uBeaconColor = { value: this.terrainBeaconColor };
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -122,8 +131,6 @@ export class ChunkManager {
           uniform sampler2D uTexPath;
           uniform sampler2D uTexCliff;
           uniform sampler2D uTexSnow;
-          uniform vec3 uBeaconDir;
-          uniform vec3 uBeaconColor;
           varying vec4 vBiome;
           varying vec3 vFeat;
           varying vec3 vWorldPosSplat;
@@ -175,28 +182,19 @@ export class ChunkManager {
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
           roughnessFactor = mix(roughnessFactor, 0.28, clamp(vFeat.y, 0.0, 1.0) * 0.78);`
-        )
-        .replace(
-          '#include <fog_fragment>',
-          `#include <fog_fragment>
-          // Subtle directional Mie forward-scatter haze toward the obelisk + low-valley mist pooling
-          vec3 fragToCam = vWorldPosSplat - cameraPosition;
-          float fDist = length(fragToCam);
-          vec2 fXZ = normalize(fragToCam.xz + vec2(1e-5));
-          vec2 bXZ = normalize(uBeaconDir.xz + vec2(1e-5));
-          float fwdScatter = pow(max(dot(fXZ, bXZ), 0.0), 5.0) * smoothstep(25.0, 260.0, fDist);
-          float valleyPool = (1.0 - smoothstep(0.5, 11.0, vWorldPosSplat.y)) * smoothstep(18.0, 180.0, fDist);
-          gl_FragColor.rgb += uBeaconColor * fwdScatter * (0.14 + valleyPool * 0.16);`
         );
     };
-    mat.customProgramCacheKey = () => 'fb-terrain-splat-v3';
+    mat.customProgramCacheKey = () => 'fb-terrain-splat-v4';
     mat.needsUpdate = true;
   }
 
+  public setAtmosphere(beaconColorHex: string, scatterScale: number): void {
+    updateSharedFogUniforms(undefined, beaconColorHex, scatterScale);
+  }
+
   public setBeaconTarget(worldX: number, worldY: number, worldZ: number, cameraPos: THREE.Vector3): void {
-    this.terrainBeaconDir
-      .set(worldX - cameraPos.x, worldY - cameraPos.y, worldZ - cameraPos.z)
-      .normalize();
+    const tmp = new THREE.Vector3(worldX - cameraPos.x, worldY - cameraPos.y, worldZ - cameraPos.z).normalize();
+    updateSharedFogUniforms(tmp);
   }
 
   public setSampler(sampler: WorldSampler): void {
@@ -343,6 +341,31 @@ export class ChunkManager {
       );
       this.scene.add(this.trainDepotGroup);
     }
+
+    // Apply shared fog uniformly to all built POI & landmark meshes
+    for (const lm of this.landmarks.values()) applySharedFogToGroup(lm);
+    if (this.obeliskGroup) {
+      // Clone Obelisk stone material so the "Obelisk Haze" slider affects only the Obelisk
+      this.obeliskGroup.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        if (obj.material === this.assets.stoneMat) {
+          const obMat = this.assets.stoneMat.clone();
+          obMat.userData = {};
+          obMat.onBeforeCompile = () => {};
+          obMat.customProgramCacheKey = () => 'obelisk-stone';
+          patchMaterialWithSharedFog(obMat, OBELISK_SCATTER_MULT);
+          obj.material = obMat;
+        }
+      });
+      applySharedFogToGroup(this.obeliskGroup, OBELISK_SCATTER_MULT);
+    }
+    if (this.megaStatuesGroup) applySharedFogToGroup(this.megaStatuesGroup);
+    if (this.radarArrayGroup) applySharedFogToGroup(this.radarArrayGroup);
+    if (this.battleLineGroup) applySharedFogToGroup(this.battleLineGroup);
+    if (this.crashedAirshipGroup) applySharedFogToGroup(this.crashedAirshipGroup);
+    if (this.bombedTempleGroup) applySharedFogToGroup(this.bombedTempleGroup);
+    if (this.hangingTreeGroup) applySharedFogToGroup(this.hangingTreeGroup);
+    if (this.trainDepotGroup) applySharedFogToGroup(this.trainDepotGroup);
 
     return this.chunks.size;
   }

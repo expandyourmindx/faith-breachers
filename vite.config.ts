@@ -78,6 +78,31 @@ function rigSavePlugin() {
           }
         });
       });
+
+      server.middlewares.use('/__atmosphere-save', (req, res, next) => {
+        if (req.method !== 'POST') {
+          next();
+          return;
+        }
+        let body = '';
+        req.on('data', (chunk) => {
+          if (chunk) body += chunk.toString();
+        });
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body);
+            const target = path.resolve(process.cwd(), 'src/world/savedAtmosphere.json');
+            fs.writeFileSync(target, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: true, path: 'src/world/savedAtmosphere.json' }));
+          } catch (err) {
+            res.statusCode = 400;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: false, error: String(err) }));
+          }
+        });
+      });
     },
   };
 }

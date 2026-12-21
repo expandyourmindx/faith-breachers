@@ -19,6 +19,13 @@ export interface OrientedBoxCollider {
   topY: number;
 }
 
+export interface ColliderRayHit {
+  distance: number;
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+  collider: Collider;
+}
+
 export type Collider = CircleCollider | OrientedBoxCollider;
 
 /**
@@ -55,6 +62,201 @@ export class CollisionWorld {
 
   public get count(): number {
     return this.colliders.length;
+  }
+
+  /**
+   * Analytical 3D raycast against all static circle (cylinder) and oriented-box
+   * colliders. Much faster than raycasting full render meshes.
+   */
+  public raycast(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist: number
+  ): ColliderRayHit | null {
+    let bestT = maxDist;
+    let bestCollider: Collider | null = null;
+    let bestNx = 0;
+    let bestNy = 1;
+    let bestNz = 0;
+
+    const ox = origin.x;
+    const oy = origin.y;
+    const oz = origin.z;
+    const dx = dir.x;
+    const dy = dir.y;
+    const dz = dir.z;
+    const a2D = dx * dx + dz * dz;
+
+    for (let i = 0; i < this.colliders.length; i++) {
+      const c = this.colliders[i];
+
+      if (c.kind === 'circle') {
+        if (a2D < 1e-8) continue;
+        const rx = ox - c.x;
+        const rz = oz - c.z;
+        const b = rx * dx + rz * dz;
+        const disc = b * b - a2D * (rx * rx + rz * rz - c.radius * c.radius);
+        if (disc < 0) continue;
+        const sqrtDisc = Math.sqrt(disc);
+        const t = (-b - sqrtDisc) / a2D;
+        if (t < 0.05 || t >= bestT) continue;
+        const hitY = oy + dy * t;
+        if (hitY <= c.topY) {
+          const hx = ox + dx * t;
+          const hz = oz + dz * t;
+          const invR = 1 / Math.max(c.radius, 1e-4);
+          bestT = t;
+          bestCollider = c;
+          bestNx = (hx - c.x) * invR;
+          bestNy = 0;
+          bestNz = (hz - c.z) * invR;
+        }
+      } else {
+        // Transform ray into box local XZ space (inverse Y rotation)
+        const rox = ox - c.cx;
+        const roz = oz - c.cz;
+        const lox = rox * c.cosY - roz * c.sinY;
+        const loz = rox * c.sinY + roz * c.cosY;
+        const ldx = dx * c.cosY - dz * c.sinY;
+        const ldz = dx * c.sinY + dz * c.cosY;
+
+        let tMin = 0.05;
+        let tMax = bestT;
+        let hitAxis = -1;
+        let hitSign = 1;
+
+        if (Math.abs(ldx) < 1e-6) {
+          if (Math.abs(lox) > c.halfW) continue;
+        } else {
+          const tx1 = (-c.halfW - lox) / ldx;
+          const tx2 = (c.halfW - lox) / ldx;
+          const tNear = Math.min(tx1, tx2);
+          const tFar = Math.max(tx1, tx2);
+          if (tNear > tMin) {
+            tMin = tNear;
+            hitAxis = 0;
+            hitSign = ldx > 0 ? -1 : 1;
+          }
+          tMax = Math.min(tMax, tFar);
+          if (tMin > tMax) continue;
+        }
+
+        if (Math.abs(ldz) < 1e-6) {
+          if (Math.abs(loz) > c.halfD) continue;
+        } else {
+          const tz1 = (-c.halfD - loz) / ldz;
+          const tz2 = (c.halfD - loz) / ldz;
+          const tNear = Math.min(tz1, tz2);
+          const tFar = Math.max(tz1, tz2);
+          if (tNear > tMin) {
+            tMin = tNear;
+            hitAxis = 2;
+            hitSign = ldz > 0 ? -1 : 1;
+          }
+          tMax = Math.min(tMax, tFar);
+          if (tMin > tMax) continue;
+        }
+
+        if (tMin >= bestT || hitAxis === -1) continue;
+        const hitY = oy + dy * tMin;
+        if (hitY <= c.topY) {
+          bestT = tMin;
+          bestCollider = c;
+          const lnx = hitAxis === 0 ? hitSign : 0;
+          const lnz = hitAxis === 2 ? hitSign : 0;
+          bestNx = lnx * c.cosY + lnz * c.sinY;
+          bestNy = 0;
+          bestNz = -lnx * c.sinY + lnz * c.cosY;
+        }
+      }
+    }
+
+    if (!bestCollider) return null;
+    return {
+      distance: bestT,
+      point: new THREE.Vector3(ox + dx * bestT, oy + dy * bestT, oz + dz * bestT),
+      normal: new THREE.Vector3(bestNx, bestNy, bestNz).normalize(),
+      collider: bestCollider,
+    };
+  }
+
+  /**
+   * Lightweight 3D occlusion check against large prop/structure colliders.
+   * Skips small trunks (`radius < 0.9`) and colliders near `target` so the
+   * target's own bastion never blocks its light above the tip.
+   */
+  public isSegmentOccluded(
+    origin: THREE.Vector3,
+    target: THREE.Vector3,
+    skipNearTargetDist = 28
+  ): boolean {
+    const dx = target.x - origin.x;
+    const dy = target.y - origin.y;
+    const dz = target.z - origin.z;
+    const segLenSq2D = dx * dx + dz * dz;
+    if (segLenSq2D < 1e-4) return false;
+    const skipSq = skipNearTargetDist * skipNearTargetDist;
+
+    for (let i = 0; i < this.colliders.length; i++) {
+      const c = this.colliders[i];
+      if (origin.y > c.topY && target.y > c.topY) continue;
+
+      if (c.kind === 'circle') {
+        if (c.radius < 0.9) continue;
+        const tx = c.x - target.x;
+        const tz = c.z - target.z;
+        if (tx * tx + tz * tz < skipSq) continue;
+
+        // Closest point on 2D segment [0, 1] to circle center
+        const ox = c.x - origin.x;
+        const oz = c.z - origin.z;
+        const t = Math.max(0, Math.min(1, (ox * dx + oz * dz) / segLenSq2D));
+        if (t < 0.01 || t > 0.98) continue;
+        const cx = origin.x + dx * t;
+        const cz = origin.z + dz * t;
+        const distSq = (cx - c.x) * (cx - c.x) + (cz - c.z) * (cz - c.z);
+        if (distSq < c.radius * c.radius) {
+          const hitY = origin.y + dy * t;
+          if (hitY <= c.topY) return true;
+        }
+      } else {
+        const tx = c.cx - target.x;
+        const tz = c.cz - target.z;
+        if (tx * tx + tz * tz < skipSq) continue;
+
+        // Transform segment into box local XZ space (inverse Y rotation)
+        const rox = origin.x - c.cx;
+        const roz = origin.z - c.cz;
+        const lox = rox * c.cosY - roz * c.sinY;
+        const loz = rox * c.sinY + roz * c.cosY;
+        const ldx = dx * c.cosY - dz * c.sinY;
+        const ldz = dx * c.sinY + dz * c.cosY;
+
+        let tMin = 0.01;
+        let tMax = 0.98;
+        if (Math.abs(ldx) < 1e-6) {
+          if (Math.abs(lox) > c.halfW) continue;
+        } else {
+          const tx1 = (-c.halfW - lox) / ldx;
+          const tx2 = (c.halfW - lox) / ldx;
+          tMin = Math.max(tMin, Math.min(tx1, tx2));
+          tMax = Math.min(tMax, Math.max(tx1, tx2));
+          if (tMin > tMax) continue;
+        }
+        if (Math.abs(ldz) < 1e-6) {
+          if (Math.abs(loz) > c.halfD) continue;
+        } else {
+          const tz1 = (-c.halfD - loz) / ldz;
+          const tz2 = (c.halfD - loz) / ldz;
+          tMin = Math.max(tMin, Math.min(tz1, tz2));
+          tMax = Math.min(tMax, Math.max(tz1, tz2));
+          if (tMin > tMax) continue;
+        }
+        const hitY = origin.y + dy * tMin;
+        if (hitY <= c.topY) return true;
+      }
+    }
+    return false;
   }
 
   /** Push `pos` cleanly out of any overlapping solid collider (2 sliding passes). */

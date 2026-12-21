@@ -13,6 +13,7 @@ import { ChunkManager } from './world/chunkManager';
 import { DistantArtillerySystem } from './world/distantArtillery';
 import { GasBoundarySystem } from './world/gasBoundary';
 import { createSharedPropAssets } from './world/props';
+import { OBELISK_SCATTER_MULT, updateSharedFogUniforms } from './world/sharedFog';
 import { SetDressingSystem } from './world/setDressing';
 import { ValleyMistSystem } from './world/valleyMist';
 import { BiomeId, GAS_START_RADIUS, PLAYABLE_RADIUS, WorldParams } from './world/types';
@@ -20,6 +21,10 @@ import { ExplorerControls } from './ui/controls';
 import { WorldHud } from './ui/hud';
 import { RigStudio } from './player/rigStudio';
 import { ViewmodelSystem } from './player/viewmodel';
+import { BallisticsSystem, projectMuzzleToWorld } from './player/ballistics';
+import { AtmosphereStudio, MistDebugView } from './ui/atmosphereStudio';
+import { AtmosphereConfig, SavedAtmosphereData } from './world/atmosphereConfig';
+import savedAtmosphereRaw from './world/savedAtmosphere.json';
 
 const app = document.getElementById('app')!;
 
@@ -47,14 +52,133 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 app.appendChild(renderer.domElement);
 
+// Offscreen world target with DepthTexture so the half/quarter-res mist pass can
+// depth-test & soften intersections against terrain, trees, spikes, and Obelisk
+// while rendering the world only ONCE per frame.
+function getDrawingSize(): { w: number; h: number } {
+  const dpr = Math.min(window.devicePixelRatio, 2);
+  return {
+    w: Math.max(1, Math.floor(window.innerWidth * dpr)),
+    h: Math.max(1, Math.floor(window.innerHeight * dpr)),
+  };
+}
+
+const initSize = getDrawingSize();
+const worldDepthTex = new THREE.DepthTexture(initSize.w, initSize.h);
+worldDepthTex.format = THREE.DepthFormat;
+worldDepthTex.type = THREE.UnsignedIntType;
+
+const worldRT = new THREE.WebGLRenderTarget(initSize.w, initSize.h, {
+  type: THREE.HalfFloatType,
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+  depthTexture: worldDepthTex,
+});
+
+let mistResScale = 0.5;
+const mistRT = new THREE.WebGLRenderTarget(
+  Math.max(1, Math.floor(initSize.w * mistResScale)),
+  Math.max(1, Math.floor(initSize.h * mistResScale)),
+  {
+    type: THREE.HalfFloatType,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+  }
+);
+
+function resizeMistTarget(): void {
+  const scale = valleyMist.getResolutionScale();
+  const sz = getDrawingSize();
+  const mw = Math.max(1, Math.floor(sz.w * Math.max(0.25, scale || 0.25)));
+  const mh = Math.max(1, Math.floor(sz.h * Math.max(0.25, scale || 0.25)));
+  if (mistRT.width !== mw || mistRT.height !== mh) {
+    mistRT.setSize(mw, mh);
+  }
+  mistResScale = scale;
+  valleyMist.bindDepthAndCamera(worldDepthTex, mw, mh, camera);
+}
+
+// Premultiplied-alpha composite pass: combines worldRT + half/quarter-res mistRT with zero halos
+// NOTE: Render target textures MUST be assigned after `new ShaderPass({...})` because
+// ShaderPass calls `UniformsUtils.clone()` on plain shader objects, which nulls render target textures.
+const mistCompositePass = new ShaderPass({
+  uniforms: {
+    tDiffuse: { value: null },
+    tWorld: { value: null },
+    tMist: { value: null },
+    tDepth: { value: null },
+    uMistEnabled: { value: 1.0 },
+    uDebugMode: { value: 0 },
+    uCameraNear: { value: camera.near },
+    uCameraFar: { value: camera.far },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tWorld;
+    uniform sampler2D tMist;
+    uniform sampler2D tDepth;
+    uniform float uMistEnabled;
+    uniform int uDebugMode;
+    uniform float uCameraNear;
+    uniform float uCameraFar;
+    varying vec2 vUv;
+
+    float linearizeDepth(float d) {
+      float z = d * 2.0 - 1.0;
+      return (2.0 * uCameraNear * uCameraFar) / (uCameraFar + uCameraNear - z * (uCameraFar - uCameraNear));
+    }
+
+    void main() {
+      if (uDebugMode == 1) {
+        gl_FragColor = texture2D(tWorld, vUv);
+        return;
+      }
+      if (uDebugMode == 2) {
+        float lin = linearizeDepth(texture2D(tDepth, vUv).x);
+        float v = clamp(lin / 450.0, 0.0, 1.0);
+        gl_FragColor = vec4(vec3(v), 1.0);
+        return;
+      }
+      if (uDebugMode == 3) {
+        vec4 m = texture2D(tMist, vUv);
+        gl_FragColor = vec4(m.rgb, 1.0);
+        return;
+      }
+
+      vec4 w = texture2D(tWorld, vUv);
+      if (uMistEnabled < 0.5) {
+        gl_FragColor = w;
+        return;
+      }
+      vec4 m = texture2D(tMist, vUv);
+      // Premultiplied over blend: avoids dark fringes/halos at soft edges
+      gl_FragColor = vec4(w.rgb * (1.0 - m.a) + m.rgb, w.a);
+    }
+  `,
+});
+// Assign live render target textures AFTER construction so UniformsUtils.clone() cannot null them
+mistCompositePass.uniforms.tWorld.value = worldRT.texture;
+mistCompositePass.uniforms.tMist.value = mistRT.texture;
+mistCompositePass.uniforms.tDepth.value = worldDepthTex;
+
+// Phase 1 direct world pass (used when mist is Off so worldRT + composite are skipped completely)
+const worldRenderPass = new RenderPass(scene, camera);
+
 // Selective bloom so only the obelisk pillar, eclipse corona, embers, and water glints glow
 const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
+composer.addPass(worldRenderPass);
+composer.addPass(mistCompositePass);
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.42, // strength
-  0.48, // radius
-  0.88  // threshold
+  0.48, // strength
+  0.56, // radius
+  0.82  // threshold
 );
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
@@ -64,6 +188,10 @@ const cinematicPass = new ShaderPass({
   uniforms: {
     tDiffuse: { value: null },
     uTime: { value: 0 },
+    uContrast: { value: 0.22 },
+    uVignette: { value: 0.38 },
+    uGrain: { value: 0.028 },
+    uChroma: { value: 0.0045 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -75,6 +203,10 @@ const cinematicPass = new ShaderPass({
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform float uTime;
+    uniform float uContrast;
+    uniform float uVignette;
+    uniform float uGrain;
+    uniform float uChroma;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -86,14 +218,14 @@ const cinematicPass = new ShaderPass({
       float r2 = dot(centered, centered);
 
       // Subtle corner-only chromatic aberration (center stays razor sharp)
-      vec2 caOffset = centered * r2 * 0.0045;
+      vec2 caOffset = centered * r2 * uChroma;
       float r = texture2D(tDiffuse, vUv + caOffset).r;
       float g = texture2D(tDiffuse, vUv).g;
       float b = texture2D(tDiffuse, vUv - caOffset).b;
       vec3 col = vec3(r, g, b);
 
       // Gentle S-curve contrast bump
-      col = mix(col, col * col * (3.0 - 2.0 * col), 0.22);
+      col = mix(col, col * col * (3.0 - 2.0 * col), uContrast);
 
       // Split-toning: cooler charcoal-plum shadows vs slightly warmer highlights
       float luma = dot(col, vec3(0.299, 0.587, 0.114));
@@ -103,10 +235,10 @@ const cinematicPass = new ShaderPass({
 
       // Cinematic vignette pulling focus toward the obelisk & weapon
       float vig = 1.0 - smoothstep(0.22, 0.78, r2 * 2.1);
-      col *= mix(0.62, 1.0, vig);
+      col *= mix(1.0 - uVignette, 1.0, vig);
 
       // Fine animated film grain (eliminates banding in large crimson sky gradients)
-      float grain = (hash(vUv * vec2(1440.0, 900.0) + fract(uTime * 17.3) * 100.0) - 0.5) * 0.028;
+      float grain = (hash(vUv * vec2(1440.0, 900.0) + fract(uTime * 17.3) * 100.0) - 0.5) * uGrain;
       col += grain;
 
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -130,6 +262,9 @@ const setDressing = new SetDressingSystem(scene);
 // Controls, Viewmodel, Rig Studio & HUD
 const controls = new ExplorerControls(camera, renderer.domElement);
 const viewmodel = new ViewmodelSystem(window.innerWidth / window.innerHeight, params.atmosphere);
+const ballistics = new BallisticsSystem(scene);
+const shotDirTmp = new THREE.Vector3();
+const muzzleWorldTmp = new THREE.Vector3();
 
 // Render the first-person arms on top of the world with a depth clear so they never clip walls/terrain
 const viewmodelPass = new RenderPass(viewmodel.scene, viewmodel.camera);
@@ -186,11 +321,107 @@ const godRayPass = new ShaderPass({
   `,
 });
 
-composer.passes.splice(1, 0, godRayPass, viewmodelPass);
+composer.passes.splice(2, 0, godRayPass, viewmodelPass);
 
 const godRayWorldPos = new THREE.Vector3();
 const godRayProj = new THREE.Vector3();
 const camForwardTmp = new THREE.Vector3();
+const beamTargetWorld = new THREE.Vector3();
+const occSamplePt = new THREE.Vector3();
+let godRayBaseStrength = 0.72;
+let envRebakeTimer: number | null = null;
+let beaconOccAccum = 0.1;
+let beaconOccluded = false;
+
+function scheduleEnvRebake(cfg: AtmosphereConfig, immediate = false): void {
+  if (envRebakeTimer !== null) {
+    window.clearTimeout(envRebakeTimer);
+    envRebakeTimer = null;
+  }
+  const runBake = () => {
+    envRebakeTimer = null;
+    const rt = atmosphere.bakeEnvironmentMap(renderer, cfg);
+    viewmodel.setEnvironmentMap(rt);
+  };
+  if (immediate) {
+    runBake();
+  } else {
+    envRebakeTimer = window.setTimeout(runBake, 180);
+  }
+}
+
+function isBeaconLineOccluded(origin: THREE.Vector3, target: THREE.Vector3): boolean {
+  if (chunkManager.collisions.isSegmentOccluded(origin, target, 28)) {
+    return true;
+  }
+  // 10-step height check along the segment to catch terrain ridges blocking the beam
+  for (let i = 1; i <= 10; i++) {
+    const t = 0.08 + (i / 10) * 0.84;
+    occSamplePt.lerpVectors(origin, target, t);
+    const groundY = sampler.sample(occSamplePt.x, occSamplePt.z, params).height;
+    if (groundY > occSamplePt.y) return true;
+  }
+  return false;
+}
+
+function applyAtmosphereConfig(cfg: AtmosphereConfig, immediateBake = false): void {
+  renderer.toneMappingExposure = cfg.exposure;
+  atmosphere.applyConfig(cfg, scene);
+  viewmodel.applyAtmosphereConfig(cfg);
+  OBELISK_SCATTER_MULT.value = cfg.obeliskHaze;
+  valleyMist.setConfig(cfg.fogColor, cfg.beaconColor, cfg.mistOpacity, cfg.mistScatter, {
+    enabled: cfg.mistEnabled,
+    quality: cfg.mistQuality,
+    sizeScale: cfg.mistSize,
+    heightScale: cfg.mistHeight,
+    windSpeed: cfg.mistWindSpeed,
+    fadeStart: cfg.mistFadeStart,
+    fadeEnd: cfg.mistFadeEnd,
+  });
+  resizeMistTarget();
+  chunkManager.setAtmosphere(cfg.beaconColor, cfg.terrainScatterStrength);
+  bloomPass.strength = cfg.bloomStrength;
+  bloomPass.radius = cfg.bloomRadius;
+  bloomPass.threshold = cfg.bloomThreshold;
+  godRayBaseStrength = cfg.godRayStrength;
+  godRayPass.uniforms.uRayColor.value.set(cfg.beaconLightColor);
+  cinematicPass.uniforms.uContrast.value = cfg.contrast;
+  cinematicPass.uniforms.uVignette.value = cfg.vignette;
+  cinematicPass.uniforms.uGrain.value = cfg.grain;
+  cinematicPass.uniforms.uChroma.value = cfg.chromaticAberration;
+  params.fogDensity = cfg.fogDensity;
+  controls.recoilStrength = cfg.recoilStrength;
+  controls.recoilRecovery = cfg.recoilRecovery;
+  scheduleEnvRebake(cfg, immediateBake);
+}
+
+let currentDebugView: MistDebugView = 'final';
+const DEBUG_MODE_MAP: Record<MistDebugView, number> = {
+  final: 0,
+  world: 1,
+  depth: 2,
+  mist: 3,
+};
+
+const atmosphereStudio = new AtmosphereStudio(
+  savedAtmosphereRaw as SavedAtmosphereData,
+  params.atmosphere,
+  {
+    getPreset: () => params.atmosphere,
+    setPreset: (preset) => {
+      params.atmosphere = preset;
+      viewmodel.applyAtmosphere(preset);
+    },
+    onChange: (_preset, cfg) => {
+      applyAtmosphereConfig(cfg, false);
+    },
+    onDebugViewChange: (view) => {
+      currentDebugView = view;
+      mistCompositePass.uniforms.uDebugMode.value = DEBUG_MODE_MAP[view];
+    },
+  }
+);
+applyAtmosphereConfig(atmosphereStudio.getConfig(params.atmosphere), true);
 
 const rigStudio = new RigStudio(viewmodel, renderer.domElement, window.innerWidth / window.innerHeight, (active) => {
   const hudEl = document.getElementById('hud');
@@ -207,6 +438,18 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
 renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
   if (e.button === 0 && controls.isPointerLocked && !params.flyMode && !rigStudio.active) {
     viewmodel.playFire(camera);
+    controls.kickCamera();
+    camera.getWorldDirection(shotDirTmp);
+    projectMuzzleToWorld(viewmodel.muzzleAnchor, viewmodel.camera, camera, muzzleWorldTmp);
+    ballistics.fireAndPlay(
+      viewmodel.activeWeaponId,
+      muzzleWorldTmp,
+      camera.position,
+      shotDirTmp,
+      chunkManager.collisions,
+      sampler,
+      params
+    );
   }
 });
 
@@ -236,8 +479,9 @@ document.body.appendChild(hudRoot);
 
 const hud = new WorldHud(hudRoot, params, {
   onParamsChange: (rebuildTerrain) => {
-    atmosphere.applyPreset(params.atmosphere, params.fogDensity, scene);
-    valleyMist.applyPreset(params.atmosphere);
+    const cfg = atmosphereStudio.getConfig(params.atmosphere);
+    cfg.fogDensity = params.fogDensity;
+    applyAtmosphereConfig(cfg);
     valleyMist.setWaterLevel(params.waterLevel);
     viewmodel.applyAtmosphere(params.atmosphere);
     audioBus.emit('world:atmosphere', { preset: params.atmosphere, fogDensity: params.fogDensity });
@@ -245,6 +489,9 @@ const hud = new WorldHud(hudRoot, params, {
       layout = sampler.initLayout(params);
       chunkManager.rebuildAll(camera.position, params);
       setDressing.rebuild(sampler, propAssets, params, chunkManager.collisions);
+      valleyMist.populateBanks(sampler, params);
+      resizeMistTarget();
+      ballistics.clearDecalsAndTracers();
     }
   },
   onSeedChange: (newSeed) => {
@@ -255,6 +502,9 @@ const hud = new WorldHud(hudRoot, params, {
     spawnPlayerWithObeliskSightline();
     chunkManager.rebuildAll(camera.position, params);
     setDressing.rebuild(sampler, propAssets, params);
+    valleyMist.populateBanks(sampler, params);
+    resizeMistTarget();
+    ballistics.clearDecalsAndTracers();
     audioBus.emit('world:seed', { seed: newSeed });
   },
   onTeleportBiome: (biome) => {
@@ -334,11 +584,44 @@ window.addEventListener('resize', () => {
   rigStudio.setSize(window.innerWidth, window.innerHeight);
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
+  const sz = getDrawingSize();
+  worldRT.setSize(sz.w, sz.h);
+  resizeMistTarget();
 });
 
-// Initial chunk build + structured set dressing
+// Initial chunk build + structured set dressing + upright mist banks
 chunkManager.update(camera.position, params);
 setDressing.rebuild(sampler, propAssets, params);
+valleyMist.populateBanks(sampler, params);
+resizeMistTarget();
+
+// Optional WebGL2 GPU timer query support (never stalls pipeline)
+const gl = renderer.getContext() as WebGL2RenderingContext;
+const gpuExt = renderer.capabilities.isWebGL2
+  ? (gl.getExtension('EXT_disjoint_timer_query_webgl2') as {
+      TIME_ELAPSED_EXT: number;
+      GPU_DISJOINT_EXT: number;
+    } | null)
+  : null;
+const pendingGpuQueries: WebGLQuery[] = [];
+let latestGpuMs: number | null = gpuExt ? 0 : null;
+
+function pollGpuQueries(): void {
+  if (!gpuExt) return;
+  const disjoint = gl.getParameter(gpuExt.GPU_DISJOINT_EXT);
+  while (pendingGpuQueries.length > 0) {
+    const q = pendingGpuQueries[0];
+    const available = gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE);
+    if (!available) break;
+    pendingGpuQueries.shift();
+    if (!disjoint) {
+      const ns = gl.getQueryParameter(q, gl.QUERY_RESULT) as number;
+      const ms = ns / 1e6;
+      latestGpuMs = latestGpuMs === null ? ms : latestGpuMs * 0.85 + ms * 0.15;
+    }
+    gl.deleteQuery(q);
+  }
+}
 
 // Main Loop
 let lastTime = performance.now();
@@ -346,15 +629,39 @@ let elapsed = 0;
 let fpsAccum = 0;
 let fpsFrames = 0;
 let currentFps = 60;
+const frameSamples: Array<{ t: number; ms: number }> = [];
+let avgFrameMs = 16.7;
+let worstFrameMs = 16.7;
 let lastBiome: BiomeId | null = null;
 let lastGasInside = false;
 let lastGasEmitIntensity = 0;
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
-  const dt = Math.min(0.1, (now - lastTime) / 1000);
+  const rawFrameMs = now - lastTime;
+  const dt = Math.min(0.1, rawFrameMs / 1000);
   lastTime = now;
   elapsed += dt;
+
+  // 2-second rolling window for average & worst frame time
+  if (rawFrameMs > 0 && rawFrameMs < 500) {
+    frameSamples.push({ t: now, ms: rawFrameMs });
+  }
+  const cutoff = now - 2000;
+  while (frameSamples.length > 0 && frameSamples[0].t < cutoff) {
+    frameSamples.shift();
+  }
+  if (frameSamples.length > 0) {
+    let sum = 0;
+    let worst = 0;
+    for (let i = 0; i < frameSamples.length; i++) {
+      const ms = frameSamples[i].ms;
+      sum += ms;
+      if (ms > worst) worst = ms;
+    }
+    avgFrameMs = sum / frameSamples.length;
+    worstFrameMs = worst;
+  }
 
   fpsAccum += dt;
   fpsFrames++;
@@ -370,6 +677,19 @@ function animate(now: number): void {
   const movementState = controls.getState();
   viewmodel.config.visible = rigStudio.active || !params.flyMode;
   viewmodel.update(dt, movementState, camera);
+
+  // Target a point on the beam ~45m above the Obelisk pyramidion tip (ground + 200m)
+  const obGroundY = sampler.sample(layout.obeliskPos.x, layout.obeliskPos.z, params).height;
+  beamTargetWorld.set(layout.obeliskPos.x, obGroundY + 245, layout.obeliskPos.z);
+
+  // Check occlusion ~10 times per second using CollisionWorld + terrain height samples
+  beaconOccAccum += dt;
+  if (beaconOccAccum >= 0.1) {
+    beaconOccAccum = 0;
+    beaconOccluded = isBeaconLineOccluded(camera.position, beamTargetWorld);
+  }
+  viewmodel.updateWorldLighting(dt, camera, beamTargetWorld, beaconOccluded);
+
   rigStudio.update();
   atmosphere.setBeaconTarget(
     layout.obeliskPos.x,
@@ -390,6 +710,7 @@ function animate(now: number): void {
     camera.position
   );
   atmosphere.update(dt, elapsed, camera.position);
+  updateSharedFogUniforms(undefined, undefined, undefined, elapsed);
   cinematicPass.uniforms.uTime.value = elapsed;
 
   // Project the obelisk beacon into screen space for radial volumetric god rays
@@ -405,12 +726,13 @@ function animate(now: number): void {
     const onScreenFade = 1.0 - Math.max(0, Math.min(1, (edgeDist - 0.55) / 0.65));
     const faceFade = Math.max(0, Math.min(1, (facing - 0.15) / 0.45));
     godRayPass.uniforms.uLightPos.value.set(sx, sy);
-    godRayPass.uniforms.uStrength.value = 0.55 * onScreenFade * faceFade;
+    godRayPass.uniforms.uStrength.value = godRayBaseStrength * onScreenFade * faceFade;
   } else {
     godRayPass.uniforms.uStrength.value = 0.0;
   }
 
-  valleyMist.update(elapsed);
+  valleyMist.update(elapsed, camera.position, dt);
+  ballistics.update(dt);
   gasBoundary.update(dt, elapsed);
   airships.update(dt, elapsed, camera.position);
   distantArtillery.update(dt, camera.position);
@@ -452,13 +774,63 @@ function animate(now: number): void {
     activeChunks,
     currentFps,
     gasIntensity,
-    movementState
+    movementState,
+    avgFrameMs,
+    worstFrameMs,
+    latestGpuMs
   );
 
   if (rigStudio.active) {
     rigStudio.render(renderer, scene, camera);
   } else {
+    pollGpuQueries();
+    let frameQuery: WebGLQuery | null = null;
+    if (gpuExt && pendingGpuQueries.length < 4) {
+      frameQuery = gl.createQuery();
+      if (frameQuery) {
+        gl.beginQuery(gpuExt.TIME_ELAPSED_EXT, frameQuery);
+      }
+    }
+
+    // Use Phase 1 direct RenderPass when mist is Off (and not inspecting a debug view)
+    const useMistPath = mistResScale > 0 || currentDebugView !== 'final';
+    if (useMistPath) {
+      worldRenderPass.enabled = false;
+      mistCompositePass.enabled = true;
+
+      // 1. Render world ONCE into worldRT (color + DepthTexture)
+      renderer.setRenderTarget(worldRT);
+      renderer.setClearColor(scene.fog instanceof THREE.FogExp2 ? scene.fog.color : 0x000000, 1);
+      renderer.clear();
+      renderer.render(scene, camera);
+
+      // 2. Render mist (lowest plane + upright banks) in its own half/quarter-res pass
+      if (mistResScale > 0) {
+        const prevAutoClear = renderer.autoClear;
+        renderer.autoClear = true;
+        renderer.setRenderTarget(mistRT);
+        renderer.setClearColor(0x000000, 0);
+        renderer.clear(true, true, false);
+        renderer.render(valleyMist.mistScene, camera);
+        renderer.autoClear = prevAutoClear;
+        mistCompositePass.uniforms.uMistEnabled.value = 1.0;
+      } else {
+        mistCompositePass.uniforms.uMistEnabled.value = 0.0;
+      }
+    } else {
+      // Phase 1 fast path: skip worldRT & composite completely
+      worldRenderPass.enabled = true;
+      mistCompositePass.enabled = false;
+    }
+
+    // 3. World/Mist -> god rays -> viewmodel -> bloom -> output -> cinematic grade
+    renderer.setRenderTarget(null);
     composer.render();
+
+    if (gpuExt && frameQuery) {
+      gl.endQuery(gpuExt.TIME_ELAPSED_EXT);
+      pendingGpuQueries.push(frameQuery);
+    }
   }
 }
 

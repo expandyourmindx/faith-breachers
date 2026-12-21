@@ -96,6 +96,10 @@ export class ExplorerControls {
 
   // Scalable movement stats (mutate or replace during roguelike runs)
   public stats: PlayerMovementStats = { ...DEFAULT_PLAYER_STATS };
+  public recoilStrength = 1.0;
+  public recoilRecovery = 16.0;
+  private recoilPitch = 0;
+  private recoilYaw = 0;
 
   // Dynamic physics state
   private velocity = new THREE.Vector3();
@@ -626,9 +630,14 @@ export class ExplorerControls {
     const bobAmp = Math.min(0.036, (horizSpeed / s.baseSpeed) * 0.028) * this.bobWeight;
     const bobY = Math.sin(this.bobPhase) * bobAmp;
 
+    // Fast-recovering weapon kick offset (never fights mouse look)
+    const kickDecay = Math.exp(-dt * this.recoilRecovery);
+    this.recoilPitch *= kickDecay;
+    this.recoilYaw *= kickDecay;
+
     this.camera.rotation.order = 'YXZ';
-    this.camera.rotation.y = this.yaw + shakeX * 0.055;
-    this.camera.rotation.x = this.pitch + this.landOffset * 0.032 + shakeY * 0.055;
+    this.camera.rotation.y = this.yaw + shakeX * 0.055 + this.recoilYaw;
+    this.camera.rotation.x = this.pitch + this.landOffset * 0.032 + shakeY * 0.055 + this.recoilPitch;
     this.camera.rotation.z = this.currentRoll;
     const camOffsetY = this.landOffset * 0.42 + bobY + shakeY * 0.22;
     this.camera.position.y += camOffsetY;
@@ -642,6 +651,11 @@ export class ExplorerControls {
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  public kickCamera(basePitch = 0.022, baseYawJitter = 0.008): void {
+    this.recoilPitch += basePitch * this.recoilStrength;
+    this.recoilYaw += (Math.random() - 0.5) * 2.0 * baseYawJitter * this.recoilStrength;
   }
 
   private executeJump(isAirJump: boolean): void {

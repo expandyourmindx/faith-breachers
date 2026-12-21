@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { audioBus } from '../audio/events';
+import { AtmosphereConfig } from '../world/atmosphereConfig';
 import { AtmospherePresetId } from '../world/types';
 import { PlayerMovementState } from '../ui/controls';
 import savedRig from './savedRig.json';
@@ -97,15 +98,6 @@ export const DEFAULT_WEAPON_FIT: WeaponFitConfig = {
 
 type ActionType = 'none' | 'fire' | 'reload' | 'melee';
 
-const ATMOSPHERE_LIGHTING: Record<
-  AtmospherePresetId,
-  { keyColor: number; keyIntensity: number; fillColor: number; fillIntensity: number; rimColor: number; rimIntensity: number }
-> = {
-  overcast: { keyColor: 0xcfd7df, keyIntensity: 1.9, fillColor: 0x5c646d, fillIntensity: 0.95, rimColor: 0x8d9aa8, rimIntensity: 0.85 },
-  crimson: { keyColor: 0xe6b6a0, keyIntensity: 1.95, fillColor: 0x5d2c28, fillIntensity: 0.9, rimColor: 0xd9442e, rimIntensity: 1.55 },
-  beacon: { keyColor: 0xe8cfb4, keyIntensity: 2.0, fillColor: 0x3e485c, fillIntensity: 0.9, rimColor: 0xc86f46, rimIntensity: 1.25 },
-};
-
 const RIGHT_GRIP_FINGERS = [
   'R_middle1_035', 'R_middle2_036', 'R_middle3_037',
   'R_ring1_040', 'R_ring2_041', 'R_ring3_042',
@@ -166,9 +158,19 @@ export class ViewmodelSystem {
   private muzzleLight: THREE.PointLight;
   private muzzleFlashTimer = 0;
 
-  private keyLight: THREE.DirectionalLight;
+  // World-synced lighting (old fixed key/rim rig removed; muzzle flash preserved)
+  private ambientLight: THREE.AmbientLight;
   private hemiLight: THREE.HemisphereLight;
-  private rimLight: THREE.DirectionalLight;
+  private beaconLight: THREE.DirectionalLight;
+  private sunLight: THREE.DirectionalLight;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private beaconBaseIntensity = 2.85;
+  private sunBaseIntensity = 0.0;
+  private gunBeaconMult = 1.0;
+  private gunFillMult = 1.0;
+  private gunReflectionMult = 1.0;
+  private sunWorldDir = new THREE.Vector3(0.55, 0.26, -0.78).normalize();
+  private beaconOcclusionFactor = 1.0;
 
   // Animation state
   private elapsed = 0;
@@ -197,20 +199,22 @@ export class ViewmodelSystem {
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpQuatA = new THREE.Quaternion();
   private readonly tmpQuatB = new THREE.Quaternion();
+  private readonly tmpInvCamQuat = new THREE.Quaternion();
+  private readonly tmpEnvQuat = new THREE.Quaternion();
   private readonly tmpDir = new THREE.Vector3();
 
-  constructor(aspect: number, atmosphere: AtmospherePresetId = 'crimson') {
+  constructor(aspect: number, _atmosphere: AtmospherePresetId = 'crimson') {
     this.camera = new THREE.PerspectiveCamera(this.config.fov, aspect, 0.01, 10.0);
 
-    // 3-point lighting rig synced to the world atmosphere
-    this.hemiLight = new THREE.HemisphereLight(0xc8b8b0, 0x2b2426, 1.0);
-    this.keyLight = new THREE.DirectionalLight(0xf0d2c2, 2.2);
-    this.keyLight.position.set(1.4, 2.4, 1.6);
-    this.rimLight = new THREE.DirectionalLight(0xe0523c, 1.35);
-    this.rimLight.position.set(-1.6, 0.8, -1.8);
+    // Low ambient/hemi fill — the rotated PMREM environment map provides the primary fill
+    this.ambientLight = new THREE.AmbientLight(0x1c1a26, 0.05);
+    this.hemiLight = new THREE.HemisphereLight(0x3d1a1c, 0x0a090d, 0.08);
+    this.beaconLight = new THREE.DirectionalLight(0xff9652, 2.85);
+    this.beaconLight.position.set(0, 1.5, -5.0);
+    this.sunLight = new THREE.DirectionalLight(0xff9a76, 0.0);
+    this.sunLight.position.set(2.5, 1.5, -3.5);
 
-    this.scene.add(this.hemiLight, this.keyLight, this.rimLight);
-    this.applyAtmosphere(atmosphere);
+    this.scene.add(this.ambientLight, this.hemiLight, this.beaconLight, this.sunLight);
 
     // Muzzle anchor (draggable in Rig Studio via `Muzzle Tip` / hotkey M)
     this.muzzleAnchor.position.set(
@@ -796,15 +800,87 @@ export class ViewmodelSystem {
     this.applyPose();
   }
 
-  public applyAtmosphere(preset: AtmospherePresetId): void {
-    const l = ATMOSPHERE_LIGHTING[preset];
-    this.keyLight.color.setHex(l.keyColor);
-    this.keyLight.intensity = l.keyIntensity;
-    this.hemiLight.color.setHex(l.keyColor);
-    this.hemiLight.groundColor.setHex(l.fillColor);
-    this.hemiLight.intensity = l.fillIntensity;
-    this.rimLight.color.setHex(l.rimColor);
-    this.rimLight.intensity = l.rimIntensity;
+  public applyAtmosphere(_preset: AtmospherePresetId): void {
+    // World lighting is driven live by `applyAtmosphereConfig` + `updateWorldLighting`.
+  }
+
+  public applyAtmosphereConfig(cfg: AtmosphereConfig): void {
+    this.gunBeaconMult = cfg.gunBeaconMult;
+    this.gunFillMult = cfg.gunFillMult;
+    this.gunReflectionMult = cfg.gunReflectionMult;
+
+    // Keep ambient & hemi low so fill is not double-counted with the PMREM environment map
+    this.ambientLight.color.set(cfg.ambientColor);
+    this.ambientLight.intensity = cfg.ambientIntensity * 0.25 * this.gunFillMult;
+    this.hemiLight.color.set(cfg.hemiSky);
+    this.hemiLight.groundColor.set(cfg.hemiGround);
+    this.hemiLight.intensity = cfg.hemiIntensity * 0.25 * this.gunFillMult;
+
+    this.beaconLight.color.set(cfg.beaconLightColor);
+    this.beaconBaseIntensity = cfg.beaconLightIntensity;
+
+    this.sunLight.color.set(cfg.sunLightColor);
+    this.sunBaseIntensity = cfg.sunEnabled ? cfg.sunLightIntensity : 0.0;
+
+    this.scene.environmentIntensity = this.gunReflectionMult;
+  }
+
+  public setEnvironmentMap(rt: THREE.WebGLRenderTarget): void {
+    const old = this.envRenderTarget;
+    this.envRenderTarget = rt;
+    this.scene.environment = rt.texture;
+    this.scene.environmentIntensity = this.gunReflectionMult;
+    if (old && old !== rt) {
+      old.dispose();
+    }
+  }
+
+  /**
+   * Aligns the environment map and world directional lights (beacon + optional sun)
+   * into the viewmodel's camera space every frame, factoring in distance falloff and
+   * smooth ~0.2s occlusion fading when behind terrain or large props.
+   */
+  public updateWorldLighting(
+    dt: number,
+    worldCamera: THREE.Camera,
+    beamTarget: THREE.Vector3,
+    isOccluded: boolean
+  ): void {
+    // Smooth linear ~0.2s occlusion fade
+    const targetOcc = isOccluded ? 0.0 : 1.0;
+    const step = dt / 0.2;
+    if (this.beaconOcclusionFactor < targetOcc) {
+      this.beaconOcclusionFactor = Math.min(targetOcc, this.beaconOcclusionFactor + step);
+    } else if (this.beaconOcclusionFactor > targetOcc) {
+      this.beaconOcclusionFactor = Math.max(targetOcc, this.beaconOcclusionFactor - step);
+    }
+
+    // Rotate env map + world light directions into viewmodel camera space
+    // Accounts for any rotation on `this.camera` as well as `worldCamera`.
+    this.tmpInvCamQuat.copy(worldCamera.quaternion).invert();
+    this.tmpEnvQuat.copy(this.camera.quaternion).multiply(this.tmpInvCamQuat);
+    this.scene.environmentRotation.setFromQuaternion(this.tmpEnvQuat);
+
+    // Beacon direction from current player position to the beam point above the Obelisk tip
+    this.tmpDir.copy(beamTarget).sub(worldCamera.position);
+    const dist = this.tmpDir.length();
+    if (dist > 0.001) {
+      this.tmpDir.divideScalar(dist);
+    } else {
+      this.tmpDir.set(0, 1, 0);
+    }
+    this.tmpDir.applyQuaternion(this.tmpEnvQuat);
+    this.beaconLight.position.copy(this.tmpDir).multiplyScalar(5.0);
+
+    // Inverse-distance falloff with a floor (never vanishes far away) and cap up close
+    const distScale = THREE.MathUtils.clamp(180.0 / Math.max(dist, 55.0), 0.35, 1.45);
+    this.beaconLight.intensity =
+      this.beaconBaseIntensity * distScale * this.beaconOcclusionFactor * this.gunBeaconMult;
+
+    // Optional sun direction transformed into viewmodel space
+    this.tmpDir.copy(this.sunWorldDir).applyQuaternion(this.tmpEnvQuat);
+    this.sunLight.position.copy(this.tmpDir).multiplyScalar(5.0);
+    this.sunLight.intensity = this.sunBaseIntensity * this.gunBeaconMult;
   }
 
   public applyConfig(): void {

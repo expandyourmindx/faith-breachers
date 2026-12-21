@@ -29,6 +29,8 @@ export class WorldHud {
   private biomeEl: HTMLElement;
   private chunksEl: HTMLElement;
   private fpsEl: HTMLElement;
+  private frameTimeEl: HTMLElement;
+  private gpuTimeEl: HTMLElement;
   private speedEl: HTMLElement;
   private dashHudEl: HTMLElement;
   private dashBarsEl: HTMLElement;
@@ -49,6 +51,8 @@ export class WorldHud {
           <div class="telemetry-row"><span>COORDS</span><span id="hud-coords">0, 0, 0</span></div>
           <div class="telemetry-row"><span>CHUNKS</span><span id="hud-chunks">0</span></div>
           <div class="telemetry-row"><span>FPS</span><span id="hud-fps">60</span></div>
+          <div class="telemetry-row"><span>FRAME</span><span id="hud-frametime">—</span></div>
+          <div class="telemetry-row"><span>GPU</span><span id="hud-gputime">—</span></div>
           <div class="telemetry-row"><span>SPEED</span><span id="hud-speed">0.0 m/s</span></div>
           <div id="gas-warning">⚠ MUSTARD GAS PERIMETER</div>
         </div>
@@ -222,6 +226,7 @@ export class WorldHud {
           <span><span class="kbd">F1</span> Panel</span>
           <span><span class="kbd">F2</span> HUD</span>
           <span><span class="kbd">F3</span> Rig Studio</span>
+          <span><span class="kbd">F4</span> Atmosphere</span>
         </div>
 
         <div id="dash-hud" class="panel">
@@ -241,6 +246,8 @@ export class WorldHud {
     this.biomeEl = container.querySelector('#hud-biome')!;
     this.chunksEl = container.querySelector('#hud-chunks')!;
     this.fpsEl = container.querySelector('#hud-fps')!;
+    this.frameTimeEl = container.querySelector('#hud-frametime')!;
+    this.gpuTimeEl = container.querySelector('#hud-gputime')!;
     this.speedEl = container.querySelector('#hud-speed')!;
     this.dashHudEl = container.querySelector('#dash-hud')!;
     this.dashBarsEl = container.querySelector('#dash-bars')!;
@@ -537,12 +544,21 @@ export class WorldHud {
     chunks: number,
     fps: number,
     gasIntensity = 0,
-    movement?: PlayerMovementState
+    movement?: PlayerMovementState,
+    avgFrameMs?: number,
+    worstFrameMs?: number,
+    gpuMs?: number | null
   ): void {
     this.coordsEl.textContent = `${x.toFixed(0)}, ${y.toFixed(1)}, ${z.toFixed(0)}`;
     this.biomeEl.textContent = BIOME_LABELS[biome];
     this.chunksEl.textContent = String(chunks);
     this.fpsEl.textContent = String(Math.round(fps));
+    if (avgFrameMs !== undefined && worstFrameMs !== undefined) {
+      this.frameTimeEl.textContent = `${avgFrameMs.toFixed(1)} / ${worstFrameMs.toFixed(1)} ms`;
+    }
+    if (gpuMs !== undefined) {
+      this.gpuTimeEl.textContent = gpuMs === null ? 'N/A' : `${gpuMs.toFixed(2)} ms`;
+    }
     if (movement) {
       this.speedEl.textContent = `${movement.speed.toFixed(1)} m/s`;
       this.renderDashBars(movement.maxDashCharges);

@@ -1,6 +1,7 @@
 import { AtmospherePresetId, BiomeId } from '../world/types';
 
 export type SurfaceType = 'tundra' | 'burned' | 'spikes' | 'trenches' | 'path' | 'bridge' | 'water' | 'stone';
+export type ImpactSurface = 'stone' | 'metal' | 'wood' | 'dirt' | 'water' | 'enemy';
 
 export interface Vec3Like {
   x: number;
@@ -29,6 +30,23 @@ export interface AudioEventMap {
   'player:slide': { active: boolean; surface: SurfaceType; position: Vec3Like };
   /** Fired when the player fires a weapon. */
   'player:fire': { weapon: string; position: Vec3Like; direction: Vec3Like };
+  /** Fired on every shot (including misses) with hitscan result data. */
+  'player:shot': {
+    weapon: string;
+    origin: Vec3Like;
+    direction: Vec3Like;
+    hit: boolean;
+    distance: number;
+    surface?: ImpactSurface;
+  };
+  /** Fired when a shot hits a solid surface or entity. */
+  'player:impact': {
+    weapon: string;
+    surface: ImpactSurface;
+    position: Vec3Like;
+    normal: Vec3Like;
+    distance: number;
+  };
   /** Fired at the start and end of a weapon reload. */
   'player:reload': { weapon: string; phase: 'start' | 'end'; position: Vec3Like };
   /** Fired when the player executes a melee bash/shove. */
