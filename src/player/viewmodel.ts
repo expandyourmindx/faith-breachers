@@ -12,6 +12,9 @@ export interface ViewmodelConfig {
   rotZ: number;
   scale: number;
   fov: number;
+  idleSway: number;
+  walkBob: number;
+  lookSway: number;
   visible: boolean;
 }
 
@@ -19,11 +22,14 @@ export const DEFAULT_VIEWMODEL_CONFIG: ViewmodelConfig = {
   offsetX: 0.0,
   offsetY: -0.26,
   offsetZ: -0.14,
-  rotX: 0.05,
+  rotX: 0.0,
   rotY: Math.PI,
   rotZ: 0.0,
   scale: 0.01,
   fov: 62,
+  idleSway: 0.15,
+  walkBob: 0.5,
+  lookSway: 0.5,
   visible: true,
 };
 
@@ -162,25 +168,12 @@ export class ViewmodelSystem {
     );
   }
 
-  /** Subtle bone curl on fingers so rest pose reads like a ready combat stance rather than flat T-pose hands. */
+  /** Keep the authored bone rest pose clean and untouched so framing matches the source rig. */
   private applyCombatRestPose(): void {
-    this.rotateBoneAdditive('L_arm_01', 0.12, 0.08, 0.08);
-    this.rotateBoneAdditive('R_arm_024', 0.12, -0.08, -0.08);
-
-    // Slight natural finger curl ready to grip weapons
-    for (const side of ['L', 'R'] as const) {
-      const s = side === 'L' ? 1 : -1;
-      const prefixes =
-        side === 'L'
-          ? ['L_point1_08', 'L_point2_09', 'L_point3_010', 'L_middle1_012', 'L_middle2_013', 'L_middle3_00', 'L_ring1_016', 'L_ring2_017', 'L_ring3_018', 'L_pink1_020', 'L_pink2_021', 'L_pink3_022']
-          : ['R_point1_031', 'R_point2_032', 'R_point3_033', 'R_middle1_035', 'R_middle2_036', 'R_middle3_037', 'R_ring1_040', 'R_ring2_041', 'R_ring3_042', 'R_pink1_044', 'R_pink2_045', 'R_pink3_046'];
-      for (const name of prefixes) {
-        this.rotateBoneAdditive(name, 0.28, 0, s * 0.04);
-      }
-    }
+    // Intentionally left clean for now; weapon-specific grips will drive finger/arm bones.
   }
 
-  private rotateBoneAdditive(name: string, rx: number, ry: number, rz: number): void {
+  public rotateBoneAdditive(name: string, rx: number, ry: number, rz: number): void {
     const bone = this.bones.get(name);
     const rest = this.restQuats.get(name);
     if (!bone || !rest) return;
@@ -254,8 +247,8 @@ export class ViewmodelSystem {
     this.prevYaw = yaw;
     this.prevPitch = pitch;
 
-    const targetSwayX = THREE.MathUtils.clamp(-dyaw * 0.28, -0.032, 0.032);
-    const targetSwayY = THREE.MathUtils.clamp(-dpitch * 0.22, -0.024, 0.024);
+    const targetSwayX = THREE.MathUtils.clamp(-dyaw * 0.28, -0.032, 0.032) * this.config.lookSway;
+    const targetSwayY = THREE.MathUtils.clamp(-dpitch * 0.22, -0.024, 0.024) * this.config.lookSway;
     this.swayX += (targetSwayX - this.swayX) * Math.min(1, dt * 12);
     this.swayY += (targetSwayY - this.swayY) * Math.min(1, dt * 12);
 
@@ -267,12 +260,14 @@ export class ViewmodelSystem {
       this.walkPhase += dt * (6.4 * speedRatio);
     }
 
-    const breatheY = Math.sin(this.elapsed * 1.8) * 0.0028;
-    const breatheX = Math.cos(this.elapsed * 0.9) * 0.0012;
-    const bobX = Math.sin(this.walkPhase * 0.5) * 0.007 * this.walkWeight;
-    const bobY = Math.abs(Math.sin(this.walkPhase)) * -0.008 * this.walkWeight;
-    const bobPitch = Math.sin(this.walkPhase) * 0.008 * this.walkWeight;
-    const bobRoll = Math.cos(this.walkPhase * 0.5) * 0.006 * this.walkWeight;
+    const idleAmt = this.config.idleSway;
+    const bobAmt = this.config.walkBob;
+    const breatheY = Math.sin(this.elapsed * 1.6) * 0.004 * idleAmt;
+    const breatheX = Math.cos(this.elapsed * 0.8) * 0.0018 * idleAmt;
+    const bobX = Math.sin(this.walkPhase * 0.5) * 0.012 * this.walkWeight * bobAmt;
+    const bobY = Math.abs(Math.sin(this.walkPhase)) * -0.014 * this.walkWeight * bobAmt;
+    const bobPitch = Math.sin(this.walkPhase) * 0.014 * this.walkWeight * bobAmt;
+    const bobRoll = Math.cos(this.walkPhase * 0.5) * 0.01 * this.walkWeight * bobAmt;
 
     // --- 3. Jump / Fall / Landing Thud ---
     if (!this.wasGrounded && movement.grounded && this.prevVertSpeed < -3.0) {
