@@ -97,11 +97,21 @@ renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
 });
 
 function spawnPlayerWithObeliskSightline(): void {
-  const sp = layout.spawnPos;
   const ob = layout.obeliskPos;
-  const spSample = sampler.sample(sp.x, sp.z, params);
   const obSample = sampler.sample(ob.x, ob.z, params);
-  const startY = Math.max(spSample.height, params.waterLevel) + 3.2;
+  const mega = sampler.megaStatues;
+  if (mega) {
+    // Spawn inside the back of the Mega Statues canyon looking straight down between the colossal giants toward the Obelisk
+    const sx = mega.center.x - mega.forward.x * 16;
+    const sz = mega.center.z - mega.forward.z * 16;
+    const startY = mega.groundY + 2.15;
+    camera.position.set(sx, startY, sz);
+    controls.lookAt(ob.x, obSample.height + 68, ob.z);
+    return;
+  }
+  const sp = layout.spawnPos;
+  const spSample = sampler.sample(sp.x, sp.z, params);
+  const startY = Math.max(spSample.height, params.waterLevel) + 2.15;
   camera.position.set(sp.x, startY, sp.z);
   controls.lookAt(ob.x, obSample.height + 68, ob.z);
 }
@@ -140,13 +150,7 @@ const hud = new WorldHud(hudRoot, params, {
     chunkManager.update(camera.position, params);
   },
   onTeleportMegaStatues: () => {
-    const poi = sampler.megaStatues;
-    if (!poi) return;
-    // Place the player right at the mouth of the canyon looking down between the colossal giants
-    const tx = poi.entrance.x + poi.forward.x * 16;
-    const tz = poi.entrance.z + poi.forward.z * 16;
-    camera.position.set(tx, poi.groundY + 3.0, tz);
-    controls.lookAt(poi.center.x, poi.groundY + 22, poi.center.z);
+    spawnPlayerWithObeliskSightline();
   },
   onTeleportRadarArray: () => {
     const poi = sampler.radarArray;

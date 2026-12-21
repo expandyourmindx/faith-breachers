@@ -152,18 +152,25 @@ export class WorldSampler {
       this.seedNum
     );
 
-    // Place Hero POI #1: Mega Statues processional canyon
-    const megaSlot = poiAllocator.claimSlot(44, 210, 180, 120, 220);
-    this.megaStatues = new MegaStatuesPOI(megaSlot);
+    // Place Mega Statues processional canyon at player spawn, framing the road and Obelisk straight ahead
+    const spawnSlot = {
+      center: { x: this.layout.spawnPos.x, z: this.layout.spawnPos.z },
+      roadLink: {
+        x: this.layout.spawnPos.x + this.layout.sightlineDir.x * 56,
+        z: this.layout.spawnPos.z + this.layout.sightlineDir.z * 56,
+      },
+      groundY: spPadHeight,
+    };
+    this.megaStatues = new MegaStatuesPOI(spawnSlot);
     this.addPad({
       x: this.megaStatues.center.x,
       z: this.megaStatues.center.z,
       innerRadius: 36.0,
       outerRadius: 62.0,
-      height: this.megaStatues.groundY,
+      height: spPadHeight,
     });
 
-    // Place Hero POI #2: Radar Dish Array (mathematically separated from Mega Statues & future POIs #3-5)
+    // Place Hero POI: Radar Dish Array
     const radarSlot = poiAllocator.claimSlot(42, 210, 180, 120, 220);
     this.radarArray = new RadarArrayPOI(radarSlot);
     this.addPad({

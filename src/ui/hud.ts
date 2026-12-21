@@ -202,7 +202,7 @@ export class WorldHud {
                   <button class="btn btn-subtle" data-biome="spikes" type="button">Shattered Spikes</button>
                   <button class="btn btn-subtle" data-biome="trenches" type="button">Trenches</button>
                 </div>
-                <button id="btn-mega-statues" class="btn" type="button">POI: Mega Statues</button>
+                <button id="btn-mega-statues" class="btn btn-subtle" type="button">Spawn (Statues)</button>
                 <button id="btn-radar-array" class="btn" type="button">POI: Radar Array</button>
                 <button id="btn-battle-line" class="btn" type="button">POI: Battle Line</button>
                 <button id="btn-crashed-airship" class="btn" type="button">POI: Crashed Airship</button>
