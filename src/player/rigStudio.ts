@@ -362,13 +362,13 @@ export class RigStudio {
 
     this.pushUndoSnapshot();
     for (const b of set.thumb) {
-      this.viewmodel.rotateBoneAdditive(b, curls.thumb * 0.65, s * -0.1, s * -0.12);
+      this.viewmodel.rotateBoneAdditive(b, -curls.thumb * 0.65, s * 0.14, s * 0.16);
     }
     for (const b of set.index) {
-      this.viewmodel.rotateBoneAdditive(b, curls.index, 0, s * 0.03);
+      this.viewmodel.rotateBoneAdditive(b, -curls.index, 0, s * -0.02);
     }
     for (const b of set.grip) {
-      this.viewmodel.rotateBoneAdditive(b, curls.grip, 0, s * 0.04);
+      this.viewmodel.rotateBoneAdditive(b, -curls.grip, 0, s * -0.03);
     }
     this.viewmodel.commitLiveBones();
   }
