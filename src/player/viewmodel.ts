@@ -55,19 +55,19 @@ export const DEFAULT_VIEWMODEL_CONFIG: ViewmodelConfig = {
  * mounted directly inside R_palm_039 (`rightHandSocket`).
  */
 export const DEFAULT_WEAPON_FIT: WeaponFitConfig = {
-  offsetX: 0.0,
-  offsetY: 0.0,
-  offsetZ: 0.0,
-  rotX: 0.0,
-  rotY: 0.0,
-  rotZ: 0.0,
-  scale: 1.0,
-  rArmPitch: -0.35,
-  rArmYaw: -0.15,
-  rArmRoll: -0.1,
-  rElbowPitch: 0.25,
-  rGripCurl: 0.72,
-  lArmDrop: 0.78,
+  offsetX: -11.1,
+  offsetY: -1.8,
+  offsetZ: -13.1,
+  rotX: 0.1,
+  rotY: 0.06,
+  rotZ: 1.82,
+  scale: 1.17,
+  rArmPitch: 0.36,
+  rArmYaw: 0.08,
+  rArmRoll: 0.3,
+  rElbowPitch: 0.32,
+  rGripCurl: -0.1,
+  lArmDrop: -0.16,
 };
 
 type ActionType = 'none' | 'fire' | 'reload' | 'melee';
