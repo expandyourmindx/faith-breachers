@@ -55,17 +55,17 @@ export const DEFAULT_VIEWMODEL_CONFIG: ViewmodelConfig = {
  * mounted directly inside R_palm_039 (`rightHandSocket`).
  */
 export const DEFAULT_WEAPON_FIT: WeaponFitConfig = {
-  offsetX: -1.6,
-  offsetY: 2.2,
-  offsetZ: 2.0,
-  rotX: 1.57,
+  offsetX: 0.0,
+  offsetY: 0.0,
+  offsetZ: 0.0,
+  rotX: 0.0,
   rotY: 0.0,
   rotZ: 0.0,
-  scale: 0.72,
-  rArmPitch: -0.42,
-  rArmYaw: -0.18,
-  rArmRoll: -0.12,
-  rElbowPitch: 0.35,
+  scale: 1.0,
+  rArmPitch: -0.35,
+  rArmYaw: -0.15,
+  rArmRoll: -0.1,
+  rElbowPitch: 0.25,
   rGripCurl: 0.72,
   lArmDrop: 0.78,
 };
@@ -174,9 +174,9 @@ export class ViewmodelSystem {
     this.scene.add(this.hemiLight, this.keyLight, this.rimLight);
     this.applyAtmosphere(atmosphere);
 
-    // Muzzle flash geometry mounted in gun local space at barrel tip
-    const flashGeo = new THREE.SphereGeometry(2.2, 8, 6);
-    flashGeo.scale(0.85, 2.1, 0.85);
+    // Muzzle flash geometry placed at normalized barrel tip (updated once gun loads)
+    const flashGeo = new THREE.SphereGeometry(1.4, 8, 6);
+    flashGeo.scale(0.85, 2.0, 0.85);
     const flashMat = new THREE.MeshBasicMaterial({
       color: 0xffc86b,
       transparent: true,
@@ -185,11 +185,11 @@ export class ViewmodelSystem {
       depthWrite: false,
     });
     this.muzzleFlashMesh = new THREE.Mesh(flashGeo, flashMat);
-    this.muzzleFlashMesh.position.set(0, 17.5, 6.9);
+    this.muzzleFlashMesh.position.set(0, 12.0, 0);
     this.muzzleFlashMesh.visible = false;
 
-    this.muzzleLight = new THREE.PointLight(0xffa448, 0, 1.6);
-    this.muzzleLight.position.set(0, 18.0, 7.2);
+    this.muzzleLight = new THREE.PointLight(0xffa448, 0, 1.8);
+    this.muzzleLight.position.set(0, 12.5, 0);
 
     this.weaponAnchor.add(this.muzzleFlashMesh, this.muzzleLight);
 
@@ -280,7 +280,30 @@ export class ViewmodelSystem {
           }
         });
 
-        this.weaponAnchor.add(gun);
+        // Auto-normalize any Sketchfab/FBX weapon scale so weaponFit.scale = 1.0
+        // always corresponds to a realistic ~24-unit pistol in fp_arms hand space.
+        const normGroup = new THREE.Group();
+        normGroup.add(gun);
+        normGroup.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(normGroup);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+        const maxDim = Math.max(size.x, size.y, size.z, 1e-4);
+        const TARGET_LENGTH = 24.0;
+        const normScale = TARGET_LENGTH / maxDim;
+
+        gun.position.sub(center);
+        normGroup.scale.setScalar(normScale);
+        normGroup.updateMatrixWorld(true);
+
+        // Place muzzle flash at the true normalized front edge of the barrel
+        const normBox = new THREE.Box3().setFromObject(normGroup);
+        this.muzzleFlashMesh.position.set(0, normBox.max.y * 0.98, (normBox.max.z + normBox.min.z) * 0.25);
+        this.muzzleLight.position.copy(this.muzzleFlashMesh.position);
+
+        this.weaponAnchor.add(normGroup);
         this.weaponLoaded = true;
         this.applyWeaponFit();
       },

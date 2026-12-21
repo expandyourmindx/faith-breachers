@@ -94,7 +94,7 @@ export class WorldHud {
                 <div class="control-label"><span>Gun Rot Z</span><span id="val-wf-rz" class="val">${viewmodel.weaponFit.rotZ.toFixed(2)}</span></div>
                 <input id="rng-wf-rz" type="range" min="-3.14" max="3.14" step="0.02" value="${viewmodel.weaponFit.rotZ}" />
                 <div class="control-label"><span>Gun Scale</span><span id="val-wf-s" class="val">${viewmodel.weaponFit.scale.toFixed(2)}</span></div>
-                <input id="rng-wf-s" type="range" min="0.1" max="2.5" step="0.02" value="${viewmodel.weaponFit.scale}" />
+                <input id="rng-wf-s" type="range" min="0.05" max="3.0" step="0.02" value="${viewmodel.weaponFit.scale}" />
                 <div class="control-label"><span>R Arm Pitch</span><span id="val-wf-rp" class="val">${viewmodel.weaponFit.rArmPitch.toFixed(2)}</span></div>
                 <input id="rng-wf-rp" type="range" min="-1.6" max="1.6" step="0.02" value="${viewmodel.weaponFit.rArmPitch}" />
                 <div class="control-label"><span>R Arm Yaw</span><span id="val-wf-ryaw" class="val">${viewmodel.weaponFit.rArmYaw.toFixed(2)}</span></div>
