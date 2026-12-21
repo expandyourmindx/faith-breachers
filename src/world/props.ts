@@ -18,7 +18,7 @@ export interface SharedPropAssets {
   glowCoreMat: THREE.MeshBasicMaterial;
 }
 
-function mergeGeometriesSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+function mergeGeometriesSimple(geos: THREE.BufferGeometry[], includeColors = false): THREE.BufferGeometry {
   let totalVerts = 0;
   let totalIdx = 0;
   for (const g of geos) {
@@ -29,6 +29,7 @@ function mergeGeometriesSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
   const uvs = new Float32Array(totalVerts * 2);
+  const colors = includeColors ? new Float32Array(totalVerts * 3) : null;
   const indices = new Uint32Array(totalIdx);
 
   let vOffset = 0;
@@ -37,12 +38,20 @@ function mergeGeometriesSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
     const pos = g.attributes.position;
     const norm = g.attributes.normal;
     const uv = g.attributes.uv;
+    const col = g.attributes.color;
     positions.set(pos.array as Float32Array, vOffset * 3);
     if (norm) {
       normals.set(norm.array as Float32Array, vOffset * 3);
     }
     if (uv) {
       uvs.set(uv.array as Float32Array, vOffset * 2);
+    }
+    if (colors) {
+      if (col) {
+        colors.set(col.array as Float32Array, vOffset * 3);
+      } else {
+        for (let i = 0; i < pos.count * 3; i++) colors[vOffset * 3 + i] = 1;
+      }
     }
     if (g.index) {
       const idx = g.index.array;
@@ -63,22 +72,85 @@ function mergeGeometriesSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
   merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (colors) {
+    merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
   merged.setIndex(new THREE.BufferAttribute(indices, 1));
   return merged;
 }
 
+function paintGeometry(geo: THREE.BufferGeometry, bottomColor: THREE.Color, topColor: THREE.Color, yMin: number, yMax: number): THREE.BufferGeometry {
+  const pos = geo.attributes.position;
+  const cols = new Float32Array(pos.count * 3);
+  const c = new THREE.Color();
+  const span = Math.max(0.001, yMax - yMin);
+  for (let i = 0; i < pos.count; i++) {
+    const t = Math.max(0, Math.min(1, (pos.getY(i) - yMin) / span));
+    c.copy(bottomColor).lerp(topColor, t);
+    cols[i * 3] = c.r;
+    cols[i * 3 + 1] = c.g;
+    cols[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return geo;
+}
+
 function createRedGrassGeometry(): THREE.BufferGeometry {
+  // Slender, wind-bent arching crimson grass blades (replaces chunky red cones)
   const blades: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 4; i++) {
-    const g = new THREE.ConeGeometry(0.16, 0.85, 3, 1);
-    g.translate(0, 0.42, 0);
-    const angle = (i / 4) * Math.PI * 2 + 0.3;
-    g.rotateZ((Math.random() - 0.5) * 0.45);
-    g.rotateY(angle);
-    g.translate(Math.cos(angle) * 0.14, 0, Math.sin(angle) * 0.14);
+  const rootCol = new THREE.Color('#3b0e0b');
+  const tipCol = new THREE.Color('#a63226');
+  const bladeCount = 6;
+  const segs = 3;
+
+  for (let b = 0; b < bladeCount; b++) {
+    const angle = (b / bladeCount) * Math.PI * 2 + Math.sin(b * 4.1) * 0.3;
+    const height = 0.55 + (Math.sin(b * 2.7) * 0.5 + 0.5) * 0.45;
+    const baseWidth = 0.042;
+    const lean = 0.22 + (Math.cos(b * 3.3) * 0.5 + 0.5) * 0.24;
+    const radialOff = 0.04 + (b % 3) * 0.05;
+
+    const verts: number[] = [];
+    const uvs: number[] = [];
+    const cols: number[] = [];
+    const idx: number[] = [];
+    const c = new THREE.Color();
+
+    const dirX = Math.cos(angle);
+    const dirZ = Math.sin(angle);
+    const sideX = -dirZ;
+    const sideZ = dirX;
+
+    for (let s = 0; s <= segs; s++) {
+      const t = s / segs;
+      const w = baseWidth * (1 - t * 0.92);
+      const y = t * height;
+      const bend = t * t * lean;
+      const cx = dirX * (radialOff + bend);
+      const cz = dirZ * (radialOff + bend);
+
+      verts.push(cx - sideX * w, y, cz - sideZ * w);
+      verts.push(cx + sideX * w, y, cz + sideZ * w);
+      uvs.push(0, t, 1, t);
+
+      c.copy(rootCol).lerp(tipCol, t);
+      cols.push(c.r, c.g, c.b, c.r, c.g, c.b);
+
+      if (s < segs) {
+        const i = s * 2;
+        idx.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
+      }
+    }
+
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
     blades.push(g);
   }
-  return mergeGeometriesSimple(blades);
+  return mergeGeometriesSimple(blades, true);
 }
 
 function makeLimb(
@@ -145,22 +217,109 @@ function createDeadTreeGeometry(): THREE.BufferGeometry {
 }
 
 function createPineTreeGeometry(): THREE.BufferGeometry {
+  // Bleak, wind-beaten WW1 conifer with flared roots, crooked bark trunk, broken lower limbs,
+  // and 6 deeply serrated, drooping bough tiers (vertex-colored in 1 draw call).
   const parts: THREE.BufferGeometry[] = [];
-  const trunk = new THREE.CylinderGeometry(0.1, 0.22, 2.5, 5);
-  trunk.translate(0, 1.25, 0);
-  parts.push(trunk);
+  const barkDark = new THREE.Color('#2a201b');
+  const barkMid = new THREE.Color('#47382f');
+  const needleInner = new THREE.Color('#131b14');
+  const needleOuter = new THREE.Color('#2f4430');
 
-  const tiers = [
-    { r: 1.5, h: 2.8, y: 3.0 },
-    { r: 1.15, h: 2.5, y: 4.5 },
-    { r: 0.75, h: 2.1, y: 5.9 },
+  // 1. Anchoring root buttresses
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.35;
+    const root = makeLimb(
+      0.11,
+      0.24,
+      0.95,
+      new THREE.Vector3(Math.cos(a) * 0.34, -0.18, Math.sin(a) * 0.34),
+      new THREE.Vector3(-Math.cos(a) * 0.42, 0.88, -Math.sin(a) * 0.42),
+      5
+    );
+    parts.push(paintGeometry(root.geo, barkDark, barkMid, -0.2, 0.8));
+  }
+
+  // 2. Slightly crooked multi-segment trunk
+  const t1 = makeLimb(0.18, 0.28, 2.7, new THREE.Vector3(0, -0.1, 0), new THREE.Vector3(0.04, 1.0, 0.02), 6);
+  const t2 = makeLimb(0.11, 0.18, 2.8, t1.tip, new THREE.Vector3(-0.06, 1.0, 0.03), 6);
+  const t3 = makeLimb(0.045, 0.11, 2.6, t2.tip, new THREE.Vector3(0.04, 1.0, -0.04), 5);
+  parts.push(
+    paintGeometry(t1.geo, barkDark, barkMid, 0, 2.7),
+    paintGeometry(t2.geo, barkDark, barkMid, 2.5, 5.4),
+    paintGeometry(t3.geo, barkDark, barkMid, 5.2, 8.0)
+  );
+
+  // 3. Exposed broken dead lower limbs beneath the foliage canopy
+  const deadLimbs: Array<{ o: THREE.Vector3; d: THREE.Vector3; rB: number; len: number }> = [
+    { o: new THREE.Vector3(0.05, 1.45, 0.02), d: new THREE.Vector3(0.9, -0.15, 0.35), rB: 0.065, len: 1.05 },
+    { o: new THREE.Vector3(0.02, 1.9, -0.03), d: new THREE.Vector3(-0.85, -0.08, -0.45), rB: 0.06, len: 1.15 },
+    { o: new THREE.Vector3(-0.02, 2.25, 0.04), d: new THREE.Vector3(0.25, -0.12, -0.92), rB: 0.05, len: 0.9 },
   ];
-  for (const t of tiers) {
-    const cone = new THREE.ConeGeometry(t.r, t.h, 6);
-    cone.translate(0, t.y, 0);
+  for (const dl of deadLimbs) {
+    const limb = makeLimb(0.015, dl.rB, dl.len, dl.o, dl.d, 4);
+    parts.push(paintGeometry(limb.geo, barkDark, barkMid, dl.o.y - 0.3, dl.o.y + 0.4));
+  }
+
+  // 4. Six ragged, asymmetric, drooping conifer bough skirts (replaces smooth stacked cones)
+  const tiers = [
+    { y: 2.35, r: 2.05, h: 1.55, seed: 1.1, leanX: 0.06, leanZ: -0.03 },
+    { y: 3.35, r: 1.78, h: 1.5, seed: 2.4, leanX: -0.05, leanZ: 0.05 },
+    { y: 4.35, r: 1.48, h: 1.45, seed: 3.7, leanX: 0.04, leanZ: 0.06 },
+    { y: 5.3, r: 1.18, h: 1.38, seed: 5.2, leanX: -0.06, leanZ: -0.04 },
+    { y: 6.18, r: 0.88, h: 1.25, seed: 6.8, leanX: 0.03, leanZ: -0.05 },
+    { y: 6.95, r: 0.56, h: 1.2, seed: 8.3, leanX: 0.02, leanZ: 0.03 },
+  ];
+
+  const radialSegs = 14;
+  for (const tier of tiers) {
+    const cone = new THREE.ConeGeometry(tier.r, tier.h, radialSegs, 2);
+    const pos = cone.attributes.position;
+    const cols = new Float32Array(pos.count * 3);
+    const c = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+      let x = pos.getX(i);
+      let y = pos.getY(i);
+      let z = pos.getZ(i);
+      const rad = Math.hypot(x, z);
+      const normY = (y + tier.h * 0.5) / tier.h; // 0 = bottom rim, 1 = peak
+
+      if (rad > 0.02) {
+        const ang = Math.atan2(z, x);
+        // Deep alternating bough notches so silhouette reads like individual branches
+        const boughWave = Math.sin(ang * 7 + tier.seed) * 0.28 + Math.cos(ang * 3 - tier.seed * 1.4) * 0.16;
+        const microJit = Math.sin(ang * 13 + tier.seed * 2.1) * 0.08;
+        const rScale = Math.max(0.45, 1.0 + (boughWave + microJit) * (1 - normY * 0.65));
+        x *= rScale;
+        z *= rScale;
+
+        // Heavy organic droop at outer tips
+        const droop = (1 - normY) * (0.28 + Math.max(0, boughWave) * 0.55) * (tier.r * 0.32);
+        y -= droop;
+
+        // Slight wind-beaten asymmetry
+        x += tier.leanX * (1 - normY);
+        z += tier.leanZ * (1 - normY);
+      }
+
+      pos.setXYZ(i, x, y, z);
+
+      // Shade inner underside dark charcoal-olive, outer tips lighter mossy pine
+      const edgeT = Math.min(1, (rad / tier.r) * 0.85 + normY * 0.25);
+      c.copy(needleInner).lerp(needleOuter, edgeT);
+      cols[i * 3] = c.r;
+      cols[i * 3 + 1] = c.g;
+      cols[i * 3 + 2] = c.b;
+    }
+
+    cone.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    cone.rotateY(tier.seed * 0.9);
+    cone.translate(tier.leanX * 0.5, tier.y, tier.leanZ * 0.5);
+    cone.computeVertexNormals();
     parts.push(cone);
   }
-  return mergeGeometriesSimple(parts);
+
+  return mergeGeometriesSimple(parts, true);
 }
 
 function createRockSpikeGeometry(): THREE.BufferGeometry {
@@ -211,9 +370,10 @@ export function createSharedPropAssets(): SharedPropAssets {
     textures,
     grassGeo: createRedGrassGeometry(),
     grassMat: new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#962820'),
-      roughness: 0.9,
-      metalness: 0.04,
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
     }),
     deadTreeGeo: createDeadTreeGeometry(),
     deadTreeMat: new THREE.MeshStandardMaterial({
@@ -227,9 +387,12 @@ export function createSharedPropAssets(): SharedPropAssets {
     }),
     pineTreeGeo: createPineTreeGeometry(),
     pineTreeMat: new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#1d2b1f'),
-      roughness: 0.9,
+      vertexColors: true,
+      bumpMap: textures.barkRoughness,
+      bumpScale: 0.14,
+      roughness: 0.95,
       metalness: 0.02,
+      side: THREE.DoubleSide,
     }),
     spikeGeo: createRockSpikeGeometry(),
     spikeMat: new THREE.MeshStandardMaterial({
