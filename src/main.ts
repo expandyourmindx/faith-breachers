@@ -213,7 +213,7 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   viewmodel.setAspect(window.innerWidth / window.innerHeight);
-  rigStudio.setAspect(window.innerWidth / window.innerHeight);
+  rigStudio.setSize(window.innerWidth, window.innerHeight);
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
 });
@@ -253,7 +253,6 @@ function animate(now: number): void {
   viewmodel.config.visible = rigStudio.active || !params.flyMode;
   viewmodel.update(dt, movementState, camera);
   rigStudio.update();
-  viewmodelPass.camera = rigStudio.active ? rigStudio.getActiveCamera() : viewmodel.camera;
   atmosphere.setBeaconTarget(
     layout.obeliskPos.x,
     360,
@@ -306,7 +305,11 @@ function animate(now: number): void {
     movementState
   );
 
-  composer.render();
+  if (rigStudio.active) {
+    rigStudio.render(renderer, scene, camera);
+  } else {
+    composer.render();
+  }
 }
 
 requestAnimationFrame(animate);
