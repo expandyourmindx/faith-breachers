@@ -17,7 +17,8 @@ const JOINT_GROUPS: JointGroup[] = [
     label: 'Rig & Weapon',
     items: [
       { id: 'armsRoot', label: 'Arms Root (Framing)' },
-      { id: 'gun', label: 'Gun (Mannlicher)' },
+      { id: 'gun', label: 'Gun Mesh' },
+      { id: 'muzzle', label: 'Muzzle Tip (M)' },
     ],
   },
   {
@@ -119,10 +120,12 @@ export class RigStudio {
   private readonly playerHelperGroup: THREE.Group;
   private readonly pillEl: HTMLElement;
   private readonly splitOverlayEl: HTMLElement;
+  private readonly weaponSelectEl: HTMLSelectElement;
   private readonly jointSelectEl: HTMLSelectElement;
   private readonly presetSelectEl: HTMLSelectElement;
   private readonly undoBtnEl: HTMLButtonElement;
   private readonly redoBtnEl: HTMLButtonElement;
+  private readonly slowMoBtnEl: HTMLButtonElement;
 
   private targetId = 'gun';
   private gizmoMode: GizmoMode = 'translate';
@@ -195,12 +198,15 @@ export class RigStudio {
     document.body.appendChild(this.splitOverlayEl);
 
     this.pillEl = this.createPillUI();
+    this.weaponSelectEl = this.pillEl.querySelector('#rs-weapon-select') as HTMLSelectElement;
     this.jointSelectEl = this.pillEl.querySelector('#rs-joint-select') as HTMLSelectElement;
     this.presetSelectEl = this.pillEl.querySelector('#rs-preset-select') as HTMLSelectElement;
     this.undoBtnEl = this.pillEl.querySelector('#rs-undo-btn') as HTMLButtonElement;
     this.redoBtnEl = this.pillEl.querySelector('#rs-redo-btn') as HTMLButtonElement;
+    this.slowMoBtnEl = this.pillEl.querySelector('#rs-slow-btn') as HTMLButtonElement;
     document.body.appendChild(this.pillEl);
 
+    this.refreshWeaponList();
     window.addEventListener('keydown', this.onKeyDown);
   }
 
@@ -298,7 +304,11 @@ export class RigStudio {
     el.id = 'rig-studio-pill';
     el.innerHTML = `
       <span class="rs-badge">RIG</span>
-      <select id="rs-joint-select" class="rs-select" title="Select Gun or Joint">${jointOptions}</select>
+      <div class="rs-group">
+        <select id="rs-weapon-select" class="rs-select rs-select-sm" title="Switch Weapon GLB"></select>
+        <button id="rs-refresh-btn" class="rs-btn" type="button" title="Rescan public/models/*.glb">↻</button>
+      </div>
+      <select id="rs-joint-select" class="rs-select" title="Select Rig, Gun, Muzzle, or Joint">${jointOptions}</select>
       <select id="rs-preset-select" class="rs-select rs-select-sm" title="Apply Hand Preset to Active Hand">
         <option value="">Hand…</option>
         <option value="open">Open</option>
@@ -315,7 +325,13 @@ export class RigStudio {
       <div class="rs-group">
         <button id="rs-undo-btn" class="rs-btn" type="button" title="Undo (Ctrl+Z)" disabled>↶</button>
         <button id="rs-redo-btn" class="rs-btn" type="button" title="Redo (Ctrl+Shift+Z)" disabled>↷</button>
-        <button id="rs-reset-btn" class="rs-btn" type="button" title="Reset Selected Joint (Backspace)">↺</button>
+        <button id="rs-reset-btn" class="rs-btn" type="button" title="Reset Selected (Backspace)">↺</button>
+      </div>
+      <div class="rs-group">
+        <button id="rs-fire-btn" class="rs-btn" type="button" title="Test Fire">Fire</button>
+        <button id="rs-reload-btn" class="rs-btn" type="button" title="Test Reload">Rel</button>
+        <button id="rs-melee-btn" class="rs-btn" type="button" title="Test Melee">Mel</button>
+        <button id="rs-slow-btn" class="rs-btn" type="button" title="Toggle 0.25x Slow-Mo">1×</button>
       </div>
       <button id="rs-view-btn" class="rs-btn" type="button">V: Split</button>
       <button id="rs-space-btn" class="rs-btn" type="button">Q: Local</button>
@@ -324,6 +340,15 @@ export class RigStudio {
       <button id="rs-exit-btn" class="rs-btn" type="button">F3</button>
     `;
 
+    el.querySelector('#rs-weapon-select')?.addEventListener('change', (e) => {
+      const id = (e.target as HTMLSelectElement).value;
+      if (id) {
+        this.pushUndoSnapshot();
+        this.viewmodel.switchWeapon(id, `/models/${id}.glb`);
+        this.attachTarget();
+      }
+    });
+    el.querySelector('#rs-refresh-btn')?.addEventListener('click', () => this.refreshWeaponList());
     el.querySelector('#rs-joint-select')?.addEventListener('change', (e) => {
       this.setTarget((e.target as HTMLSelectElement).value);
     });
@@ -343,12 +368,39 @@ export class RigStudio {
     el.querySelector('#rs-undo-btn')?.addEventListener('click', () => this.undo());
     el.querySelector('#rs-redo-btn')?.addEventListener('click', () => this.redo());
     el.querySelector('#rs-reset-btn')?.addEventListener('click', () => this.resetSelected());
+    el.querySelector('#rs-fire-btn')?.addEventListener('click', () => this.viewmodel.playFire());
+    el.querySelector('#rs-reload-btn')?.addEventListener('click', () => this.viewmodel.playReload());
+    el.querySelector('#rs-melee-btn')?.addEventListener('click', () => this.viewmodel.playMelee());
+    el.querySelector('#rs-slow-btn')?.addEventListener('click', () => {
+      this.viewmodel.slowMo = !this.viewmodel.slowMo;
+      this.slowMoBtnEl.textContent = this.viewmodel.slowMo ? '0.25×' : '1×';
+      this.slowMoBtnEl.classList.toggle('active', this.viewmodel.slowMo);
+    });
     el.querySelector('#rs-view-btn')?.addEventListener('click', () => this.cycleViewMode());
     el.querySelector('#rs-space-btn')?.addEventListener('click', () => this.toggleSpace());
     el.querySelector('#rs-save-btn')?.addEventListener('click', () => this.saveToDisk());
     el.querySelector('#rs-copy-btn')?.addEventListener('click', () => this.copyConfig());
     el.querySelector('#rs-exit-btn')?.addEventListener('click', () => this.setActive(false));
     return el;
+  }
+
+  private async refreshWeaponList(): Promise<void> {
+    const known = new Set<string>(this.viewmodel.getWeaponIds());
+    known.add(this.viewmodel.activeWeaponId);
+    try {
+      const res = await fetch('/__models');
+      if (res.ok) {
+        const json = (await res.json()) as { models?: Array<{ id: string }> };
+        for (const m of json.models ?? []) known.add(m.id);
+      }
+    } catch {
+      // Static build fallback: keep saved weapon profiles
+    }
+    const list = Array.from(known).sort();
+    this.weaponSelectEl.innerHTML = list
+      .map((id) => `<option value="${id}">${id}</option>`)
+      .join('');
+    this.weaponSelectEl.value = this.viewmodel.activeWeaponId;
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -382,6 +434,7 @@ export class RigStudio {
     else if (e.code === 'KeyV') this.cycleViewMode();
     else if (e.code === 'KeyQ') this.toggleSpace();
     else if (e.code === 'KeyZ') this.focusOrbitOnTarget();
+    else if (e.code === 'KeyM') this.setTarget('muzzle');
     else if (e.code === 'Digit0') this.setTarget('armsRoot');
     else if (e.code === 'Digit1') this.setTarget('gun');
     else if (e.code === 'Digit2') this.setTarget('R_arm_024');
@@ -474,12 +527,14 @@ export class RigStudio {
     this.gizmoHelper.visible = next;
     this.gridHelper.visible = next;
     this.playerHelperGroup.visible = next;
+    this.viewmodel.muzzleMarker.visible = next;
     this.pillEl.classList.toggle('active', next);
 
     if (next) {
       if (document.pointerLockElement) document.exitPointerLock?.();
       this.viewMode = 'split';
       this.viewmodel.config.visible = true;
+      this.refreshWeaponList();
       this.focusOrbitOnTarget();
       this.attachTarget();
       this.applyCameraProjection();
@@ -488,6 +543,9 @@ export class RigStudio {
     } else {
       this.gizmo.detach();
       this.orbit.enabled = false;
+      this.viewmodel.slowMo = false;
+      this.slowMoBtnEl.textContent = '1×';
+      this.slowMoBtnEl.classList.remove('active');
       this.orbitCamera.clearViewOffset();
       this.splitOverlayEl.classList.remove('active');
       this.viewmodel.syncWeaponFitFromRig();
@@ -501,8 +559,10 @@ export class RigStudio {
     const focusObj =
       this.targetId === 'armsRoot'
         ? this.viewmodel.modelAnchor
-        : (this.targetId === 'gun' ? this.viewmodel.rightHandSocket : this.viewmodel.getBone(this.targetId)) ??
-          this.viewmodel.weaponAnchor;
+        : this.targetId === 'muzzle'
+          ? this.viewmodel.muzzleAnchor
+          : (this.targetId === 'gun' ? this.viewmodel.rightHandSocket : this.viewmodel.getBone(this.targetId)) ??
+            this.viewmodel.weaponAnchor;
     focusObj.updateWorldMatrix(true, false);
     focusObj.getWorldPosition(this.tmpWorldPos);
     if (this.tmpWorldPos.lengthSq() > 0.0001) {
@@ -522,7 +582,7 @@ export class RigStudio {
   }
 
   private isTransformableTarget(): boolean {
-    return this.targetId === 'gun' || this.targetId === 'armsRoot';
+    return this.targetId === 'gun' || this.targetId === 'armsRoot' || this.targetId === 'muzzle';
   }
 
   public setTarget(target: string): void {
@@ -582,9 +642,11 @@ export class RigStudio {
     const obj =
       this.targetId === 'armsRoot'
         ? this.viewmodel.modelAnchor
-        : this.targetId === 'gun'
-          ? this.viewmodel.weaponAnchor
-          : this.viewmodel.getBone(this.targetId);
+        : this.targetId === 'muzzle'
+          ? this.viewmodel.muzzleAnchor
+          : this.targetId === 'gun'
+            ? this.viewmodel.weaponAnchor
+            : this.viewmodel.getBone(this.targetId);
     if (obj) {
       this.gizmo.setMode(this.gizmoMode);
       this.gizmo.attach(obj);
@@ -690,6 +752,7 @@ export class RigStudio {
       this.gizmoHelper.visible = true;
       this.gridHelper.visible = true;
       this.playerHelperGroup.visible = true;
+      this.viewmodel.muzzleMarker.visible = true;
       renderer.render(this.viewmodel.scene, this.orbitCamera);
 
       // --- Right Half: Clean 1st-Person Preview over the live world ---
@@ -710,11 +773,13 @@ export class RigStudio {
       this.gizmoHelper.visible = false;
       this.gridHelper.visible = false;
       this.playerHelperGroup.visible = false;
+      this.viewmodel.muzzleMarker.visible = false;
       renderer.render(this.viewmodel.scene, this.viewmodel.camera);
 
       this.gizmoHelper.visible = true;
       this.gridHelper.visible = true;
       this.playerHelperGroup.visible = true;
+      this.viewmodel.muzzleMarker.visible = true;
       worldCamera.aspect = prevWorldAspect;
       worldCamera.updateProjectionMatrix();
       this.viewmodel.camera.aspect = prevVmAspect;
@@ -729,6 +794,7 @@ export class RigStudio {
       this.gizmoHelper.visible = true;
       this.gridHelper.visible = true;
       this.playerHelperGroup.visible = true;
+      this.viewmodel.muzzleMarker.visible = true;
       renderer.render(this.viewmodel.scene, this.orbitCamera);
     } else {
       renderer.setViewport(0, 0, w, h);
@@ -739,6 +805,7 @@ export class RigStudio {
       this.gizmoHelper.visible = true;
       this.gridHelper.visible = false;
       this.playerHelperGroup.visible = false;
+      this.viewmodel.muzzleMarker.visible = false;
       renderer.render(this.viewmodel.scene, this.viewmodel.camera);
     }
 

@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
- * Dev-only middleware that lets Rig Studio (`F3`) save rig/gun/bone poses
- * straight to `src/player/savedRig.json` so changes persist across refreshes
- * and are picked up automatically by the next git commit.
+ * Dev-only middleware for Rig Studio (`F3`):
+ * - `POST /__rig-save` writes the full multi-weapon rig to `src/player/savedRig.json`
+ * - `GET /__models` lists all weapon `.glb` files dropped in `public/models/`
+ *   (excluding `fp_arms.glb`) so new weapons appear automatically with zero code edits.
  */
 function rigSavePlugin() {
   return {
@@ -22,6 +23,37 @@ function rigSavePlugin() {
         ) => void;
       };
     }) {
+      server.middlewares.use('/__models', (req, res, next) => {
+        if (req.method !== 'GET') {
+          next();
+          return;
+        }
+        try {
+          const modelsDir = path.resolve(process.cwd(), 'public/models');
+          const files = fs.existsSync(modelsDir)
+            ? fs
+                .readdirSync(modelsDir)
+                .filter((f) => f.toLowerCase().endsWith('.glb') && f.toLowerCase() !== 'fp_arms.glb')
+                .sort()
+            : [];
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(
+            JSON.stringify({
+              models: files.map((f) => ({
+                id: f.replace(/\.glb$/i, ''),
+                file: f,
+                path: `/models/${f}`,
+              })),
+            })
+          );
+        } catch (err) {
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ models: [], error: String(err) }));
+        }
+      });
+
       server.middlewares.use('/__rig-save', (req, res, next) => {
         if (req.method !== 'POST') {
           next();

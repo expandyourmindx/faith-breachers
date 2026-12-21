@@ -5,11 +5,43 @@ import { AtmospherePresetId } from '../world/types';
 import { PlayerMovementState } from '../ui/controls';
 import savedRig from './savedRig.json';
 
-export interface SavedRigData {
-  viewmodel: Omit<ViewmodelConfig, 'visible'>;
+export interface WeaponProfile {
+  model: string;
+  targetLength: number;
+  muzzle: [number, number, number];
   weaponFit: WeaponFitConfig;
   bones: Record<string, [number, number, number]>;
 }
+
+export interface SavedRigData {
+  activeWeapon: string;
+  viewmodel: Omit<ViewmodelConfig, 'visible'>;
+  weapons: Record<string, WeaponProfile>;
+}
+
+const initialActiveId = savedRig.activeWeapon || 'mannlicher_m1896';
+const initialWeaponProfiles = (savedRig.weapons ?? {}) as unknown as Record<string, WeaponProfile>;
+const initialProfile: WeaponProfile = initialWeaponProfiles[initialActiveId] ?? {
+  model: `/models/${initialActiveId}.glb`,
+  targetLength: 24,
+  muzzle: [0, 12, 0],
+  weaponFit: {
+    offsetX: 0,
+    offsetY: 0,
+    offsetZ: 0,
+    rotX: 0,
+    rotY: 0,
+    rotZ: 0,
+    scale: 1,
+    rArmPitch: 0,
+    rArmYaw: 0,
+    rArmRoll: 0,
+    rElbowPitch: 0,
+    rGripCurl: 0.5,
+    lArmDrop: 0.5,
+  },
+  bones: {},
+};
 
 export interface ViewmodelConfig {
   offsetX: number;
@@ -52,7 +84,7 @@ export const DEFAULT_VIEWMODEL_CONFIG: ViewmodelConfig = {
  * (updated automatically when you hit Save in Rig Studio `F3`).
  */
 export const DEFAULT_WEAPON_FIT: WeaponFitConfig = {
-  ...savedRig.weaponFit,
+  ...initialProfile.weaponFit,
 };
 
 type ActionType = 'none' | 'fire' | 'reload' | 'melee';
@@ -95,14 +127,21 @@ export class ViewmodelSystem {
   public loaded = false;
   public weaponLoaded = false;
   public studioMode = false;
+  public slowMo = false;
+  public activeWeaponId = initialActiveId;
 
   public readonly modelAnchor = new THREE.Group();
   private readonly animPivot = new THREE.Group();
   public readonly weaponAnchor = new THREE.Group();
+  public readonly muzzleAnchor = new THREE.Group();
+  public readonly muzzleMarker: THREE.Group;
+  private weaponMeshGroup: THREE.Group | null = null;
+  private readonly loader = new GLTFLoader();
+  private readonly weaponProfiles: Record<string, WeaponProfile> = structuredClone(initialWeaponProfiles);
   private readonly bones = new Map<string, THREE.Object3D>();
   private readonly restQuats = new Map<string, THREE.Quaternion>();
   private readonly savedBoneDeltas = new Map<string, [number, number, number]>(
-    Object.entries((savedRig.bones ?? {}) as unknown as Record<string, [number, number, number]>)
+    Object.entries(initialProfile.bones ?? {})
   );
 
   // Animated weapon sub-meshes & rest positions
@@ -163,7 +202,13 @@ export class ViewmodelSystem {
     this.scene.add(this.hemiLight, this.keyLight, this.rimLight);
     this.applyAtmosphere(atmosphere);
 
-    // Muzzle flash geometry placed at normalized barrel tip (updated once gun loads)
+    // Muzzle anchor (draggable in Rig Studio via `Muzzle Tip` / hotkey M)
+    this.muzzleAnchor.position.set(
+      initialProfile.muzzle[0],
+      initialProfile.muzzle[1],
+      initialProfile.muzzle[2]
+    );
+
     const flashGeo = new THREE.SphereGeometry(1.4, 8, 6);
     flashGeo.scale(0.85, 2.0, 0.85);
     const flashMat = new THREE.MeshBasicMaterial({
@@ -174,13 +219,22 @@ export class ViewmodelSystem {
       depthWrite: false,
     });
     this.muzzleFlashMesh = new THREE.Mesh(flashGeo, flashMat);
-    this.muzzleFlashMesh.position.set(0, 12.0, 0);
     this.muzzleFlashMesh.visible = false;
 
     this.muzzleLight = new THREE.PointLight(0xffa448, 0, 3.5);
-    this.muzzleLight.position.set(0, 12.5, 0);
 
-    this.weaponAnchor.add(this.muzzleFlashMesh, this.muzzleLight);
+    // Visible orange wireframe marker shown only in Rig Studio Orbit pane
+    this.muzzleMarker = new THREE.Group();
+    const mSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.95, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xff9a2e, wireframe: true, depthTest: false, transparent: true, opacity: 0.9 })
+    );
+    const mAxes = new THREE.AxesHelper(3.0);
+    this.muzzleMarker.add(mSphere, mAxes);
+    this.muzzleMarker.visible = false;
+
+    this.muzzleAnchor.add(this.muzzleFlashMesh, this.muzzleLight, this.muzzleMarker);
+    this.weaponAnchor.add(this.muzzleAnchor);
 
     this.root.add(this.animPivot);
     this.animPivot.add(this.modelAnchor);
@@ -232,7 +286,7 @@ export class ViewmodelSystem {
 
         this.loaded = true;
         this.applyPose();
-        this.loadPistol(loader);
+        this.loadWeapon(this.activeWeaponId, initialProfile.model, false);
       },
       undefined,
       (err) => {
@@ -241,9 +295,76 @@ export class ViewmodelSystem {
     );
   }
 
-  private loadPistol(loader: GLTFLoader): void {
-    loader.load(
-      '/models/mannlicher_m1896.glb',
+  public getWeaponIds(): string[] {
+    return Object.keys(this.weaponProfiles);
+  }
+
+  public switchWeapon(weaponId: string, modelPath?: string): void {
+    // Save current weapon edits into in-memory profile before switching
+    this.saveActiveIntoProfiles();
+
+    const nextPath = modelPath ?? this.weaponProfiles[weaponId]?.model ?? `/models/${weaponId}.glb`;
+    if (!this.weaponProfiles[weaponId]) {
+      this.weaponProfiles[weaponId] = {
+        model: nextPath,
+        targetLength: 24,
+        muzzle: [0, 12, 0],
+        weaponFit: {
+          offsetX: 0,
+          offsetY: 0,
+          offsetZ: 0,
+          rotX: 0,
+          rotY: 0,
+          rotZ: 0,
+          scale: 1,
+          rArmPitch: 0,
+          rArmYaw: 0,
+          rArmRoll: 0,
+          rElbowPitch: 0,
+          rGripCurl: 0.5,
+          lArmDrop: 0.5,
+        },
+        bones: {},
+      };
+    }
+
+    this.activeWeaponId = weaponId;
+    const profile = this.weaponProfiles[weaponId];
+
+    // Load profile's saved fit, muzzle, and bones
+    Object.assign(this.weaponFit, profile.weaponFit);
+    this.muzzleAnchor.position.set(profile.muzzle[0], profile.muzzle[1], profile.muzzle[2]);
+    this.savedBoneDeltas.clear();
+    for (const [name, bone] of this.bones.entries()) {
+      const rest = this.restQuats.get(name);
+      if (!rest) continue;
+      const d = profile.bones[name];
+      if (d) {
+        this.savedBoneDeltas.set(name, [...d] as [number, number, number]);
+        this.tmpEuler.set(d[0], d[1], d[2], 'YXZ');
+        this.tmpQuat.setFromEuler(this.tmpEuler);
+        bone.quaternion.copy(rest).multiply(this.tmpQuat);
+      } else {
+        bone.quaternion.copy(rest);
+      }
+    }
+
+    this.loadWeapon(weaponId, nextPath, !this.weaponProfiles[weaponId].muzzle);
+  }
+
+  private loadWeapon(weaponId: string, modelPath: string, autoPlaceMuzzle: boolean): void {
+    this.weaponLoaded = false;
+    this.shutterMesh = null;
+    this.triggerMesh = null;
+    this.magazineMesh = null;
+    if (this.weaponMeshGroup) {
+      this.weaponAnchor.remove(this.weaponMeshGroup);
+      this.weaponMeshGroup = null;
+    }
+
+    const profile = this.weaponProfiles[weaponId];
+    this.loader.load(
+      modelPath,
       (gltf) => {
         const gun = gltf.scene;
         gun.traverse((obj) => {
@@ -271,7 +392,7 @@ export class ViewmodelSystem {
         });
 
         // Auto-normalize any Sketchfab/FBX weapon scale so weaponFit.scale = 1.0
-        // always corresponds to a realistic ~24-unit pistol in fp_arms hand space.
+        // always corresponds to a consistent target length in fp_arms hand space.
         const normGroup = new THREE.Group();
         normGroup.add(gun);
         normGroup.updateMatrixWorld(true);
@@ -281,25 +402,28 @@ export class ViewmodelSystem {
         box.getSize(size);
         box.getCenter(center);
         const maxDim = Math.max(size.x, size.y, size.z, 1e-4);
-        const TARGET_LENGTH = 24.0;
-        const normScale = TARGET_LENGTH / maxDim;
+        const targetLen = profile?.targetLength ?? 24.0;
+        const normScale = targetLen / maxDim;
 
         gun.position.sub(center);
         normGroup.scale.setScalar(normScale);
         normGroup.updateMatrixWorld(true);
 
-        // Place muzzle flash at the true normalized front edge of the barrel
-        const normBox = new THREE.Box3().setFromObject(normGroup);
-        this.muzzleFlashMesh.position.set(0, normBox.max.y * 0.98, (normBox.max.z + normBox.min.z) * 0.25);
-        this.muzzleLight.position.copy(this.muzzleFlashMesh.position);
+        if (autoPlaceMuzzle) {
+          const normBox = new THREE.Box3().setFromObject(normGroup);
+          this.muzzleAnchor.position.set(0, normBox.max.y * 0.98, (normBox.max.z + normBox.min.z) * 0.25);
+        } else if (profile?.muzzle) {
+          this.muzzleAnchor.position.set(profile.muzzle[0], profile.muzzle[1], profile.muzzle[2]);
+        }
 
+        this.weaponMeshGroup = normGroup;
         this.weaponAnchor.add(normGroup);
         this.weaponLoaded = true;
         this.applyWeaponFit();
       },
       undefined,
       (err) => {
-        console.error('[ViewmodelSystem] Failed to load /models/mannlicher_m1896.glb:', err);
+        console.error(`[ViewmodelSystem] Failed to load ${modelPath}:`, err);
       }
     );
   }
@@ -336,13 +460,32 @@ export class ViewmodelSystem {
     }
   }
 
-  /** Export the complete rig state (arms framing, gun fit, and ALL modified bones). */
-  public exportFullRig(): SavedRigData {
+  private saveActiveIntoProfiles(): void {
     this.syncWeaponFitFromRig();
     this.commitLiveBones();
-    const c = this.config;
     const w = this.weaponFit;
+    const prev = this.weaponProfiles[this.activeWeaponId];
+    this.weaponProfiles[this.activeWeaponId] = {
+      model: prev?.model ?? `/models/${this.activeWeaponId}.glb`,
+      targetLength: prev?.targetLength ?? 24,
+      muzzle: [
+        Number(this.muzzleAnchor.position.x.toFixed(3)),
+        Number(this.muzzleAnchor.position.y.toFixed(3)),
+        Number(this.muzzleAnchor.position.z.toFixed(3)),
+      ],
+      weaponFit: Object.fromEntries(
+        Object.entries(w).map(([k, v]) => [k, Number((v as number).toFixed(4))])
+      ) as unknown as WeaponFitConfig,
+      bones: this.captureAllBoneDeltas(),
+    };
+  }
+
+  /** Export the complete multi-weapon rig state (arms framing + ALL weapon profiles). */
+  public exportFullRig(): SavedRigData {
+    this.saveActiveIntoProfiles();
+    const c = this.config;
     return {
+      activeWeapon: this.activeWeaponId,
       viewmodel: {
         offsetX: Number(c.offsetX.toFixed(4)),
         offsetY: Number(c.offsetY.toFixed(4)),
@@ -356,10 +499,7 @@ export class ViewmodelSystem {
         walkBob: Number(c.walkBob.toFixed(3)),
         lookSway: Number(c.lookSway.toFixed(3)),
       },
-      weaponFit: Object.fromEntries(
-        Object.entries(w).map(([k, v]) => [k, Number((v as number).toFixed(4))])
-      ) as unknown as WeaponFitConfig,
-      bones: this.captureAllBoneDeltas(),
+      weapons: structuredClone(this.weaponProfiles),
     };
   }
 
@@ -432,21 +572,25 @@ export class ViewmodelSystem {
     this.savedBoneDeltas.delete(name);
   }
 
-  /** Restore a full snapshot of arms framing + weaponAnchor + all bone quaternions (used by Undo/Redo). */
+  /** Restore a full snapshot of arms framing + active weapon transform/muzzle + all bones (Undo/Redo). */
   public applyRigSnapshot(data: SavedRigData): void {
     Object.assign(this.config, data.viewmodel);
     this.applyConfig();
 
-    Object.assign(this.weaponFit, data.weaponFit);
+    const profile = data.weapons[this.activeWeaponId];
+    if (!profile) return;
+
+    Object.assign(this.weaponFit, profile.weaponFit);
     this.weaponAnchor.position.set(this.weaponFit.offsetX, this.weaponFit.offsetY, this.weaponFit.offsetZ);
     this.weaponAnchor.rotation.set(this.weaponFit.rotX, this.weaponFit.rotY, this.weaponFit.rotZ, 'YXZ');
     this.weaponAnchor.scale.setScalar(this.weaponFit.scale);
+    this.muzzleAnchor.position.set(profile.muzzle[0], profile.muzzle[1], profile.muzzle[2]);
 
     this.savedBoneDeltas.clear();
     for (const [name, bone] of this.bones.entries()) {
       const rest = this.restQuats.get(name);
       if (!rest) continue;
-      const d = data.bones[name];
+      const d = profile.bones[name];
       if (d) {
         this.savedBoneDeltas.set(name, [...d] as [number, number, number]);
         this.tmpEuler.set(d[0], d[1], d[2], 'YXZ');
@@ -608,20 +752,14 @@ export class ViewmodelSystem {
   }
 
   public update(dt: number, movement: PlayerMovementState, worldCamera: THREE.PerspectiveCamera): void {
-    this.elapsed += dt;
+    const effDt = this.slowMo ? dt * 0.25 : dt;
+    this.elapsed += effDt;
     this.root.visible = this.config.visible;
     if (!this.config.visible) return;
 
-    // In Rig Studio mode (F3), freeze procedural sway/bob/pose so gizmos have full direct control
-    if (this.studioMode) {
-      this.animPivot.position.set(0, 0, 0);
-      this.animPivot.rotation.set(0, 0, 0);
-      return;
-    }
-
-    // --- 0. Muzzle Flash Decay ---
+    // --- 0. Muzzle Flash Decay (runs in both normal and Rig Studio modes!) ---
     if (this.muzzleFlashTimer > 0) {
-      this.muzzleFlashTimer -= dt;
+      this.muzzleFlashTimer -= effDt;
       if (this.muzzleFlashTimer <= 0) {
         this.muzzleFlashMesh.visible = false;
         this.muzzleLight.intensity = 0;
@@ -630,6 +768,16 @@ export class ViewmodelSystem {
         this.muzzleLight.intensity = 6.5 * k;
       }
     }
+
+    // In Rig Studio mode (F3), freeze idle/bob/sway so gizmos have full direct control,
+    // while still letting you preview Fire / Reload / Melee animations cleanly!
+    if (this.studioMode && this.action === 'none') {
+      this.animPivot.position.set(0, 0, 0);
+      this.animPivot.rotation.set(0, 0, 0);
+      return;
+    }
+
+    dt = effDt;
 
     // --- 1. Look Sway (weapon/arm inertia) ---
     const yaw = worldCamera.rotation.y;
