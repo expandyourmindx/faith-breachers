@@ -60,14 +60,14 @@ export class ChunkManager {
     this.assets = assets;
     this.waterMaterial = waterMaterial;
     this.terrainMaterial = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(1.4, 1.34, 1.28),
+      color: new THREE.Color(1.85, 1.75, 1.65),
       vertexColors: true,
       map: assets.textures.terrainAlbedo,
       normalMap: assets.textures.terrainNormal,
-      normalScale: new THREE.Vector2(1.15, 1.15),
+      normalScale: new THREE.Vector2(1.3, 1.3),
       roughnessMap: assets.textures.terrainRoughness,
       roughness: 1.0,
-      metalness: 0.04,
+      metalness: 0.05,
       flatShading: false,
     });
     this.installTerrainSplatShader(this.terrainMaterial, assets.textures);
@@ -133,13 +133,13 @@ export class ChunkManager {
         .replace(
           '#include <map_fragment>',
           `vec2 wp = vWorldPosSplat.xz;
-          vec3 cTundra = sampleAntiTile(uTexTundra, wp);
-          vec3 cBurned = sampleAntiTile(uTexBurned, wp);
-          vec3 cSpikes = sampleAntiTile(uTexSpikes, wp);
-          vec3 cTrench = sampleAntiTile(uTexTrenches, wp);
-          vec3 cPath   = sampleAntiTile(uTexPath, wp);
-          vec3 cCliff  = sampleAntiTile(uTexCliff, wp);
-          vec3 cSnow   = sampleAntiTile(uTexSnow, wp);
+          vec3 cTundra = sampleAntiTile(uTexTundra, wp) * vec3(1.38, 0.92, 0.85);
+          vec3 cBurned = sampleAntiTile(uTexBurned, wp) * vec3(0.76, 0.74, 0.72);
+          vec3 cSpikes = sampleAntiTile(uTexSpikes, wp) * vec3(0.88, 0.95, 1.10);
+          vec3 cTrench = sampleAntiTile(uTexTrenches, wp) * vec3(1.10, 0.90, 0.74);
+          vec3 cPath   = sampleAntiTile(uTexPath, wp) * vec3(1.48, 1.34, 1.16);
+          vec3 cCliff  = sampleAntiTile(uTexCliff, wp) * vec3(0.95, 0.98, 1.06);
+          vec3 cSnow   = sampleAntiTile(uTexSnow, wp) * vec3(1.22, 1.20, 1.24);
 
           vec4 bw = max(vBiome, vec4(0.0));
           float bSum = max(0.0001, bw.x + bw.y + bw.z + bw.w);
@@ -148,20 +148,20 @@ export class ChunkManager {
           vec3 splat = cTundra * bw.x + cBurned * bw.y + cSpikes * bw.z + cTrench * bw.w;
 
           // Rule 2: Wheel-rutted compacted dirt road
-          float pathMask = smoothstep(0.08, 0.62, vFeat.x);
-          splat = mix(splat, cPath * 1.15, pathMask * 0.85);
+          float pathMask = smoothstep(0.08, 0.58, vFeat.x);
+          splat = mix(splat, cPath, pathMask * 0.92);
 
           // Rule 3: Steep cliffs / trench walls / crater rims -> dark_rock
-          float slopeMask = 1.0 - smoothstep(0.62, 0.88, vWorldNormSplat.y);
-          splat = mix(splat, cCliff * 0.92, slopeMask * 0.85);
+          float slopeMask = 1.0 - smoothstep(0.68, 0.92, vWorldNormSplat.y);
+          splat = mix(splat, cCliff, slopeMask * 0.92);
 
-          // Rule 4: High-elevation dusty snowy dirt on ridges/plateaus
-          float snowMask = smoothstep(0.15, 0.92, vFeat.z) * (1.0 - slopeMask * 0.7) * (1.0 - pathMask * 0.65);
-          splat = mix(splat, cSnow * 0.88, snowMask * 0.42);
+          // Rule 4: Frosty ash/snowy dirt dusting on ridges & elevated mounds
+          float snowMask = smoothstep(0.12, 0.88, vFeat.z) * (1.0 - slopeMask * 0.75) * (1.0 - pathMask * 0.7);
+          splat = mix(splat, cSnow, snowMask * 0.68);
 
           // Rule 5: Wet creek beds / craters / trench bottoms darken albedo
           float wetMask = clamp(vFeat.y, 0.0, 1.0);
-          splat *= mix(1.0, 0.58, wetMask * 0.75);
+          splat *= mix(1.0, 0.52, wetMask * 0.82);
 
           diffuseColor.rgb *= splat;`
         )
@@ -171,7 +171,7 @@ export class ChunkManager {
           roughnessFactor = mix(roughnessFactor, 0.28, clamp(vFeat.y, 0.0, 1.0) * 0.78);`
         );
     };
-    mat.customProgramCacheKey = () => 'fb-terrain-splat-v1';
+    mat.customProgramCacheKey = () => 'fb-terrain-splat-v2';
     mat.needsUpdate = true;
   }
 
@@ -354,7 +354,7 @@ export class ChunkManager {
 
       const waterProx = Math.max(0, Math.min(1, 1.0 - (s.height - params.waterLevel) / 1.4));
       const wetness = Math.min(1, Math.max(waterProx * 0.9, s.riverFactor, s.trenchFactor * 0.72, s.craterFactor * 0.55));
-      const elevSnow = Math.max(0, Math.min(1, (s.height - (params.waterLevel + 7.5)) / 10.0));
+      const elevSnow = Math.max(0, Math.min(1, (s.height - (params.waterLevel + 3.2)) / 8.5));
       featAttr[i * 3] = s.riverFactor < 0.35 ? s.pathFactor : 0;
       featAttr[i * 3 + 1] = wetness;
       featAttr[i * 3 + 2] = elevSnow;
