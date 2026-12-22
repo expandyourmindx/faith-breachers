@@ -69,14 +69,17 @@ export class ObjectiveSystem {
     if (this.run.phase === 'extract') this.spawnBreach();
   }
 
-  /** Handles the interact key. */
-  public interact(playerPos: THREE.Vector3): void {
+  /** Handles the interact key. Returns true if it was used here. */
+  public interact(playerPos: THREE.Vector3): boolean {
     const d = this.distTo(this.altar.position, playerPos);
     if (this.run.phase === 'explore' && d <= this.cfg.altarInteractRadius) {
-      this.run.transition('holdout');
-    } else if (this.run.phase === 'relic_dropped' && this.relicTimer <= 0 && d <= this.cfg.relicInteractRadius) {
-      this.pickUpRelic();
+      return this.run.transition('holdout');
     }
+    if (this.run.phase === 'relic_dropped' && this.relicTimer <= 0 && d <= this.cfg.relicInteractRadius) {
+      this.pickUpRelic();
+      return true;
+    }
+    return false;
   }
 
   public pickUpRelic(): void {

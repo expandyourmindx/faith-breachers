@@ -21,7 +21,7 @@ import { ReliquarySystem } from './world/reliquary';
 import { OBELISK_SCATTER_MULT, updateSharedFogUniforms } from './world/sharedFog';
 import { SetDressingSystem } from './world/setDressing';
 import { ValleyMistSystem } from './world/valleyMist';
-import { BiomeId, GAS_START_RADIUS, PLAYABLE_RADIUS, WorldParams } from './world/types';
+import { BiomeId, GAS_START_RADIUS, WorldParams } from './world/types';
 import { DEFAULT_PLAYER_STATS, ExplorerControls } from './ui/controls';
 import { RenderOptSettings, WorldHud } from './ui/hud';
 import { RigStudio } from './player/rigStudio';
@@ -38,8 +38,16 @@ import savedWorldParamsRaw from './world/savedWorldParams.json';
 import savedMovementRaw from './player/savedMovement.json';
 import savedAudioRaw from './audio/savedAudio.json';
 import savedGameplayRaw from './game/savedGameplay.json';
-import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig } from './game/gameConfig';
+import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, scaleByLevel, xpToNext } from './game/gameConfig';
 import { ObjectiveSystem } from './game/objectives';
+import { GasZone } from './game/gasZone';
+import { Loadout } from './game/loadout';
+import { PoiCaptureSystem } from './game/poiCaptures';
+import { rollDraft } from './game/upgrades';
+import { WaveDirector } from './game/waveDirector';
+import { WEAPONS } from './game/weapons';
+import { UpgradeDraft } from './ui/upgradeDraft';
+import { WeaponCard } from './ui/weaponCard';
 import { RunState } from './game/runState';
 import {
   GameMode,
@@ -407,6 +415,10 @@ const setDressing = new SetDressingSystem(scene);
 const reliquary = new ReliquarySystem(scene, propAssets);
 chunkManager.setReliquaryExclusion((x, z) => reliquary.isInsideFootprint(x, z, 4, 10, 4));
 const objectives = new ObjectiveSystem(scene, propAssets, run, gameplay);
+const poiCaptures = new PoiCaptureSystem(scene, run, gameplay);
+const loadout = new Loadout(gameplay);
+const director = new WaveDirector(gameplay);
+const gasZone = new GasZone(gameplay, GAS_START_RADIUS);
 const RELIQUARY_FOG_COLOR = new THREE.Color('#08121f');
 const RELIQUARY_FOG_DENSITY = 0.0085;
 const outdoorFogColor = new THREE.Color('#1c0808');
@@ -438,11 +450,38 @@ const obeliskAudioPos = new THREE.Vector3();
 const shotDirTmp = new THREE.Vector3();
 
 // Player health, 0.5s hit i-frames, god mode, and quick respawn
-const PLAYER_MAX_HP = 100;
 const PLAYER_HIT_INVULN_SEC = 0.5;
-let playerHp = PLAYER_MAX_HP;
+let playerHp = gameplay.playerMaxHp;
 let playerInvulnTimer = 0;
 let godMode = false;
+
+// Trigger state: held for automatic guns, and a short buffer so quick clicks are never lost
+const CLICK_BUFFER_SEC = 0.12;
+let triggerHeld = false;
+let clickBuffer = 0;
+let pendingDrafts = 0;
+
+function playerMaxHp(): number {
+  return gameplay.playerMaxHp + loadout.bonusMaxHp;
+}
+
+/** The gas stops small on-kill heals, or a leech build could simply live in it. */
+function healPlayer(amount: number, onKill = false): void {
+  if (amount <= 0 || playerHp <= 0 || (onKill && gasZone.inside)) return;
+  playerHp = Math.min(playerMaxHp(), playerHp + amount);
+  hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
+}
+
+/** Pushes upgrade effects that live outside the Loadout into the systems that use them. */
+function applyLoadout(): void {
+  controls.speedMult = loadout.speedMult;
+  controls.bonusDashes = loadout.bonusDashes;
+}
+
+/** Shows the held gun's model. Also undoes a model picked for editing in Rig Studio. */
+function syncHeldWeapon(): void {
+  viewmodel.equip(loadout.weapon.def.id);
+}
 let pendingSpawnTimer = 0;
 let pendingSpawnAction: (() => void) | null = null;
 
@@ -466,42 +505,55 @@ function startRun(): void {
   hud.setCountdown(null);
   throneAngels.clear();
   ballistics.clearDecalsAndTracers();
-  playerHp = PLAYER_MAX_HP;
+  loadout.reset();
+  applyLoadout();
+  syncHeldWeapon();
+  director.reset();
+  pendingDrafts = 0;
+  triggerHeld = false;
+  playerHp = playerMaxHp();
   playerInvulnTimer = 0.5;
-  if (viewmodel.activeWeaponId !== gameplay.starterWeaponId) viewmodel.switchWeapon(gameplay.starterWeaponId);
   spawnPlayerWithObeliskSightline();
   run.transition('reliquary');
   // Seeded now (enemies stay frozen until the crossing) so the crossing frame itself allocates nothing
   if (gameplay.exploreEnemyPatrols) throneAngels.spawnWorldPatrols(sampler, params);
+  gasZone.reset(layout.obeliskPos.x, layout.obeliskPos.z);
   shadowDirty = true;
-  hud.setPlayerHealthDisplay(playerHp, PLAYER_MAX_HP, godMode);
+  hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
 }
 
 function setGodMode(on: boolean): void {
   godMode = on && isDevMode();
-  hud.setPlayerHealthDisplay(playerHp, PLAYER_MAX_HP, godMode);
+  hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
 }
 
-throneAngels.onPlayerHit = (damage) => {
+throneAngels.onPlayerHit = (rawDamage) => {
   if (!run.isLive || reliquary.inReliquary || playerInvulnTimer > 0 || params.flyMode || godMode) return;
-  playerHp = Math.max(0, playerHp - damage);
   playerInvulnTimer = PLAYER_HIT_INVULN_SEC;
   controls.kickCamera();
   hud.triggerDamageFlash(1.0);
-  hud.setPlayerHealthDisplay(playerHp, PLAYER_MAX_HP, godMode);
-  audioBus.emit('player:damage', {
-    amount: damage,
-    health: playerHp,
-    maxHealth: PLAYER_MAX_HP,
-    position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
-  });
+  damagePlayer(rawDamage * loadout.damageTakenMult);
+};
+
+/** Applies damage as given. Callers handle resistance, i-frames and hit feedback. */
+function damagePlayer(damage: number, silent = false): void {
+  playerHp = Math.max(0, playerHp - damage);
+  hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
+  if (!silent) {
+    audioBus.emit('player:damage', {
+      amount: damage,
+      health: playerHp,
+      maxHealth: playerMaxHp(),
+      position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+    });
+  }
   if (playerHp <= 0) {
     audioBus.emit('player:death', {
       position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
     });
     run.transition('dead');
   }
-};
+}
 const muzzleWorldTmp = new THREE.Vector3();
 
 // Render the first-person arms on top of the world with a depth clear so they never clip walls/terrain
@@ -621,6 +673,7 @@ applyAtmosphereConfig(atmosphereStudio.getConfig(params.atmosphere), true);
 const rigStudio = new RigStudio(viewmodel, renderer.domElement, window.innerWidth / window.innerHeight, (active) => {
   const hudEl = document.getElementById('hud');
   if (hudEl) hudEl.classList.toggle('dev-hidden', active);
+  if (!active) syncHeldWeapon();
 });
 
 // Interact, viewmodel actions, and Dev Mode test hotkeys (ignored inside inputs or Rig Studio)
@@ -630,9 +683,12 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
   if (isDevMode() && handleDevHotkey(e.code)) return;
 
   if (params.flyMode) return;
-  if (e.code === 'KeyE') objectives.interact(camera.position);
-  else if (e.code === 'KeyF') viewmodel.playMelee(camera);
-  else if (e.code === 'KeyR') viewmodel.playReload(camera);
+  if (e.code === 'KeyE') {
+    if (weaponCard.visible) swapWeapon();
+    else if (!objectives.interact(camera.position)) swapWeapon();
+  } else if (e.code === 'KeyF') {
+    if (loadout.reloadLeft === 0) viewmodel.playMelee(camera);
+  } else if (e.code === 'KeyR') reload();
 });
 
 /** Returns true if `code` was a dev hotkey. */
@@ -662,8 +718,8 @@ function handleDevHotkey(code: string): boolean {
     return true;
   }
   if (code === 'Digit4') {
-    playerHp = PLAYER_MAX_HP;
-    hud.setPlayerHealthDisplay(playerHp, PLAYER_MAX_HP, godMode);
+    playerHp = playerMaxHp();
+    hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
     return true;
   }
   if (code === 'Digit5') {
@@ -688,35 +744,73 @@ renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
       return;
     }
     if (params.flyMode) return;
-    controls.cancelSprint();
-    viewmodel.playFire(camera);
-    controls.kickCamera();
-    camera.getWorldDirection(shotDirTmp);
-    projectMuzzleToWorld(viewmodel.muzzleAnchor, viewmodel.camera, camera, muzzleWorldTmp);
-    const shotHit = ballistics.fireAndPlay(
-      viewmodel.activeWeaponId,
-      muzzleWorldTmp,
-      camera.position,
-      shotDirTmp,
-      chunkManager.collisions,
-      sampler,
-      params
-    );
-    // Enemies are dormant until the crossing: shots inside the reliquary must not wake or hit them
-    if (reliquary.inReliquary) return;
-    throneAngels.notifyPlayerShot(camera.position);
-    const enemyHit = throneAngels.raycastShot(
-      camera.position,
-      shotDirTmp,
-      shotHit.hit ? shotHit.distance : 300,
-      sampler,
-      params
-    );
-    if (enemyHit.hit && enemyHit.killed) {
-      run.addKill();
-    }
+    triggerHeld = true;
+    clickBuffer = CLICK_BUFFER_SEC;
   }
 });
+window.addEventListener('mouseup', (e: MouseEvent) => {
+  if (e.button === 0) triggerHeld = false;
+});
+
+function reload(): void {
+  if (loadout.startReload()) viewmodel.playReload(camera, loadout.stats.reload);
+}
+
+function swapWeapon(): void {
+  const next = poiCaptures.swap(loadout.weapon);
+  if (!next) return;
+  loadout.equip(next);
+  syncHeldWeapon();
+}
+
+/** Advances ammo, cooldown and reload, and fires while the trigger asks for it. */
+function updateWeapon(dt: number): void {
+  loadout.tick(dt);
+  clickBuffer = Math.max(0, clickBuffer - dt);
+  if (!isPlaying() || rigStudio.active || params.flyMode) return;
+  const wantsFire = clickBuffer > 0 || (triggerHeld && loadout.weapon.def.automatic);
+  if (wantsFire && loadout.tryFire()) {
+    clickBuffer = 0;
+    fireShot();
+  }
+  if (loadout.isEmpty) reload();
+}
+
+function fireShot(): void {
+  const recoil = gameplay[loadout.weapon.def.recoilKey];
+  controls.cancelSprint();
+  viewmodel.playFire(camera, 1 / loadout.stats.fireRate, recoil);
+  controls.kickCamera(0.022 * recoil, 0.008 * recoil);
+  camera.getWorldDirection(shotDirTmp);
+  projectMuzzleToWorld(viewmodel.muzzleAnchor, viewmodel.camera, camera, muzzleWorldTmp);
+  const shotHit = ballistics.fireAndPlay(
+    viewmodel.activeWeaponId,
+    muzzleWorldTmp,
+    camera.position,
+    shotDirTmp,
+    chunkManager.collisions,
+    sampler,
+    params
+  );
+  // Enemies are dormant until the crossing: shots inside the reliquary must not wake or hit them
+  if (reliquary.inReliquary) return;
+  throneAngels.notifyPlayerShot(camera.position);
+  const { kills } = throneAngels.shoot(
+    camera.position,
+    shotDirTmp,
+    shotHit.hit ? shotHit.distance : 300,
+    loadout.rollDamage(),
+    loadout.pierce,
+    gameplay.pierceFalloff,
+    sampler,
+    params
+  );
+  for (let i = 0; i < kills; i++) {
+    healPlayer(loadout.healPerKill, true);
+    run.addKill();
+    run.addXp(1, gameplay);
+  }
+}
 
 function spawnPlayerWithObeliskSightline(): void {
   const ob = layout.obeliskPos;
@@ -773,17 +867,21 @@ objectives.onLightning = () => {
   hud.triggerPortalFlash(0.85);
 };
 
-run.on('phase:change', ({ from, to }) => {
-  if (to === 'holdout') {
-    throneAngels.startSurge(camera.position, sampler, params, {
-      initialCount: gameplay.surgeInitialCount,
-      ratePerSec: gameplay.surgeSpawnRate,
-      maxAlive: gameplay.surgeMaxAlive,
-    });
-  } else if (from === 'holdout') {
-    throneAngels.stopSurge();
-  }
+function sendWave(count: number): void {
+  throneAngels.startWave(camera.position, sampler, params, count);
+}
+
+run.on('phase:change', ({ to }) => {
+  if (to !== 'holdout') return;
+  sendWave(Math.round(scaleByLevel(gameplay, run.level, gameplay.holdoutWaveMin, gameplay.holdoutWaveMax)));
 });
+run.on('breach:spawn', ({ x, z }) => gasZone.closeOnExit(x, z));
+run.on('player:levelup', () => {
+  healPlayer(gameplay.levelUpHeal);
+  pendingDrafts++;
+});
+poiCaptures.onWave = sendWave;
+poiCaptures.onCaptured = () => healPlayer(gameplay.poiHeal);
 
 spawnPlayerWithObeliskSightline();
 const hudRoot = document.createElement('div');
@@ -802,6 +900,7 @@ const hud = new WorldHud(hudRoot, params, {
       chunkManager.rebuildAll(camera.position, params);
       setDressing.rebuild(sampler, propAssets, params, chunkManager.collisions);
       objectives.rebuild(sampler, params, chunkManager.collisions);
+      poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
       valleyMist.populateBanks(sampler, params);
       resizeMistTarget();
       ballistics.clearDecalsAndTracers();
@@ -818,6 +917,7 @@ const hud = new WorldHud(hudRoot, params, {
     chunkManager.rebuildAll(camera.position, params);
     setDressing.rebuild(sampler, propAssets, params);
     objectives.rebuild(sampler, params, chunkManager.collisions);
+    poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
     valleyMist.populateBanks(sampler, params);
     resizeMistTarget();
     ballistics.clearDecalsAndTracers();
@@ -965,10 +1065,12 @@ const hud = new WorldHud(hudRoot, params, {
 }, viewmodel, renderOpts, throneAngels.config, controls.stats);
 
 throneAngels.onStatsChange = (alive, total, hordeState) => hud.setEnemyStatsDisplay(alive, total, hordeState);
-hud.setPlayerHealthDisplay(playerHp, PLAYER_MAX_HP, godMode);
+hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
 
 // --- Menu, pause, settings & mode flow ---
 const playerHud = new PlayerHud();
+const weaponCard = new WeaponCard();
+const draft = new UpgradeDraft();
 
 const devPanel = new DevPanel(gameplay, {
   onSave: () => savePanelConfig('/__gameplay-save', GAMEPLAY_STORAGE_KEY, 'savedGameplay.json', gameplay),
@@ -982,6 +1084,26 @@ const devPanel = new DevPanel(gameplay, {
     if (run.phase === 'holdout') run.transition('relic_dropped');
     if (run.phase === 'relic_dropped') objectives.pickUpRelic();
     else if (run.phase === 'extract') objectives.spawnBreach();
+  },
+  onSetLevel: (level) => {
+    while (run.isLive && run.level < Math.min(level, gameplay.maxLevel)) {
+      run.addXp(xpToNext(gameplay, run.level) - run.xp, gameplay);
+    }
+    devPanel.setOpen(false);
+  },
+  onOpenCrate: () => {
+    if (run.phase === 'reliquary') reliquary.exitReliquary();
+    const spot = run.isLive ? poiCaptures.openNearest(camera.position) : null;
+    if (!spot) return;
+    controls.resetMotion();
+    camera.position.set(spot.x + 3, spot.y + controls.stats.eyeHeight, spot.z + 3);
+    controls.lookAt(spot.x, spot.y + 2, spot.z);
+    shadowDirty = true;
+  },
+  onSkipGasStage: () => gasZone.skipStage(),
+  onChange: () => {
+    loadout.recompute();
+    applyLoadout();
   },
   getGodMode: () => godMode,
   setGodMode,
@@ -1008,7 +1130,26 @@ document.body.classList.add('in-menu');
 
 /** True while a run is live and no menu covers it. */
 function isPlaying(): boolean {
-  return run.isLive && menu.screen === 'none';
+  return run.isLive && menu.screen === 'none' && !draft.open;
+}
+
+/** Freezes the game and offers the next pending upgrade. */
+function openDraft(): void {
+  pendingDrafts--;
+  const options = rollDraft(gameplay, loadout.stacks);
+  if (options.length === 0) return;
+  draft.show(run.level - pendingDrafts, options, loadout.stacks, gameplay, (u) => {
+    loadout.addUpgrade(u.id);
+    applyLoadout();
+    if (u.id === 'maxHp') healPlayer(gameplay.upMaxHp);
+    if (pendingDrafts > 0) openDraft();
+    if (draft.open) return;
+    controls.setEnabled(true);
+    void lockPointer();
+  });
+  triggerHeld = false;
+  controls.setEnabled(false);
+  if (document.pointerLockElement) document.exitPointerLock();
 }
 
 /** Chrome refuses to re-lock for about a second after ESC, so keep trying briefly. */
@@ -1035,6 +1176,7 @@ async function enterFromMenu(): Promise<void> {
 }
 
 function openPause(): void {
+  triggerHeld = false;
   menu.show('pause');
   controls.setEnabled(false);
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1055,6 +1197,7 @@ function closeDevPanels(): void {
 
 function returnToMenu(): void {
   run.transition('menu');
+  gasZone.reset(layout.obeliskPos.x, layout.obeliskPos.z);
   closeDevPanels();
   controls.setEnabled(false);
   throneAngels.clear();
@@ -1068,6 +1211,8 @@ function returnToMenu(): void {
 }
 
 run.on('run:end', (summary) => {
+  pendingDrafts = 0;
+  triggerHeld = false;
   closeDevPanels();
   controls.setEnabled(false);
   document.body.classList.add('in-menu');
@@ -1134,6 +1279,9 @@ async function warmUpWorld(): Promise<void> {
   for (let i = 0; i < 80 && !(viewmodel.loaded && viewmodel.weaponLoaded); i++) {
     await new Promise((r) => window.setTimeout(r, 50));
   }
+  await viewmodel.preloadWeapons(WEAPONS.map((w) => w.id));
+  poiCaptures.addDisplays(scene, (id) => viewmodel.getWeaponModel(id));
+  if (reliquary.inReliquary) reliquary.syncWorldStencils();
   // Give the button's busy state a chance to paint before blocking
   await new Promise((r) => window.setTimeout(r, 40));
   renderWarmUpFrame();
@@ -1210,6 +1358,7 @@ chunkManager.update(camera.position, params);
 chunkManager.setPropCullingEnabled(renderOpts.cullSmallProps);
 setDressing.rebuild(sampler, propAssets, params);
 objectives.rebuild(sampler, params, chunkManager.collisions);
+poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
 valleyMist.populateBanks(sampler, params);
 if (reliquary.inReliquary) reliquary.syncWorldStencils();
 applySettings(settings.values, Object.keys(settings.values) as Array<keyof GameSettings>);
@@ -1281,13 +1430,30 @@ let lastGasInside = false;
 let lastGasEmitIntensity = 0;
 
 const playerHudFrame: PlayerHudFrame = {
-  hp: PLAYER_MAX_HP,
-  maxHp: PLAYER_MAX_HP,
-  xpToNext: gameplay.baseXpToNextLevel,
+  hp: playerMaxHp(),
+  maxHp: playerMaxHp(),
+  xpToNext: 0,
+  poiName: null,
+  poiProgress: 0,
+  poiInRing: false,
   prompt: null,
   targetDistance: 0,
   inZone: false,
 };
+
+/** Meters into the gas at which its haze and sound reach full strength. */
+const GAS_FADE_DISTANCE = 18;
+
+const gasGroundY = (x: number, z: number): number => Math.max(sampler.sample(x, z, params).height, params.waterLevel);
+
+function updateGas(dt: number): void {
+  if (!run.isLive || run.phase === 'reliquary') {
+    gasZone.update(0, 0, 0);
+    return;
+  }
+  const damage = gasZone.update(dt, camera.position.x, camera.position.z);
+  if (damage > 0 && !godMode && !params.flyMode) damagePlayer(damage, true);
+}
 
 const FIXED_DT = 1 / 60;
 let physicsAccum = 0;
@@ -1297,7 +1463,8 @@ function animate(now: number): void {
   const rawFrameMs = now - lastTime;
   const frameDt = Math.min(0.1, rawFrameMs / 1000);
   // Pause and end screens freeze the simulation; the main menu keeps its backdrop animating
-  const dt = menu.screen === 'pause' || menu.screen === 'end' ? 0 : frameDt;
+  const frozen = menu.screen === 'pause' || menu.screen === 'end' || draft.open;
+  const dt = frozen ? 0 : frameDt;
   lastTime = now;
   elapsed += dt;
 
@@ -1340,6 +1507,9 @@ function animate(now: number): void {
   reliquary.update(dt, elapsed, camera.position);
   run.tick(dt);
   objectives.update(dt, elapsed, camera.position);
+  poiCaptures.update(dt, elapsed, camera.position);
+  updateWeapon(dt);
+  if (pendingDrafts > 0 && isPlaying() && !devPanel.open && !rigStudio.active) openDraft();
   if (reliquary.inReliquary) {
     mistFadeAlpha = 0.0;
   } else if (mistFadeAlpha < 1.0) {
@@ -1442,6 +1612,13 @@ function animate(now: number): void {
   }
   hud.updateDamageFlash(frameDt);
   if (!reliquary.inReliquary && run.isLive) {
+    director.update(dt, run.level, run.phase === 'holdout', throneAngels.hunting);
+    throneAngels.hpMult = director.hpMult;
+    throneAngels.damageMult = director.damageMult;
+    throneAngels.spawnRate = director.spawnRate;
+    throneAngels.maxActive = director.maxActive;
+    throneAngels.leashDistance = gameplay.enemyLeashDistance;
+    // Base speed, not the upgraded one: enemies must not speed up with the player
     throneAngels.update(dt, camera.position, sampler, params, controls.stats.baseSpeed);
   }
   hud.setEnemyCpuDisplay(throneAngels.lastCpuMs, throneAngels.settledRingsCount);
@@ -1463,7 +1640,8 @@ function animate(now: number): void {
     spaceProbe.state
   );
   soundPanel.updateDebug(frameDt, spaceProbe.state);
-  gasBoundary.update(dt, elapsed);
+  updateGas(dt);
+  gasBoundary.update(dt, elapsed, gasZone.circle, gasGroundY);
   airships.update(dt, elapsed, camera.position);
   distantArtillery.update(dt, camera.position);
   setDressing.update(dt, elapsed);
@@ -1480,12 +1658,9 @@ function animate(now: number): void {
     reliquary.syncWorldStencils();
   }
 
-  const distFromCenter = Math.hypot(camera.position.x, camera.position.z);
-  const gasIntensity =
-    distFromCenter > GAS_START_RADIUS
-      ? (distFromCenter - GAS_START_RADIUS) / (PLAYABLE_RADIUS - GAS_START_RADIUS)
-      : 0;
-  const gasInside = gasIntensity > 0.05;
+  // Zero until the edge, then thickens with depth
+  const gasIntensity = Math.max(0, Math.min(1, 0.05 - gasZone.edgeDistance / GAS_FADE_DISTANCE));
+  const gasInside = gasZone.inside;
   if (gasInside !== lastGasInside || Math.abs(gasIntensity - lastGasEmitIntensity) > 0.05) {
     lastGasInside = gasInside;
     lastGasEmitIntensity = gasIntensity;
@@ -1515,12 +1690,21 @@ function animate(now: number): void {
   );
 
   playerHudFrame.hp = playerHp;
-  playerHudFrame.xpToNext = gameplay.baseXpToNextLevel;
-  playerHudFrame.prompt = objectives.prompt;
+  playerHudFrame.maxHp = playerMaxHp();
+  playerHudFrame.xpToNext = run.level >= gameplay.maxLevel ? 0 : xpToNext(gameplay, run.level);
+  const nearCrate = poiCaptures.nearCrate;
+  weaponCard.update(
+    isPlaying() ? nearCrate?.drop ?? null : null, nearCrate?.crate.weaponPos ?? null, camera, loadout, gameplay
+  );
+  playerHudFrame.prompt = weaponCard.visible ? null : objectives.prompt ?? (nearCrate ? 'Swap weapon' : null);
+  playerHudFrame.poiName = poiCaptures.activeSite?.name ?? null;
+  playerHudFrame.poiProgress = poiCaptures.activeSite?.progress ?? 0;
+  playerHudFrame.poiInRing = poiCaptures.inRing;
   playerHudFrame.targetDistance = objectives.targetDistance;
   playerHudFrame.inZone = objectives.inZone;
   playerHud.update(run, playerHudFrame);
-  playerHud.setGasStatus(gasInside ? 'Mustard gas perimeter' : null, gasInside);
+  playerHud.updateGas(gasZone, gameplay.gasWarnDistance, run.isLive && run.phase !== 'reliquary');
+  playerHud.updateWeapon(loadout);
 
   if (rigStudio.active) {
     rigStudio.render(renderer, scene, camera);

@@ -10,7 +10,6 @@ export type EnemyState = 'patrol' | 'alarm' | 'hunt' | 'attack' | 'recover';
 export interface ThroneAngelConfig {
   // Health & Combat
   maxHealth: number;
-  bulletDamage: number;
   damage: number; // Damage dealt to player on ram
   // Horde AI
   patrolSpeed: number;
@@ -22,8 +21,6 @@ export interface ThroneAngelConfig {
   huntMultMax: number; // Fastest wheel multiplier (default 1.25x)
   turnRate: number; // Max steering turn rate in rad/s (momentum / wide corners)
   spacing: number;
-  spawnRate: number; // Spawns/sec while horde is hunting (0 = off)
-  maxAlive: number;
   // Ring spin multipliers & blending
   spinIdle: number;
   spinHunt: number;
@@ -33,7 +30,6 @@ export interface ThroneAngelConfig {
 
 export const DEFAULT_THRONE_ANGEL_CONFIG: ThroneAngelConfig = {
   maxHealth: 25,
-  bulletDamage: 15,
   damage: 14,
   patrolSpeed: 2.2,
   noticeRange: 38,
@@ -44,8 +40,6 @@ export const DEFAULT_THRONE_ANGEL_CONFIG: ThroneAngelConfig = {
   huntMultMax: 1.25,
   turnRate: 2.1,
   spacing: 2.8,
-  spawnRate: 0.0,
-  maxAlive: 300,
   spinIdle: 0.65,
   spinHunt: 1.85,
   spinAttack: 3.1,
@@ -306,8 +300,6 @@ export class ThroneAngelSystem {
   private alarmWaveRadius = 0;
   private alarmStareTimer = 0;
   private spawnAccum = 0;
-  private surgeRate = 0;
-  private surgeCap = 0;
   private patrolAudioAccum = 0;
 
   // Reusable zero-GC spatial hash grid for O(N) separation checks at 300 enemies
@@ -337,6 +329,18 @@ export class ThroneAngelSystem {
   private pendingSpawn?: { center: THREE.Vector3; forward: THREE.Vector3; sampler: WorldSampler; params: WorldParams; count: number; forceHunt: boolean };
 
   public onStatsChange?: (alive: number, total: number, hordeState: string) => void;
+  /** Set every frame from the wave director. Health applies to new spawns only. */
+  public hpMult = 1;
+  public damageMult = 1;
+  public spawnRate = 0; // per second, while hunting
+  public maxActive = 0; // patrols don't count
+  public leashDistance = Infinity;
+  private readonly shotResult = { hits: 0, kills: 0 };
+
+  public get hunting(): boolean {
+    return this.hordeHunting;
+  }
+
   public onPlayerHit?: (damage: number, knockDirX: number, knockDirZ: number) => void;
 
   constructor(scene: THREE.Scene, config: Partial<ThroneAngelConfig> = {}) {
@@ -506,7 +510,7 @@ export class ThroneAngelSystem {
     this.alarmStareTimer = 0;
     this.spawnAccum = 0;
 
-    const safeCount = Math.min(count, MAX_ENEMIES, Math.max(1, Math.round(this.config.maxAlive)));
+    const safeCount = Math.min(count, MAX_ENEMIES);
     const startState: EnemyState = forceHunt ? 'hunt' : 'patrol';
     const startMult = forceHunt ? this.config.spinHunt : this.config.spinIdle;
 
@@ -554,11 +558,10 @@ export class ThroneAngelSystem {
     this.alarmStareTimer = 0;
 
     const centers = this.getPatrolCenters(sampler);
-    const maxCap = Math.min(MAX_ENEMIES, Math.max(1, Math.round(this.config.maxAlive)));
     let idx = 0;
-    for (let c = 0; c < centers.length && idx < maxCap; c++) {
+    for (let c = 0; c < centers.length && idx < MAX_ENEMIES; c++) {
       const ctr = centers[c];
-      const groupSize = Math.min(4, maxCap - idx);
+      const groupSize = Math.min(4, MAX_ENEMIES - idx);
       for (let g = 0; g < groupSize; g++) {
         const ang = (g / groupSize) * Math.PI * 2 + c * 0.7;
         const rad = ctr.radius + (g % 2) * 5;
@@ -604,7 +607,7 @@ export class ThroneAngelSystem {
       phase: phaseOffset,
       state,
       currentMult,
-      hp: this.config.maxHealth,
+      hp: this.config.maxHealth * this.hpMult,
       alive: true,
       hitFlashTimer: 0,
       patrolCenterX,
@@ -649,48 +652,35 @@ export class ThroneAngelSystem {
   }
 
   /**
-   * Holdout surge: puts the whole horde on the hunt, drops an opening wave, and adds
-   * `ratePerSec` to the normal hunt spawn rate until `stopSurge()`.
+   * Drops `count` hunters around the player and sends every enemy within the leash distance after them.
+   * Used by the Obelisk holdout and the POI rings. Far-off patrols stay at their posts.
    */
-  public startSurge(
-    playerPos: THREE.Vector3,
-    sampler: WorldSampler,
-    params: WorldParams,
-    opts: { initialCount: number; ratePerSec: number; maxAlive: number }
-  ): void {
+  public startWave(playerPos: THREE.Vector3, sampler: WorldSampler, params: WorldParams, count: number): void {
     this.alarmActive = false;
     this.hordeHunting = true;
-    this.surgeRate = opts.ratePerSec;
-    this.surgeCap = Math.min(MAX_ENEMIES, Math.round(opts.maxAlive));
-    let alive = 0;
     for (const e of this.enemies) {
-      if (!e.alive) continue;
-      alive++;
-      if (e.state === 'patrol' || e.state === 'alarm') {
-        e.state = 'hunt';
-        const dx = playerPos.x - e.x;
-        const dz = playerPos.z - e.z;
-        const dLen = Math.max(0.001, Math.hypot(dx, dz));
-        e.headingX = dx / dLen;
-        e.headingZ = dz / dLen;
-      }
+      if (!e.alive || e.state === 'hunt' || e.state === 'attack' || e.state === 'recover') continue;
+      if (Math.hypot(playerPos.x - e.x, playerPos.z - e.z) <= this.leashDistance) this.sendHunting(e, playerPos);
+      else e.state = 'patrol';
     }
-    const wave = Math.min(opts.initialCount, this.surgeCap - alive);
-    for (let i = 0; i < wave; i++) this.spawnHunter(playerPos, sampler, params);
+    for (let i = 0; i < count; i++) this.spawnHunter(playerPos, sampler, params);
     audioBus.emit('enemy:hunt_start', {
       position: { x: playerPos.x, y: playerPos.y, z: playerPos.z },
-      count: alive + Math.max(0, wave),
+      count,
     });
     this.notifyStats();
   }
 
-  public stopSurge(): void {
-    this.surgeRate = 0;
-    this.surgeCap = 0;
+  private sendHunting(e: EnemyInstance, playerPos: THREE.Vector3): void {
+    e.state = 'hunt';
+    const dx = playerPos.x - e.x;
+    const dz = playerPos.z - e.z;
+    const dLen = Math.max(0.001, Math.hypot(dx, dz));
+    e.headingX = dx / dLen;
+    e.headingZ = dz / dLen;
   }
 
   public clear(): void {
-    this.stopSurge();
     this.spawnAccum = 0;
     this.enemies = [];
     this.fallingRings = [];
@@ -719,8 +709,7 @@ export class ThroneAngelSystem {
   public applyMaxHealthToAlive(): void {
     for (const e of this.enemies) {
       if (e.alive) {
-        e.hp = Math.min(e.hp, this.config.maxHealth);
-        if (e.hp <= 0) e.hp = this.config.maxHealth;
+        e.hp = Math.min(e.hp, this.config.maxHealth * this.hpMult);
       }
     }
   }
@@ -758,53 +747,57 @@ export class ThroneAngelSystem {
     this.notifyStats();
   }
 
-  public raycastShot(
+  /**
+   * Damages the enemies along a shot, nearest first. Each one after the first needs a point of
+   * `pierce` and takes `falloff` times the damage of the one before. The result object is reused.
+   */
+  public shoot(
     origin: THREE.Vector3,
     direction: THREE.Vector3,
     maxDist: number,
+    damage: number,
+    pierce: number,
+    falloff: number,
     sampler: WorldSampler,
     params: WorldParams
-  ): { hit: boolean; killed: boolean; distance: number; point?: THREE.Vector3 } {
-    let bestT = maxDist;
-    let bestEnemy: EnemyInstance | null = null;
-
-    for (let i = 0; i < this.enemies.length; i++) {
-      const e = this.enemies[i];
-      if (!e.alive) continue;
-      this.tmpHitVec.set(e.x - origin.x, e.y - origin.y, e.z - origin.z);
-      const proj = this.tmpHitVec.dot(direction);
-      if (proj < 0 || proj > bestT) continue;
-      const distSq = this.tmpHitVec.lengthSq() - proj * proj;
-      if (distSq <= HIT_RADIUS * HIT_RADIUS) {
-        const thc = Math.sqrt(Math.max(0, HIT_RADIUS * HIT_RADIUS - distSq));
-        const t = proj - thc;
-        if (t > 0.05 && t < bestT) {
+  ): Readonly<{ hits: number; kills: number }> {
+    const result = this.shotResult;
+    result.hits = 0;
+    result.kills = 0;
+    let minT = 0.05;
+    for (let shot = 0; shot <= pierce; shot++) {
+      let bestT = maxDist;
+      let best: EnemyInstance | null = null;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
+        if (!e.alive) continue;
+        this.tmpHitVec.set(e.x - origin.x, e.y - origin.y, e.z - origin.z);
+        const proj = this.tmpHitVec.dot(direction);
+        if (proj < 0) continue;
+        const distSq = this.tmpHitVec.lengthSq() - proj * proj;
+        if (distSq > HIT_RADIUS * HIT_RADIUS) continue;
+        const t = proj - Math.sqrt(HIT_RADIUS * HIT_RADIUS - distSq);
+        if (t > minT && t < bestT) {
           bestT = t;
-          bestEnemy = e;
+          best = e;
         }
       }
+      if (!best) break;
+      minT = bestT;
+      result.hits++;
+      best.hp -= damage;
+      best.hitFlashTimer = 0.14;
+      damage *= falloff;
+      if (best.hp <= 0) {
+        best.alive = false;
+        result.kills++;
+        this.spawnDeathRings(best, sampler, params);
+        this.notifyStats();
+      } else if (!this.hordeHunting && !this.alarmActive) {
+        this.triggerAlarm(best, 'sight', bestT);
+      }
     }
-
-    if (!bestEnemy) return { hit: false, killed: false, distance: maxDist };
-
-    bestEnemy.hp -= this.config.bulletDamage;
-    bestEnemy.hitFlashTimer = 0.14;
-    let killed = false;
-    if (bestEnemy.hp <= 0) {
-      bestEnemy.alive = false;
-      killed = true;
-      this.spawnDeathRings(bestEnemy, sampler, params);
-      this.notifyStats();
-    } else if (!this.hordeHunting && !this.alarmActive) {
-      this.triggerAlarm(bestEnemy, 'sight', bestT);
-    }
-
-    return {
-      hit: true,
-      killed,
-      distance: bestT,
-      point: origin.clone().addScaledVector(direction, bestT),
-    };
+    return result;
   }
 
   private spawnDeathRings(e: EnemyInstance, sampler: WorldSampler, params: WorldParams): void {
@@ -846,7 +839,6 @@ export class ThroneAngelSystem {
 
     const tCpuStart = performance.now();
     const blendAlpha = 1 - Math.exp(-Math.max(0.1, this.config.transitionSpeed) * dt);
-    const maxCap = Math.min(MAX_ENEMIES, Math.max(1, Math.round(this.config.maxAlive)));
     const minM = Math.min(this.config.huntMultMin, this.config.huntMultMax);
     const maxM = Math.max(this.config.huntMultMin, this.config.huntMultMax);
     const baseHuntSpeed = playerWalkSpeed * this.config.huntSpeedMult;
@@ -855,30 +847,33 @@ export class ThroneAngelSystem {
     let patrolSumX = 0;
     let patrolSumZ = 0;
 
-    // 1. Continuous horde spawning when hunting, plus the holdout surge when active
-    const spawnRate = this.hordeHunting ? this.config.spawnRate + this.surgeRate : 0;
-    if (spawnRate > 0) {
-      const spawnCap = Math.max(maxCap, this.surgeCap);
-      let curAlive = 0;
-      for (const e of this.enemies) if (e.alive) curAlive++;
-      if (curAlive < spawnCap) {
-        this.spawnAccum += dt * spawnRate;
-        while (this.spawnAccum >= 1 && curAlive < spawnCap) {
+    // 1. Continuous spawning while hunting. The wave director sets the rate and cap from the player's level.
+    if (this.hordeHunting && this.spawnRate > 0) {
+      const spawnCap = Math.min(MAX_ENEMIES, this.maxActive);
+      let active = 0;
+      for (const e of this.enemies) if (e.alive && e.state !== 'patrol') active++;
+      if (active < spawnCap) {
+        this.spawnAccum += dt * this.spawnRate;
+        while (this.spawnAccum >= 1 && active < spawnCap) {
           this.spawnAccum -= 1;
           this.spawnHunter(playerPos, sampler, params);
-          curAlive++;
+          active++;
           this.notifyStats();
         }
       }
     }
 
-    // 2. Check patrol sighting
-    if (!this.hordeHunting && !this.alarmActive) {
+    // 2. Check patrol sighting. Once the hunt is on, patrols join it directly as the player reaches them
+    if (!this.alarmActive) {
       for (let i = 0; i < this.enemies.length; i++) {
         const e = this.enemies[i];
         if (!e.alive || e.state !== 'patrol') continue;
         const dist = Math.hypot(playerPos.x - e.x, playerPos.z - e.z);
         if (dist <= this.config.noticeRange) {
+          if (this.hordeHunting) {
+            this.sendHunting(e, playerPos);
+            continue;
+          }
           this.triggerAlarm(e, 'sight', dist);
           break;
         }
@@ -918,14 +913,10 @@ export class ThroneAngelSystem {
         this.alarmActive = false;
         this.hordeHunting = true;
         let count = 0;
+        // Only those the alarm reached: the rest of the map keeps guarding its POIs
         for (const e of this.enemies) {
-          if (!e.alive) continue;
-          e.state = 'hunt';
-          const dx = playerPos.x - e.x;
-          const dz = playerPos.z - e.z;
-          const dLen = Math.max(0.001, Math.hypot(dx, dz));
-          e.headingX = dx / dLen;
-          e.headingZ = dz / dLen;
+          if (!e.alive || e.state !== 'alarm') continue;
+          this.sendHunting(e, playerPos);
           count++;
         }
         audioBus.emit('enemy:hunt_start', {
@@ -956,6 +947,16 @@ export class ThroneAngelSystem {
     for (let i = 0; i < eCount; i++) {
       const e = this.enemies[i];
       if (!e.alive) continue;
+
+      // Left far behind: rejoin on the spawn ring, so outrunning the horde never empties the map
+      if (e.state === 'hunt' && Math.hypot(playerPos.x - e.x, playerPos.z - e.z) > this.leashDistance) {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = 62 + Math.random() * 18;
+        e.x = playerPos.x + Math.cos(ang) * dist;
+        e.z = playerPos.z + Math.sin(ang) * dist;
+        e.baseHover = Math.max(sampler.sample(e.x, e.z, params).height, params.waterLevel) + HOVER_HEIGHT;
+        this.sendHunting(e, playerPos);
+      }
 
       const toPX = playerPos.x - e.x;
       const toPZ = playerPos.z - e.z;
@@ -1060,7 +1061,7 @@ export class ThroneAngelSystem {
         // Ram collision with player
         if (!e.ramDidHit && distP <= RAM_HIT_RADIUS && Math.abs(playerPos.y - e.y) < 3.0) {
           e.ramDidHit = true;
-          this.onPlayerHit?.(this.config.damage, e.ramDirX, e.ramDirZ);
+          this.onPlayerHit?.(this.config.damage * this.damageMult, e.ramDirX, e.ramDirZ);
         }
 
         if (e.ramTimer <= 0) {

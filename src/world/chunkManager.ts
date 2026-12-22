@@ -248,6 +248,14 @@ export class ChunkManager {
     this.update(cameraPos, params);
   }
 
+  /** Root objects of every built POI. */
+  public get poiGroups(): THREE.Object3D[] {
+    return [
+      this.megaStatuesGroup, this.radarArrayGroup, this.battleLineGroup, this.crashedAirshipGroup,
+      this.bombedTempleGroup, this.hangingTreeGroup, this.trainDepotGroup,
+    ].filter((g): g is THREE.Group => g !== null);
+  }
+
   public clearAll(): void {
     for (const chunk of this.chunks.values()) {
       this.disposeChunk(chunk);

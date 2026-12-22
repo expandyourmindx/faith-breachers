@@ -699,12 +699,12 @@ body.in-menu #hud {
   margin-top: 6px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: rgba(217, 195, 67, 0.5);
+  color: #f0e08a;
   white-space: pre;
 }
 
 #ph-gas.warning {
-  color: #ecd64f;
+  color: #ffe85c;
   font-weight: 700;
 }
 
@@ -980,4 +980,209 @@ body.mode-dev #ph-vitals {
 
 .menu-end dd {
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- */
+/* Weapon readout, pickup card, upgrade draft, gas                    */
+/* ---------------------------------------------------------------- */
+#ph-weapon {
+  position: fixed;
+  right: 18px;
+  bottom: 92px;
+  text-align: right;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.9);
+}
+
+#ph-weapon-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#ph-ammo {
+  font-size: 30px;
+  line-height: 1.1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+#ph-ammo span + span {
+  margin-left: 6px;
+  font-size: 15px;
+  font-weight: 400;
+  color: #b9aea5;
+}
+
+#ph-ammo.low span:first-child {
+  color: #ff7a5c;
+}
+
+#gas-vignette.inside {
+  background: rgba(150, 134, 34, 0.42);
+}
+
+#weapon-card {
+  --up: #7fd88f;
+  --down: #ff8a72;
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 268px;
+  padding: 12px 14px;
+  font-size: 13px;
+  background: rgba(9, 9, 12, 0.9);
+  border: 1px solid var(--rarity);
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+#weapon-card[hidden] {
+  display: none;
+}
+
+#weapon-card header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--rarity);
+}
+
+#weapon-card header strong {
+  font-size: 17px;
+}
+
+#weapon-card p {
+  margin-top: 2px;
+  color: #b9aea5;
+}
+
+#weapon-card table {
+  width: 100%;
+  margin: 9px 0;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+#weapon-card thead td {
+  font-size: 11px;
+  color: #b9aea5;
+}
+
+#weapon-card th {
+  font-weight: 400;
+  text-align: left;
+}
+
+#weapon-card td {
+  padding: 2px 0;
+  text-align: right;
+}
+
+#weapon-card td:nth-child(3) {
+  width: 20px;
+  text-align: center;
+}
+
+#weapon-card td:last-child {
+  width: 56px;
+  color: #b9aea5;
+}
+
+#weapon-card tbody .up td:nth-child(-n + 3),
+#weapon-card .wc-total.up b {
+  color: var(--up);
+}
+
+#weapon-card tbody .down td:nth-child(-n + 3),
+#weapon-card .wc-total.down b {
+  color: var(--down);
+}
+
+.wc-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.wc-total b {
+  font-size: 16px;
+}
+
+#draft {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: 20px;
+  overflow-y: auto;
+  color: #e9e3da;
+  background: rgba(4, 5, 8, 0.66);
+}
+
+#draft[hidden] {
+  display: none;
+}
+
+#draft h2 {
+  font-family: 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  font-size: 40px;
+  font-weight: 400;
+}
+
+.draft-cards {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+}
+
+.draft-cards button {
+  --kind: #ff9a6b;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: 230px;
+  min-height: 190px;
+  padding: 18px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: #0d0e12;
+  border: 1px solid rgba(233, 227, 218, 0.2);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.draft-cards button.survival {
+  --kind: #8fdcf2;
+}
+
+.draft-cards button:hover,
+.draft-cards button:focus-visible {
+  background: #181a21;
+  border-color: var(--kind);
+  outline: none;
+}
+
+.draft-cards strong {
+  font-size: 18px;
+  color: var(--kind);
+}
+
+.draft-effect {
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.draft-count {
+  margin-top: auto;
+  font-size: 12px;
+  color: #a79d95;
 }

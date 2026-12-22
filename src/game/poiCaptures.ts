@@ -1,0 +1,274 @@
+import * as THREE from 'three';
+import { WorldSampler } from '../world/biomes';
+import { CollisionWorld } from '../world/collision';
+import { PoiCrate } from '../world/poiCrate';
+import { patchMaterialWithSharedFog } from '../world/sharedFog';
+import { WorldParams } from '../world/types';
+import { GameplayConfig, scaleByLevel } from './gameConfig';
+import { RunState } from './runState';
+import { rollWeapon, WEAPONS, WeaponDrop } from './weapons';
+
+const MAX_SITES = 6;
+/** How much of the crate's surroundings must be clear, best first. */
+const CLEARANCE_PASSES = [6, 4.5, 3, 2.2];
+/** Meters the ground may rise or fall across the crate. */
+const MAX_TILT = 0.7;
+/** Points around the crate that must have open sky, up to this many meters. */
+const SKY_PROBES = [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2]];
+const SKY_HEIGHT = 80;
+/** Hovering guns are shown at this length, so a pistol reads as clearly as a long gun. */
+const DISPLAY_LENGTH = 2.3;
+/** Only one gun of each kind is ever drawn: on the nearest crate holding it, inside this range. */
+const DISPLAY_RANGE = 90;
+
+interface Site {
+  crate: PoiCrate;
+  name: string;
+  active: boolean;
+  progress: number;
+  waveSent: boolean;
+  drop: WeaponDrop | null;
+}
+
+/** POI capture rings, weapon crates and the guns inside them. */
+export class PoiCaptureSystem {
+  /** The crate in reach, if it holds a gun. */
+  public nearCrate: Site | null = null;
+  /** The ring the player is standing in or that is draining, for the HUD bar. */
+  public activeSite: Site | null = null;
+  public inRing = false;
+  public onWave?: (count: number) => void;
+  public onCaptured?: (drop: WeaponDrop) => void;
+
+  private readonly sites: Site[] = [];
+  private readonly displays = new Map<string, THREE.Group>();
+  private readonly run: RunState;
+  private readonly cfg: GameplayConfig;
+
+  constructor(scene: THREE.Scene, run: RunState, cfg: GameplayConfig) {
+    this.run = run;
+    this.cfg = cfg;
+    for (let i = 0; i < MAX_SITES; i++) {
+      const crate = new PoiCrate();
+      scene.add(crate.group);
+      this.sites.push({ crate, name: '', active: false, progress: 0, waveSent: false, drop: null });
+    }
+    run.on('phase:change', ({ to }) => {
+      if (to === 'reliquary') this.reset();
+    });
+  }
+
+  /** Adds the floating copies of the weapon models. Call before the warm-up frame. */
+  public addDisplays(scene: THREE.Scene, getModel: (id: string) => THREE.Group | null): void {
+    for (const def of WEAPONS) {
+      const source = getModel(def.id);
+      if (!source || this.displays.has(def.id)) continue;
+      const model = source.clone(true);
+      model.visible = true;
+      model.position.set(0, 0, 0);
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      const holder = new THREE.Group();
+      holder.name = `WeaponDisplay_${def.id}`;
+      model.scale.multiplyScalar(DISPLAY_LENGTH / Math.max(size.x, size.y, size.z));
+      // Own materials: sharing them with the arms pass would make three.js re-resolve programs every frame
+      const mats = new Map<THREE.Material, THREE.Material>();
+      model.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const src = mesh.material as THREE.MeshStandardMaterial;
+        let mat = mats.get(src) as THREE.MeshStandardMaterial | undefined;
+        if (!mat) {
+          mat = src.clone();
+          // Lifts the gun out of the dusk without adding a light
+          mat.emissive.set('#ffffff');
+          mat.emissiveMap = mat.map;
+          mat.emissiveIntensity = 0.35;
+          patchMaterialWithSharedFog(mat);
+          mats.set(src, mat);
+        }
+        mesh.material = mat;
+      });
+      holder.add(model);
+      holder.visible = false;
+      scene.add(holder);
+      this.displays.set(def.id, holder);
+    }
+  }
+
+  private reset(): void {
+    this.nearCrate = null;
+    this.activeSite = null;
+    this.inRing = false;
+    for (const s of this.sites) {
+      s.progress = 0;
+      s.waveSent = false;
+      s.drop = null;
+      s.crate.close();
+    }
+    for (const d of this.displays.values()) d.visible = false;
+  }
+
+  /** Call after every terrain rebuild: rebuilding clears `collisions`, so the crates must re-register. */
+  public rebuild(
+    sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld, poiGroups: THREE.Object3D[]
+  ): void {
+    for (const g of poiGroups) g.updateMatrixWorld(true);
+    // Every POI except the Mega Statues, where the run starts
+    const pois = [
+      { name: 'Radar Array', poi: sampler.radarArray, search: 40 },
+      { name: 'Battle Line', poi: sampler.battleLine, search: 58 },
+      { name: 'Crashed Airship', poi: sampler.crashedAirship, search: 50 },
+      { name: 'Bombed Temple', poi: sampler.bombedTemple, search: 36 },
+      { name: 'Hanging Tree', poi: sampler.hangingTree, search: 36 },
+      { name: 'Train Depot', poi: sampler.trainDepot, search: 42 },
+    ];
+    this.sites.forEach((site, i) => {
+      const entry = pois[i];
+      site.active = Boolean(entry?.poi);
+      site.crate.group.visible = site.active;
+      if (!entry?.poi) return;
+      site.name = entry.name;
+      const c = entry.poi.center;
+      const spot = this.findSpot(c.x, c.z, entry.search, sampler, params, collisions, poiGroups);
+      site.crate.place(spot.x, spot.y, spot.z, Math.atan2(c.x - spot.x, c.z - spot.z) + Math.PI);
+      collisions.addCircle(spot.x, spot.z, PoiCrate.COLLIDER_RADIUS, spot.y + PoiCrate.COLLIDER_HEIGHT);
+    });
+  }
+
+  /** Spirals out from the POI center to the first open, level, dry spot with clear sky above it. */
+  private findSpot(
+    cx: number, cz: number, maxR: number, sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld,
+    poiGroups: THREE.Object3D[]
+  ): { x: number; y: number; z: number } {
+    const heightAt = (x: number, z: number): number => sampler.sample(x, z, params).height;
+    // Not everything solid has a collider (the airship's hull, for one), so look down through the real meshes too
+    const ray = new THREE.Raycaster();
+    const down = new THREE.Vector3(0, -1, 0);
+    const from = new THREE.Vector3();
+    const covered = (x: number, y: number, z: number): boolean =>
+      SKY_PROBES.some(([ox, oz]) => {
+        ray.set(from.set(x + ox, y + SKY_HEIGHT, z + oz), down);
+        ray.far = SKY_HEIGHT - MAX_TILT;
+        return ray.intersectObjects(poiGroups, true).length > 0;
+      });
+    // Start on the side facing the Obelisk, the way the player is headed
+    const ob = sampler.layout?.obeliskPos ?? { x: 0, z: 0 };
+    const facing = Math.atan2(ob.z - cz, ob.x - cx);
+    for (const clear of CLEARANCE_PASSES) {
+      for (let r = 0; r <= maxR; r += 2) {
+        const n = Math.max(1, Math.round((r * Math.PI * 2) / 3));
+        for (let k = 0; k < n; k++) {
+          const a = facing + (k / n) * Math.PI * 2;
+          const x = cx + Math.cos(a) * r;
+          const z = cz + Math.sin(a) * r;
+          if (!collisions.isAreaClear(x, z, clear)) continue;
+          const y = heightAt(x, z);
+          if (y < params.waterLevel + 0.4) continue;
+          let lo = y;
+          let hi = y;
+          for (const [ox, oz] of [[1.8, 0], [-1.8, 0], [0, 1.8], [0, -1.8]]) {
+            const h = heightAt(x + ox, z + oz);
+            lo = Math.min(lo, h);
+            hi = Math.max(hi, h);
+          }
+          if (hi - lo <= MAX_TILT && !covered(x, hi, z)) return { x, y: lo, z };
+        }
+      }
+    }
+    return { x: cx, y: Math.max(heightAt(cx, cz), params.waterLevel), z: cz };
+  }
+
+  /** Swaps the gun in the crate for the one passed in. Returns the new gun, or null if none is in reach. */
+  public swap(held: WeaponDrop): WeaponDrop | null {
+    const site = this.nearCrate;
+    if (!site?.drop) return null;
+    const taken = site.drop;
+    site.drop = held;
+    site.crate.setColor(held.rarity.color);
+    return taken;
+  }
+
+  /** Dev Mode: opens the closest closed crate and returns where it is. */
+  public openNearest(p: THREE.Vector3): THREE.Vector3 | null {
+    let best: Site | null = null;
+    let bestD = Infinity;
+    for (const s of this.sites) {
+      if (!s.active || s.drop) continue;
+      const d = Math.hypot(s.crate.position.x - p.x, s.crate.position.z - p.z);
+      if (d < bestD) {
+        bestD = d;
+        best = s;
+      }
+    }
+    if (best) this.capture(best);
+    return best ? best.crate.position : null;
+  }
+
+  private capture(site: Site): void {
+    site.progress = 1;
+    site.drop = rollWeapon(this.cfg);
+    site.crate.openWith(site.drop.rarity.color);
+    this.run.emit('poi:captured', { name: site.name });
+    this.onCaptured?.(site.drop);
+  }
+
+  public update(dt: number, elapsed: number, p: THREE.Vector3): void {
+    const { cfg, run } = this;
+    const outdoors = run.isLive && run.phase !== 'reliquary';
+    this.nearCrate = null;
+    this.activeSite = null;
+    this.inRing = false;
+    let nearD = cfg.crateInteractRadius;
+
+    for (const s of this.sites) {
+      if (!s.active) continue;
+      const d = Math.hypot(s.crate.position.x - p.x, s.crate.position.z - p.z);
+      const inside = outdoors && d <= cfg.poiRingRadius;
+      // The Obelisk holdout is its own fight; no ring nearby should distract from it
+      if (!s.drop && outdoors && run.phase !== 'holdout') {
+        if (inside && !s.waveSent) {
+          s.waveSent = true;
+          this.onWave?.(Math.round(scaleByLevel(cfg, run.level, cfg.poiWaveMin, cfg.poiWaveMax)));
+        }
+        const rate = inside ? 1 : -cfg.poiDecayMultiplier;
+        s.progress = Math.max(0, Math.min(1, s.progress + (dt * rate) / cfg.poiCaptureDuration));
+        if (inside || (s.progress > 0 && d < cfg.poiRingRadius * 3)) {
+          this.activeSite = s;
+          this.inRing = inside;
+        }
+        if (s.progress >= 1) {
+          this.capture(s);
+          this.activeSite = null;
+        }
+      }
+      if (s.drop && outdoors && d <= nearD) {
+        nearD = d;
+        this.nearCrate = s;
+      }
+      s.crate.update(dt, elapsed, cfg.poiRingRadius, s.progress, inside);
+    }
+    this.updateDisplays(elapsed, p);
+  }
+
+  private updateDisplays(elapsed: number, p: THREE.Vector3): void {
+    for (const [id, holder] of this.displays) {
+      let best: Site | null = null;
+      let bestD = DISPLAY_RANGE;
+      for (const s of this.sites) {
+        if (!s.active || s.drop?.def.id !== id) continue;
+        const d = Math.hypot(s.crate.position.x - p.x, s.crate.position.z - p.z);
+        if (d < bestD) {
+          bestD = d;
+          best = s;
+        }
+      }
+      holder.visible = best !== null;
+      if (!best) continue;
+      holder.position.copy(best.crate.weaponPos);
+      holder.position.y += Math.sin(elapsed * 1.6) * 0.1;
+      holder.rotation.y = elapsed * 0.7;
+    }
+  }
+}

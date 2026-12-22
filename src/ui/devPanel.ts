@@ -6,6 +6,11 @@ export interface DevPanelCallbacks {
   onSkipToHoldout: () => void;
   onInstantCapture: () => void;
   onRespawnBreach: () => void;
+  onSetLevel: (level: number) => void;
+  onOpenCrate: () => void;
+  onSkipGasStage: () => void;
+  /** Any tuning value changed. */
+  onChange: () => void;
   getGodMode: () => boolean;
   setGodMode: (on: boolean) => void;
 }
@@ -26,6 +31,11 @@ export class DevPanel {
     tests.add({ fn: cb.onSkipToHoldout }, 'fn').name('Skip to holdout');
     tests.add({ fn: cb.onInstantCapture }, 'fn').name('Instant 100% capture');
     tests.add({ fn: cb.onRespawnBreach }, 'fn').name('Respawn exit breach');
+    const level = { level: 2 };
+    tests.add(level, 'level', 2, config.maxLevel, 1).name('Target level');
+    tests.add({ fn: () => cb.onSetLevel(level.level) }, 'fn').name('Level up to target');
+    tests.add({ fn: cb.onOpenCrate }, 'fn').name('Open nearest crate');
+    tests.add({ fn: cb.onSkipGasStage }, 'fn').name('Skip gas stage');
     this.cheats = { godMode: cb.getGodMode() };
     tests.add(this.cheats, 'godMode').name('God mode').onChange((on: boolean) => cb.setGodMode(on));
 
@@ -36,7 +46,7 @@ export class DevPanel {
         folder = this.gui.addFolder(s.folder);
         folders.set(s.folder, folder);
       }
-      folder.add(config, s.key, s.min, s.max, s.step).name(s.label);
+      folder.add(config, s.key, s.min, s.max, s.step).name(s.label).onChange(cb.onChange);
     }
     folders.get('Run')?.add(config, 'exploreEnemyPatrols').name('POI patrols');
 
@@ -46,12 +56,14 @@ export class DevPanel {
         {
           fn: () => {
             Object.assign(config, DEFAULT_GAMEPLAY_CONFIG);
+            cb.onChange();
             this.refresh();
           },
         },
         'fn'
       )
       .name('Reset to defaults');
+    for (const f of folders.values()) f.close();
     this.gui.hide();
   }
 

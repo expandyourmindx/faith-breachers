@@ -1,3 +1,5 @@
+import { GasZone } from '../game/gasZone';
+import { Loadout } from '../game/loadout';
 import { RunState } from '../game/runState';
 
 const OBJECTIVE_TEXT: Record<RunState['phase'], string> = {
@@ -14,7 +16,12 @@ const OBJECTIVE_TEXT: Record<RunState['phase'], string> = {
 export interface PlayerHudFrame {
   hp: number;
   maxHp: number;
+  /** 0 at the level cap. */
   xpToNext: number;
+  /** POI ring in progress, or null. */
+  poiName: string | null;
+  poiProgress: number;
+  poiInRing: boolean;
   prompt: string | null;
   targetDistance: number;
   inZone: boolean;
@@ -41,12 +48,15 @@ export class PlayerHud {
         <div class="ph-track ph-hp"><i data-el="hpFill"></i></div>
         <div class="ph-line"><span data-el="level"></span><span data-el="xp"></span></div>
         <div class="ph-track ph-xp"><i data-el="xpFill"></i></div>
+      </div>
+      <div id="ph-weapon">
+        <div data-el="weaponName" id="ph-weapon-name"></div>
+        <div data-el="ammo" id="ph-ammo"><span data-el="ammoNow"></span><span data-el="ammoMax"></span></div>
       </div>`;
     document.getElementById('hud')!.appendChild(root);
     root.querySelectorAll<HTMLElement>('[data-el]').forEach((el) => {
       this.els[el.dataset.el!] = el;
     });
-    this.setGasStatus(null);
   }
 
   private changed(key: string, value: string | number | boolean): boolean {
@@ -55,10 +65,41 @@ export class PlayerHud {
     return true;
   }
 
-  /** Slot for the upcoming gas wall timer / warning. `null` shows the idle placeholder. */
-  public setGasStatus(text: string | null, warning = false): void {
-    if (this.changed('gas', text ?? '')) this.els.gas.textContent = text ?? 'Gas  --:--';
-    if (this.changed('gasWarn', warning)) this.els.gas.classList.toggle('warning', warning);
+  /** Gas countdown, then the distance to its edge. */
+  public updateGas(gas: GasZone, warnDistance: number, live: boolean): void {
+    const warn = live && (gas.inside || gas.edgeDistance <= warnDistance);
+    // One number carries everything that is displayed, so text is only built when it changes
+    const value = gas.stage === 'grace' && !warn ? Math.ceil(gas.countdown) : Math.round(gas.edgeDistance);
+    const stage = !live ? 'off' : gas.inside ? 'inside' : gas.stage === 'grace' && warn ? 'edge' : gas.stage;
+    const stageChanged = this.changed('gasStage', stage);
+    if (this.changed('gasValue', value) || stageChanged) {
+      const text: Record<typeof stage, string> = {
+        off: '',
+        inside: 'In the gas. Get out!',
+        edge: `Gas ${value} m`,
+        grace: `Gas closes in ${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`,
+        closing: `Gas closing, ${value} m`,
+        hold: `Gas holding, ${value} m`,
+        exit: `Gas closing on the exit, ${value} m`,
+      };
+      this.els.gas.textContent = text[stage];
+    }
+    if (this.changed('gasWarn', warn)) this.els.gas.classList.toggle('warning', warn);
+  }
+
+  public updateWeapon(gun: Loadout): void {
+    const e = this.els;
+    if (this.changed('gunVersion', gun.version)) {
+      const { def, rarity } = gun.weapon;
+      e.weaponName.textContent = `${rarity.name} ${def.name}`;
+      e.weaponName.style.color = rarity.color;
+      e.ammoMax.textContent = `/ ${gun.stats.magazine}`;
+    }
+    const reloading = gun.reloadLeft > 0;
+    if (this.changed('ammo', reloading ? -1 : gun.ammo)) {
+      e.ammoNow.textContent = reloading ? 'Reloading' : String(gun.ammo);
+      e.ammo.classList.toggle('low', reloading || gun.ammo <= gun.stats.magazine * 0.25);
+    }
   }
 
   public update(run: RunState, f: PlayerHudFrame): void {
@@ -72,18 +113,21 @@ export class PlayerHud {
     const meters = f.targetDistance > 0 && !f.inZone && !holdout ? Math.round(f.targetDistance) : -1;
     if (this.changed('distance', meters)) e.distance.textContent = meters < 0 ? '' : `${meters} m`;
 
-    const barOn = holdout || extracting;
+    const poi = !holdout && !extracting && f.poiName !== null;
+    const barOn = holdout || extracting || poi;
+    const barInside = poi ? f.poiInRing : f.inZone;
     if (this.changed('barOn', barOn)) {
       e.bar.classList.toggle('on', barOn);
       e.barLabel.classList.toggle('on', barOn);
     }
     if (barOn) {
-      const p = Math.round((holdout ? run.captureProgress : run.extractProgress) * 1000);
+      const p = Math.round((holdout ? run.captureProgress : poi ? f.poiProgress : run.extractProgress) * 1000);
       if (this.changed('barP', p)) e.barFill.style.transform = `scaleX(${p / 1000})`;
       if (this.changed('barKind', extracting)) e.bar.classList.toggle('extract', extracting);
-      if (this.changed('barDecay', !f.inZone)) e.bar.classList.toggle('decay', !f.inZone);
-      if (this.changed('barPct', Math.floor(p / 10) + (extracting ? 1000 : 0))) {
-        e.barLabel.textContent = `${extracting ? 'Extracting' : 'Capture'} ${Math.floor(p / 10)}%`;
+      if (this.changed('barDecay', !barInside)) e.bar.classList.toggle('decay', !barInside);
+      const kindChanged = this.changed('barName', extracting ? 'Extracting' : poi ? f.poiName! : 'Capture');
+      if (this.changed('barPct', Math.floor(p / 10)) || kindChanged) {
+        e.barLabel.textContent = `${this.last.get('barName')} ${Math.floor(p / 10)}%`;
       }
     }
 
@@ -93,15 +137,18 @@ export class PlayerHud {
     }
 
     const hp = Math.max(0, Math.ceil(f.hp));
-    if (this.changed('hp', hp)) {
+    const hpChanged = this.changed('hp', hp);
+    if (this.changed('maxHp', f.maxHp) || hpChanged) {
       e.hp.textContent = `${hp} / ${f.maxHp}`;
       e.hpFill.style.transform = `scaleX(${hp / f.maxHp})`;
       e.hpFill.classList.toggle('low', hp <= f.maxHp * 0.3);
     }
     if (this.changed('level', run.level)) e.level.textContent = `Level ${run.level}`;
-    if (this.changed('xp', run.xp) || this.changed('xpNext', f.xpToNext)) {
-      e.xp.textContent = `${run.xp} / ${f.xpToNext} XP`;
-      e.xpFill.style.transform = `scaleX(${Math.min(1, run.xp / f.xpToNext)})`;
+    const xpChanged = this.changed('xp', run.xp);
+    if (this.changed('xpNext', f.xpToNext) || xpChanged) {
+      const max = f.xpToNext <= 0;
+      e.xp.textContent = max ? 'Max level' : `${run.xp} / ${f.xpToNext} XP`;
+      e.xpFill.style.transform = `scaleX(${max ? 1 : Math.min(1, run.xp / f.xpToNext)})`;
     }
   }
 }

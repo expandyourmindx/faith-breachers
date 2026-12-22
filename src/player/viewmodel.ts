@@ -19,6 +19,8 @@ export interface WeaponProfile {
   muzzle: [number, number, number];
   weaponFit: WeaponFitConfig;
   bones: Record<string, [number, number, number]>;
+  /** Turns the raw model so its barrel points along -Z. */
+  modelYaw?: number;
   poses?: Partial<Record<PoseSlotId, PoseKeyframe>>;
 }
 
@@ -96,6 +98,18 @@ export const DEFAULT_WEAPON_FIT: WeaponFitConfig = {
   ...initialProfile.weaponFit,
 };
 
+/** A loaded weapon and the parts its fire and reload animations move. */
+interface WeaponModel {
+  group: THREE.Group;
+  shutter: { obj: THREE.Object3D; restY: number } | null;
+  trigger: { obj: THREE.Object3D; restRotX: number } | null;
+  magazine: Array<{ obj: THREE.Object3D; rest: THREE.Vector3; travel: THREE.Vector3 }>;
+}
+
+const MP18_MAGAZINE_PARTS = new Set([
+  'magazynek_long_low', 'slimak_low', 'przodslimak_low', 'tylslimak_low', 'eltyl_low', 'pat_low', 'patel_low', 'st_low',
+]);
+
 type ActionType = 'none' | 'fire' | 'reload' | 'melee';
 
 const RIGHT_GRIP_FINGERS = [
@@ -135,7 +149,9 @@ export class ViewmodelSystem {
   public readonly weaponAnchor = new THREE.Group();
   public readonly muzzleAnchor = new THREE.Group();
   public readonly muzzleMarker: THREE.Group;
-  private weaponMeshGroup: THREE.Group | null = null;
+  private activeModel: WeaponModel | null = null;
+  private readonly weaponModels = new Map<string, WeaponModel>();
+  private readonly weaponLoads = new Map<string, Promise<WeaponModel>>();
   private readonly loader = new GLTFLoader();
   private readonly weaponProfiles: Record<string, WeaponProfile> = structuredClone(initialWeaponProfiles);
   private readonly bones = new Map<string, THREE.Object3D>();
@@ -144,20 +160,12 @@ export class ViewmodelSystem {
     Object.entries(initialProfile.bones ?? {})
   );
 
-  // Animated weapon sub-meshes & rest positions
-  private shutterMesh: THREE.Object3D | null = null;
-  private shutterRestY = 0;
-  private triggerMesh: THREE.Object3D | null = null;
-  private triggerRestRotX = 0;
-  private magazineMesh: THREE.Object3D | null = null;
-  private magazineRestZ = 0;
-  private magazineRestY = 0;
-
   // Muzzle flash
   private muzzleFlashMesh: THREE.Mesh;
   private muzzleLight: THREE.PointLight;
   private muzzleFlashTimer = 0;
   private sprintBlend = 0;
+  private fireKick = 1;
 
   // World-synced lighting (old fixed key/rim rig removed; muzzle flash preserved)
   private ambientLight: THREE.AmbientLight;
@@ -367,80 +375,115 @@ export class ViewmodelSystem {
     this.loadWeapon(weaponId, nextPath, !this.weaponProfiles[weaponId].muzzle);
   }
 
+  /** Loads weapon models ahead of time, so equipping one mid-run is instant. */
+  public async preloadWeapons(ids: readonly string[]): Promise<void> {
+    await Promise.all(ids.map((id) => this.loadModel(id, this.weaponProfiles[id]?.model ?? `/models/${id}.glb`)));
+  }
+
+  /** The loaded, normalized model for `id` (barrel along -Z, up +Y), or null. Clone it before use elsewhere. */
+  public getWeaponModel(id: string): THREE.Group | null {
+    return this.weaponModels.get(id)?.group ?? null;
+  }
+
+  /** Equips a weapon with a quick raise from the lowered pose. Its model should be preloaded. */
+  public equip(weaponId: string): void {
+    if (weaponId !== this.activeWeaponId) this.switchWeapon(weaponId);
+    this.action = 'none';
+    this.sprintBlend = 1;
+  }
+
+  private loadModel(weaponId: string, modelPath: string): Promise<WeaponModel> {
+    let pending = this.weaponLoads.get(weaponId);
+    if (!pending) {
+      pending = this.loader.loadAsync(modelPath).then((gltf) => {
+        const model = this.prepareModel(weaponId, gltf.scene);
+        this.weaponModels.set(weaponId, model);
+        // Stays attached but hidden, so the warm-up frame uploads it with everything else
+        model.group.visible = false;
+        this.weaponAnchor.add(model.group);
+        return model;
+      });
+      pending.catch(() => this.weaponLoads.delete(weaponId));
+      this.weaponLoads.set(weaponId, pending);
+    }
+    return pending;
+  }
+
+  private prepareModel(weaponId: string, gun: THREE.Group): WeaponModel {
+    const profile = this.weaponProfiles[weaponId];
+    const model: WeaponModel = { group: new THREE.Group(), shutter: null, trigger: null, magazine: [] };
+    gun.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.frustumCulled = false;
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        if (mat && mat.isMeshStandardMaterial) {
+          mat.roughness = Math.min(0.75, mat.roughness ?? 0.45);
+          mat.metalness = Math.max(0.45, mat.metalness ?? 0.55);
+          mat.needsUpdate = true;
+        }
+      }
+      if (obj.name === 'Shutter_low') model.shutter = { obj, restY: obj.position.y };
+      else if (obj.name === 'Trigger_low') model.trigger = { obj, restRotX: obj.rotation.x };
+      else if (obj.name === 'Magazine_low') {
+        // Travel per unit of magazine drop, in the part's own space
+        model.magazine.push({ obj, rest: obj.position.clone(), travel: new THREE.Vector3(0, -0.2, -1) });
+      }
+    });
+    // Some models point their barrel along another axis; the profile turns them to face -Z
+    gun.rotation.y = profile?.modelYaw ?? 0;
+
+    // Auto-normalize any Sketchfab/FBX weapon scale so weaponFit.scale = 1.0
+    // always corresponds to a consistent target length in fp_arms hand space.
+    const normGroup = model.group;
+    normGroup.add(gun);
+    normGroup.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(normGroup);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z, 1e-4);
+    gun.position.sub(center);
+    normGroup.scale.setScalar((profile?.targetLength ?? 24.0) / maxDim);
+    normGroup.updateMatrixWorld(true);
+
+    // The MP-18's side-mounted drum is many small meshes that slide out together to the gun's left
+    gun.traverse((obj) => {
+      if (!MP18_MAGAZINE_PARTS.has(obj.name) || !obj.parent) return;
+      const toLocal = obj.parent.matrixWorld.clone().invert();
+      const travel = new THREE.Vector3(-1, -0.45, 0).applyMatrix4(toLocal).sub(new THREE.Vector3().applyMatrix4(toLocal));
+      model.magazine.push({ obj, rest: obj.position.clone(), travel });
+    });
+    return model;
+  }
+
   private loadWeapon(weaponId: string, modelPath: string, autoPlaceMuzzle: boolean): void {
     this.weaponLoaded = false;
-    this.shutterMesh = null;
-    this.triggerMesh = null;
-    this.magazineMesh = null;
-    if (this.weaponMeshGroup) {
-      this.weaponAnchor.remove(this.weaponMeshGroup);
-      this.weaponMeshGroup = null;
-    }
+    if (this.activeModel) this.activeModel.group.visible = false;
+    this.activeModel = null;
 
-    const profile = this.weaponProfiles[weaponId];
-    this.loader.load(
-      modelPath,
-      (gltf) => {
-        const gun = gltf.scene;
-        gun.traverse((obj) => {
-          if ((obj as THREE.Mesh).isMesh) {
-            const mesh = obj as THREE.Mesh;
-            mesh.frustumCulled = false;
-            const mat = mesh.material as THREE.MeshStandardMaterial;
-            if (mat && mat.isMeshStandardMaterial) {
-              mat.roughness = Math.min(0.75, mat.roughness ?? 0.45);
-              mat.metalness = Math.max(0.45, mat.metalness ?? 0.55);
-              mat.needsUpdate = true;
-            }
-          }
-          if (obj.name === 'Shutter_low') {
-            this.shutterMesh = obj;
-            this.shutterRestY = obj.position.y;
-          } else if (obj.name === 'Trigger_low') {
-            this.triggerMesh = obj;
-            this.triggerRestRotX = obj.rotation.x;
-          } else if (obj.name === 'Magazine_low') {
-            this.magazineMesh = obj;
-            this.magazineRestZ = obj.position.z;
-            this.magazineRestY = obj.position.y;
-          }
-        });
-
-        // Auto-normalize any Sketchfab/FBX weapon scale so weaponFit.scale = 1.0
-        // always corresponds to a consistent target length in fp_arms hand space.
-        const normGroup = new THREE.Group();
-        normGroup.add(gun);
-        normGroup.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(normGroup);
-        const size = new THREE.Vector3();
-        const center = new THREE.Vector3();
-        box.getSize(size);
-        box.getCenter(center);
-        const maxDim = Math.max(size.x, size.y, size.z, 1e-4);
-        const targetLen = profile?.targetLength ?? 24.0;
-        const normScale = targetLen / maxDim;
-
-        gun.position.sub(center);
-        normGroup.scale.setScalar(normScale);
-        normGroup.updateMatrixWorld(true);
-
-        if (autoPlaceMuzzle) {
-          const normBox = new THREE.Box3().setFromObject(normGroup);
-          this.muzzleAnchor.position.set(0, normBox.max.y * 0.98, (normBox.max.z + normBox.min.z) * 0.25);
-        } else if (profile?.muzzle) {
-          this.muzzleAnchor.position.set(profile.muzzle[0], profile.muzzle[1], profile.muzzle[2]);
-        }
-
-        this.weaponMeshGroup = normGroup;
-        this.weaponAnchor.add(normGroup);
-        this.weaponLoaded = true;
-        this.applyWeaponFit();
-      },
-      undefined,
-      (err) => {
-        console.error(`[ViewmodelSystem] Failed to load ${modelPath}:`, err);
+    const show = (model: WeaponModel): void => {
+      if (this.activeWeaponId !== weaponId) return; // switched again while this one was loading
+      const profile = this.weaponProfiles[weaponId];
+      if (autoPlaceMuzzle) {
+        const box = new THREE.Box3().setFromObject(model.group);
+        this.muzzleAnchor.position.set(0, box.max.y * 0.98, (box.max.z + box.min.z) * 0.25);
+      } else if (profile?.muzzle) {
+        this.muzzleAnchor.position.set(profile.muzzle[0], profile.muzzle[1], profile.muzzle[2]);
       }
-    );
+      this.activeModel = model;
+      model.group.visible = true;
+      this.weaponLoaded = true;
+      this.applyWeaponFit();
+    };
+
+    const ready = this.weaponModels.get(weaponId);
+    if (ready) {
+      show(ready);
+      return;
+    }
+    this.loadModel(weaponId, modelPath).then(show, (err) => {
+      console.error(`[ViewmodelSystem] Failed to load ${modelPath}:`, err);
+    });
   }
 
   public getBone(name: string): THREE.Object3D | undefined {
@@ -581,11 +624,15 @@ export class ViewmodelSystem {
   }
 
   private saveActiveIntoProfiles(): void {
-    this.syncWeaponFitFromRig();
-    this.commitLiveBones();
+    // Outside Rig Studio the live rig may be halfway through a reload, so only the studio reads it back
+    if (this.studioMode) {
+      this.syncWeaponFitFromRig();
+      this.commitLiveBones();
+    }
     const w = this.weaponFit;
     const prev = this.weaponProfiles[this.activeWeaponId];
     this.weaponProfiles[this.activeWeaponId] = {
+      ...prev,
       model: prev?.model ?? `/models/${this.activeWeaponId}.glb`,
       targetLength: prev?.targetLength ?? 24,
       muzzle: [
@@ -596,7 +643,7 @@ export class ViewmodelSystem {
       weaponFit: Object.fromEntries(
         Object.entries(w).map(([k, v]) => [k, Number((v as number).toFixed(4))])
       ) as unknown as WeaponFitConfig,
-      bones: this.captureAllBoneDeltas(),
+      bones: this.studioMode ? this.captureAllBoneDeltas() : Object.fromEntries(this.savedBoneDeltas),
       ...(prev?.poses ? { poses: structuredClone(prev.poses) } : {}),
     };
   }
@@ -906,10 +953,12 @@ export class ViewmodelSystem {
     this.camera.updateProjectionMatrix();
   }
 
-  public playFire(worldCamera?: THREE.PerspectiveCamera): void {
+  /** `interval`: seconds between shots, so fast guns finish the kick in time. `kick` scales it. */
+  public playFire(worldCamera?: THREE.PerspectiveCamera, interval = 0.22, kick = 1): void {
     this.action = 'fire';
     this.actionTimer = 0;
-    this.actionDuration = 0.22;
+    this.actionDuration = Math.min(0.22, interval);
+    this.fireKick = kick;
     this.muzzleFlashTimer = 0.055;
     this.muzzleFlashMesh.visible = true;
     this.muzzleFlashMesh.rotation.y = Math.random() * Math.PI * 2;
@@ -918,21 +967,21 @@ export class ViewmodelSystem {
     if (worldCamera) {
       worldCamera.getWorldDirection(this.tmpDir);
       audioBus.emit('player:fire', {
-        weapon: 'mannlicher_m1896',
+        weapon: this.activeWeaponId,
         position: { x: worldCamera.position.x, y: worldCamera.position.y, z: worldCamera.position.z },
         direction: { x: this.tmpDir.x, y: this.tmpDir.y, z: this.tmpDir.z },
       });
     }
   }
 
-  public playReload(worldCamera?: THREE.PerspectiveCamera): void {
+  public playReload(worldCamera?: THREE.PerspectiveCamera, duration = 1.15): void {
     this.action = 'reload';
     this.actionTimer = 0;
-    this.actionDuration = 1.15;
+    this.actionDuration = duration;
     this.lastReloadNotified = false;
     if (worldCamera) {
       audioBus.emit('player:reload', {
-        weapon: 'mannlicher_m1896',
+        weapon: this.activeWeaponId,
         phase: 'start',
         position: { x: worldCamera.position.x, y: worldCamera.position.y, z: worldCamera.position.z },
       });
@@ -1062,9 +1111,9 @@ export class ViewmodelSystem {
         if (this.applyBlendedKeyframe('fire_peak', sharp)) {
           usedKeyframe = true;
         } else {
-          actZ = 0.068 * sharp;
-          actY = 0.02 * kick;
-          actPitch = 0.16 * sharp;
+          actZ = 0.068 * sharp * this.fireKick;
+          actY = 0.02 * kick * this.fireKick;
+          actPitch = 0.16 * sharp * this.fireKick;
         }
       } else if (this.action === 'reload') {
         const env = Math.sin(t * Math.PI);
@@ -1129,15 +1178,11 @@ export class ViewmodelSystem {
     if (this.loaded && !usedKeyframe) {
       this.applyPose(leftReloadLift, meleeSwing);
     }
-    if (this.shutterMesh) {
-      this.shutterMesh.position.y = this.shutterRestY - shutterKick;
-    }
-    if (this.triggerMesh) {
-      this.triggerMesh.rotation.x = this.triggerRestRotX - triggerPull;
-    }
-    if (this.magazineMesh) {
-      this.magazineMesh.position.z = this.magazineRestZ - magDrop;
-      this.magazineMesh.position.y = this.magazineRestY - magDrop * 0.2;
+    const model = this.activeModel;
+    if (model) {
+      if (model.shutter) model.shutter.obj.position.y = model.shutter.restY - shutterKick;
+      if (model.trigger) model.trigger.obj.rotation.x = model.trigger.restRotX - triggerPull;
+      for (const part of model.magazine) part.obj.position.copy(part.rest).addScaledVector(part.travel, magDrop);
     }
 
     const sprintTarget = movement.isSprinting && this.action === 'none' ? 1 : 0;

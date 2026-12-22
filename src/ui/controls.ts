@@ -120,6 +120,9 @@ export class ExplorerControls {
 
   // Scalable movement stats (mutate or replace during roguelike runs)
   public stats: PlayerMovementStats = { ...DEFAULT_PLAYER_STATS };
+  /** Upgrade bonuses for the current run. Kept apart from `stats`, which the F1 panel saves to disk. */
+  public speedMult = 1;
+  public bonusDashes = 0;
   public recoilStrength = 1.0;
   public recoilRecovery = 16.0;
   private recoilPitch = 0;
@@ -213,6 +216,10 @@ export class ExplorerControls {
     }
   }
 
+  private get maxDashes(): number {
+    return this.stats.maxDashCharges + this.bonusDashes;
+  }
+
   public setEnabled(on: boolean): void {
     this.enabled = on;
     this.keys.clear();
@@ -235,7 +242,7 @@ export class ExplorerControls {
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
     this.airJumpsLeft = this.stats.maxAirJumps;
-    this.dashCharges = this.stats.maxDashCharges;
+    this.dashCharges = this.maxDashes;
     this.dashRechargeTimer = 0;
     this.dashTimer = 0;
     this.isSprinting = false;
@@ -260,7 +267,7 @@ export class ExplorerControls {
 
   public resetStats(): void {
     this.stats = { ...DEFAULT_PLAYER_STATS };
-    this.dashCharges = this.stats.maxDashCharges;
+    this.dashCharges = this.maxDashes;
     this.airJumpsLeft = this.stats.maxAirJumps;
     this.dashRechargeTimer = 0;
     this.stamina = this.stats.staminaCapacity;
@@ -290,9 +297,9 @@ export class ExplorerControls {
       speed: Math.hypot(this.velocity.x, this.velocity.z),
       verticalSpeed: this.velocity.y,
       dashCharges: this.dashCharges,
-      maxDashCharges: this.stats.maxDashCharges,
+      maxDashCharges: this.maxDashes,
       dashRechargeProgress:
-        this.dashCharges < this.stats.maxDashCharges
+        this.dashCharges < this.maxDashes
           ? 1 - Math.max(0, this.dashRechargeTimer) / this.stats.dashCooldown
           : 1,
       airJumpsLeft: this.airJumpsLeft,
@@ -547,11 +554,11 @@ export class ExplorerControls {
     if (this.coyoteTimer > 0) this.coyoteTimer -= dt;
     if (this.slideCooldownTimer > 0) this.slideCooldownTimer -= dt;
 
-    if (this.dashCharges < s.maxDashCharges) {
+    if (this.dashCharges < this.maxDashes) {
       this.dashRechargeTimer -= dt;
       if (this.dashRechargeTimer <= 0) {
         this.dashCharges++;
-        this.dashRechargeTimer = this.dashCharges < s.maxDashCharges ? s.dashCooldown : 0;
+        this.dashRechargeTimer = this.dashCharges < this.maxDashes ? s.dashCooldown : 0;
       }
     }
 
@@ -650,7 +657,7 @@ export class ExplorerControls {
     } else {
       this.isCrouching = this.grounded && crouchHeld;
       const moveMult = this.isCrouching ? s.crouchSpeedMultiplier : this.isSprinting ? s.sprintSpeedMult : 1.0;
-      const targetSpeed = s.baseSpeed * moveMult;
+      const targetSpeed = s.baseSpeed * moveMult * this.speedMult;
 
       if (this.grounded) {
         // Crisp ground friction
@@ -679,7 +686,7 @@ export class ExplorerControls {
         this.velocity.x *= drag;
         this.velocity.z *= drag;
         if (wish.lengthSq() > 0) {
-          const targetAirSpeed = s.baseSpeed * 0.92;
+          const targetAirSpeed = s.baseSpeed * 0.92 * this.speedMult;
           const speedInWish = this.velocity.x * wish.x + this.velocity.z * wish.z;
           const addCap = targetAirSpeed - speedInWish;
           if (addCap > 0) {

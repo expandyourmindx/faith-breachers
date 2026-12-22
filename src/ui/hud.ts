@@ -206,14 +206,8 @@ export class WorldHud {
                 <input id="rng-en-space" type="range" min="1.5" max="12" step="0.2" value="${enemyCfg.spacing}" />
                 <div class="control-label"><span>Enemy Damage</span><span id="val-en-edmg" class="val">${enemyCfg.damage}</span></div>
                 <input id="rng-en-edmg" type="range" min="1" max="50" step="1" value="${enemyCfg.damage}" />
-                <div class="control-label"><span>Spawn Rate</span><span id="val-en-srate" class="val">${enemyCfg.spawnRate.toFixed(1)}/s</span></div>
-                <input id="rng-en-srate" type="range" min="0" max="10" step="0.2" value="${enemyCfg.spawnRate}" />
-                <div class="control-label"><span>Max Alive</span><span id="val-en-max" class="val">${enemyCfg.maxAlive}</span></div>
-                <input id="rng-en-max" type="range" min="1" max="300" step="1" value="${enemyCfg.maxAlive}" />
                 <div class="control-label"><span>Grunt Health</span><span id="val-enemy-hp" class="val">${enemyCfg.maxHealth}</span></div>
                 <input id="rng-enemy-hp" type="range" min="1" max="200" step="1" value="${enemyCfg.maxHealth}" />
-                <div class="control-label"><span>Shot Damage</span><span id="val-enemy-dmg" class="val">${enemyCfg.bulletDamage}</span></div>
-                <input id="rng-enemy-dmg" type="range" min="1" max="100" step="1" value="${enemyCfg.bulletDamage}" />
                 <div class="control-label"><span>Spin: Patrol</span><span id="val-en-spidle" class="val">${enemyCfg.spinIdle.toFixed(2)}×</span></div>
                 <input id="rng-en-spidle" type="range" min="0" max="4" step="0.05" value="${enemyCfg.spinIdle}" />
                 <div class="control-label"><span>Spin: Hunt</span><span id="val-en-sphunt" class="val">${enemyCfg.spinHunt.toFixed(2)}×</span></div>
@@ -672,10 +666,7 @@ export class WorldHud {
         { sel: '#rng-en-turn', valSel: '#val-en-turn', get: () => enemyCfg.turnRate, fmt: (v) => `${v.toFixed(1)} rad/s`, set: (v) => { enemyCfg.turnRate = v; } },
         { sel: '#rng-en-space', valSel: '#val-en-space', get: () => enemyCfg.spacing, fmt: (v) => `${v.toFixed(1)}m`, set: (v) => { enemyCfg.spacing = v; } },
         { sel: '#rng-en-edmg', valSel: '#val-en-edmg', get: () => enemyCfg.damage, fmt: (v) => `${Math.round(v)}`, set: (v) => { enemyCfg.damage = v; } },
-        { sel: '#rng-en-srate', valSel: '#val-en-srate', get: () => enemyCfg.spawnRate, fmt: (v) => `${v.toFixed(1)}/s`, set: (v) => { enemyCfg.spawnRate = v; } },
-        { sel: '#rng-en-max', valSel: '#val-en-max', get: () => enemyCfg.maxAlive, fmt: (v) => `${Math.round(v)}`, set: (v) => { enemyCfg.maxAlive = v; } },
         { sel: '#rng-enemy-hp', valSel: '#val-enemy-hp', get: () => enemyCfg.maxHealth, fmt: (v) => `${Math.round(v)}`, set: (v) => { enemyCfg.maxHealth = v; } },
-        { sel: '#rng-enemy-dmg', valSel: '#val-enemy-dmg', get: () => enemyCfg.bulletDamage, fmt: (v) => `${Math.round(v)}`, set: (v) => { enemyCfg.bulletDamage = v; } },
         { sel: '#rng-en-spidle', valSel: '#val-en-spidle', get: () => enemyCfg.spinIdle, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { enemyCfg.spinIdle = v; } },
         { sel: '#rng-en-sphunt', valSel: '#val-en-sphunt', get: () => enemyCfg.spinHunt, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { enemyCfg.spinHunt = v; } },
         { sel: '#rng-en-spatk', valSel: '#val-en-spatk', get: () => enemyCfg.spinAttack, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { enemyCfg.spinAttack = v; } },
@@ -1143,6 +1134,7 @@ export class WorldHud {
       }
     }
     this.gasVignetteEl.style.opacity = String(Math.min(1, Math.max(0, gasIntensity)));
+    this.gasVignetteEl.classList.toggle('inside', gasIntensity > 0.05);
     this.gasWarningEl.classList.toggle('active', gasIntensity > 0.05);
   }
 }

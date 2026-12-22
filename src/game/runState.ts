@@ -1,3 +1,5 @@
+import { GameplayConfig, xpToNext } from './gameConfig';
+
 /**
  * Core run state machine. Systems subscribe instead of being wired through `main.ts`:
  *
@@ -27,6 +29,10 @@ export interface RunEventMap {
   'phase:change': { from: RunPhase; to: RunPhase };
   /** Fired on every player kill (hook for XP drops). */
   'player:kill': { kills: number };
+  /** Fired once per level gained. The upgrade draft opens from this. */
+  'player:levelup': { level: number };
+  /** Fired when a POI is captured and its crate opens. */
+  'poi:captured': { name: string };
   /** Fired once the exit breach has a location. */
   'breach:spawn': { x: number; y: number; z: number };
   /** Fired after the transition into `victory` or `dead`. */
@@ -50,7 +56,7 @@ export class RunState {
   public phase: RunPhase = 'menu';
   public timeSec = 0;
   public kills = 0;
-  /** Level / XP are display-only until the upgrade draft lands. */
+  /** XP is spent on each level-up; how much a level costs comes from `xpToNext()` in gameConfig. */
   public level = 1;
   public xp = 0;
   /** 0..1, owned by ObjectiveSystem. */
@@ -106,6 +112,18 @@ export class RunState {
   public addKill(): void {
     this.kills++;
     this.emit('player:kill', { kills: this.kills });
+  }
+
+  /** Adds XP and pays for as many levels as it covers, stopping at the configured maximum. */
+  public addXp(amount: number, cfg: GameplayConfig): void {
+    if (this.level >= cfg.maxLevel) return;
+    this.xp += amount;
+    while (this.level < cfg.maxLevel && this.xp >= xpToNext(cfg, this.level)) {
+      this.xp -= xpToNext(cfg, this.level);
+      this.level++;
+      this.emit('player:levelup', { level: this.level });
+    }
+    if (this.level >= cfg.maxLevel) this.xp = 0;
   }
 
   /** The run clock starts when the player leaves the reliquary. */

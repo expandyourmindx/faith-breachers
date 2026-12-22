@@ -1,0 +1,130 @@
+import { GameplayConfig } from './gameConfig';
+import { emptyStacks, UpgradeId, UpgradeStacks } from './upgrades';
+import { starterWeapon, WeaponDrop } from './weapons';
+
+export interface WeaponStats {
+  damage: number;
+  fireRate: number;
+  magazine: number;
+  reload: number;
+  /** Damage per second while firing without pause, reloads and average crits included. */
+  sustainedDps: number;
+}
+
+/** Final numbers for a weapon with the given upgrades. The pickup card and the simulator use this too. */
+export function computeWeaponStats(cfg: GameplayConfig, drop: WeaponDrop, stacks: UpgradeStacks): WeaponStats {
+  const { def, rarity } = drop;
+  const rarityBonus = rarity.damageKey ? cfg[rarity.damageKey] : 0;
+  const damage = cfg[def.damageKey] * (1 + rarityBonus) * (1 + stacks.damage * cfg.upDamage);
+  const fireRate = cfg[def.fireRateKey] * (1 + stacks.fireRate * cfg.upFireRate);
+  const magazine = Math.max(1, Math.round(cfg[def.magazineKey] * (1 + stacks.magazine * cfg.upMagazine)));
+  const reload = cfg[def.reloadKey] / (1 + stacks.reload * cfg.upReload);
+  const crit = 1 + Math.min(1, stacks.crit * cfg.upCrit) * (cfg.critMultiplier - 1);
+  return {
+    damage, fireRate, magazine, reload,
+    sustainedDps: (magazine * damage * crit) / (magazine / fireRate + reload),
+  };
+}
+
+/** The player's gun, ammo and upgrades. No rendering, so the balance simulator can drive it too. */
+export class Loadout {
+  public weapon: WeaponDrop;
+  public stacks: UpgradeStacks = emptyStacks();
+  public stats!: WeaponStats;
+  public ammo = 0;
+  /** Seconds left on the current reload, 0 when not reloading. */
+  public reloadLeft = 0;
+  /** Bumped on every weapon or upgrade change, so the UI knows when to redraw. */
+  public version = 0;
+
+  private cooldown = 0;
+  private readonly cfg: GameplayConfig;
+
+  constructor(cfg: GameplayConfig) {
+    this.cfg = cfg;
+    this.weapon = starterWeapon(cfg);
+    this.reset();
+  }
+
+  public reset(): void {
+    this.stacks = emptyStacks();
+    this.equip(starterWeapon(this.cfg));
+  }
+
+  /** Recomputes the derived stats. Call after editing the config live. */
+  public recompute(): void {
+    this.stats = computeWeaponStats(this.cfg, this.weapon, this.stacks);
+    this.ammo = Math.min(this.ammo, this.stats.magazine);
+    this.version++;
+  }
+
+  public equip(drop: WeaponDrop): void {
+    this.weapon = drop;
+    this.recompute();
+    this.ammo = this.stats.magazine;
+    this.reloadLeft = 0;
+    this.cooldown = 0;
+  }
+
+  public addUpgrade(id: UpgradeId): void {
+    this.stacks[id]++;
+    this.recompute();
+  }
+
+  public tick(dt: number): void {
+    // A little carry-over keeps the real fire rate exact when frames don't line up with it
+    this.cooldown = Math.max(-dt, this.cooldown - dt);
+    if (this.reloadLeft > 0) {
+      this.reloadLeft = Math.max(0, this.reloadLeft - dt);
+      if (this.reloadLeft === 0) this.ammo = this.stats.magazine;
+    }
+  }
+
+  public get ready(): boolean {
+    return this.reloadLeft === 0 && this.ammo > 0 && this.cooldown <= 0;
+  }
+
+  /** Out of rounds, with the last shot's kick finished: time to reload. */
+  public get isEmpty(): boolean {
+    return this.ammo === 0 && this.reloadLeft === 0 && this.cooldown <= 0;
+  }
+
+  /** Spends a round if the gun can fire right now. */
+  public tryFire(): boolean {
+    if (!this.ready) return false;
+    this.ammo--;
+    this.cooldown += 1 / this.stats.fireRate;
+    return true;
+  }
+
+  public startReload(): boolean {
+    if (this.reloadLeft > 0 || this.ammo >= this.stats.magazine) return false;
+    this.reloadLeft = this.stats.reload;
+    return true;
+  }
+
+  /** One shot's damage, crit rolled in. */
+  public rollDamage(rng: () => number = Math.random): number {
+    const crit = rng() < this.stacks.crit * this.cfg.upCrit;
+    return this.stats.damage * (crit ? this.cfg.critMultiplier : 1);
+  }
+
+  public get pierce(): number {
+    return this.stacks.pierce;
+  }
+  public get bonusMaxHp(): number {
+    return this.stacks.maxHp * this.cfg.upMaxHp;
+  }
+  public get damageTakenMult(): number {
+    return Math.max(0, 1 - this.stacks.armor * this.cfg.upArmor);
+  }
+  public get speedMult(): number {
+    return 1 + this.stacks.speed * this.cfg.upSpeed;
+  }
+  public get healPerKill(): number {
+    return this.stacks.leech * this.cfg.upLeech;
+  }
+  public get bonusDashes(): number {
+    return this.stacks.dash;
+  }
+}
