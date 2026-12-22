@@ -157,3 +157,54 @@ export function applySharedFogToGroup(
     }
   });
 }
+
+export const PROP_CULL_ENABLED = { value: 1.0 };
+
+/**
+ * Patches an InstancedMesh MeshStandardMaterial so each instance smoothly shrinks
+ * toward its local origin between `fadeStart` and `fadeEnd` meters from the camera.
+ * Safe to stack with `patchMaterialWithSharedFog`.
+ */
+export function patchMaterialWithDistanceShrink(
+  mat: THREE.MeshStandardMaterial,
+  fadeStart: number,
+  fadeEnd: number
+): void {
+  if (mat.userData.__distShrinkPatched) return;
+  const prevCompile = mat.onBeforeCompile;
+  const prevCacheKey = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
+  mat.userData.__distShrinkPatched = true;
+
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) {
+      prevCompile(shader, renderer);
+    }
+    shader.uniforms.uCullEnabled = PROP_CULL_ENABLED;
+    shader.uniforms.uCullStart = { value: fadeStart };
+    shader.uniforms.uCullEnd = { value: fadeEnd };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uCullEnabled;
+        uniform float uCullStart;
+        uniform float uCullEnd;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        if (uCullEnabled > 0.5) {
+          #ifdef USE_INSTANCING
+            vec3 _dcOrigin = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+            float _dcDist = distance(_dcOrigin.xz, cameraPosition.xz);
+            float _dcScale = 1.0 - smoothstep(uCullStart, uCullEnd, _dcDist);
+            transformed *= _dcScale;
+          #endif
+        }`
+      );
+  };
+
+  mat.customProgramCacheKey = () => `${prevCacheKey}|dist-shrink-v1-${fadeStart}-${fadeEnd}`;
+  mat.needsUpdate = true;
+}

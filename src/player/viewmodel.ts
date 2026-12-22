@@ -157,6 +157,7 @@ export class ViewmodelSystem {
   private muzzleFlashMesh: THREE.Mesh;
   private muzzleLight: THREE.PointLight;
   private muzzleFlashTimer = 0;
+  private sprintBlend = 0;
 
   // World-synced lighting (old fixed key/rim rig removed; muzzle flash preserved)
   private ambientLight: THREE.AmbientLight;
@@ -894,6 +895,12 @@ export class ViewmodelSystem {
     }
   }
 
+  public setPrecompileVisible(enable: boolean): void {
+    if (this.muzzleFlashTimer <= 0) {
+      this.muzzleFlashMesh.visible = enable;
+    }
+  }
+
   public setAspect(aspect: number): void {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
@@ -1133,15 +1140,26 @@ export class ViewmodelSystem {
       this.magazineMesh.position.y = this.magazineRestY - magDrop * 0.2;
     }
 
+    const sprintTarget = movement.isSprinting && this.action === 'none' ? 1 : 0;
+    const raiseRate = 1 / Math.max(0.03, movement.gunRaiseTime || 0.15);
+    if (sprintTarget > this.sprintBlend) {
+      this.sprintBlend = Math.min(1, this.sprintBlend + dt * raiseRate);
+    } else {
+      this.sprintBlend = Math.max(0, this.sprintBlend - dt * raiseRate);
+    }
+    const sprintDropY = -this.sprintBlend * 0.16;
+    const sprintPitch = -this.sprintBlend * 0.42;
+    const sprintRoll = -this.sprintBlend * 0.22;
+
     this.animPivot.position.set(
       this.swayX + breatheX + bobX + actX,
-      this.swayY + breatheY + bobY + airLagY + this.landDip * 0.35 - this.crouchBlend * 0.055 + actY,
+      this.swayY + breatheY + bobY + airLagY + this.landDip * 0.35 - this.crouchBlend * 0.055 + sprintDropY + actY,
       dashKickZ + actZ
     );
     this.animPivot.rotation.set(
-      bobPitch + this.landDip * 0.45 + actPitch + this.swayY * 0.35,
+      bobPitch + this.landDip * 0.45 + actPitch + sprintPitch + this.swayY * 0.35,
       actYaw,
-      this.rollCurrent + actRoll,
+      this.rollCurrent + actRoll + sprintRoll,
       'YXZ'
     );
   }

@@ -383,6 +383,49 @@ input[type='range'] {
   box-shadow: 0 0 10px rgba(224, 82, 60, 0.6);
 }
 
+/* Square-cornered Stamina Bar alongside Dash HUD (hidden when full) */
+#stamina-hud {
+  position: fixed;
+  bottom: 16px;
+  right: 198px;
+  padding: 10px 14px;
+  min-width: 155px;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  border-radius: 0;
+  transition: opacity 0.2s, border-color 0.15s;
+}
+
+#stamina-hud.full {
+  opacity: 0;
+}
+
+#stamina-hud.exhausted {
+  border-color: rgba(255, 86, 64, 0.85);
+}
+
+.stamina-bar-track {
+  width: 100%;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 0;
+  overflow: hidden;
+}
+
+.stamina-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #d8c29d, #f5e6c8);
+  transition: width 0.04s linear, background 0.15s;
+}
+
+#stamina-hud.exhausted .stamina-bar-fill {
+  background: linear-gradient(90deg, #a83226, #e0523c);
+}
+
 /* Crosshair */
 #crosshair {
   position: fixed;

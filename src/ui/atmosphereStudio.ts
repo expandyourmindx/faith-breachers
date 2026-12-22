@@ -406,6 +406,7 @@ export class AtmosphereStudio {
   private emitChange(): void {
     this.saved[this.currentPreset] = { ...this.currentConfig };
     this.callbacks.onChange(this.currentPreset, this.currentConfig);
+    this.setStatus('● Unsaved changes');
   }
 
   private syncInputs(): void {

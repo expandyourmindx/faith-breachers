@@ -57,6 +57,28 @@ export interface AudioEventMap {
   'airship:impact': { position: Vec3Like; distance: number };
   /** Fired when a heavy artillery shell explodes behind the distant mountain ridge. */
   'artillery:flash': { position: Vec3Like; azimuth: number; intensity: number; distance: number };
+  /** Fired periodically when a patrolling enemy group is rolling around a POI/Obelisk. */
+  'enemy:patrol': { position: Vec3Like; count: number };
+  /** Fired when an enemy first notices the player or reacts to a gunshot. */
+  'enemy:sighting': { position: Vec3Like; cause: 'sight' | 'gunshot'; distance: number };
+  /** Fired when the alarm wave freezes another wheel during outward propagation. */
+  'enemy:alarm_spread': { position: Vec3Like; waveRadius: number; alarmedCount: number };
+  /** Fired when the stare timer finishes and the horde begins hunting at once. */
+  'enemy:hunt_start': { position: Vec3Like; count: number };
+  /** Fired when the player takes damage from an enemy ram. */
+  'player:damage': { amount: number; health: number; maxHealth: number; position: Vec3Like };
+  /** Fired when the player dies. */
+  'player:death': { position: Vec3Like };
+  /** Fired when the player begins sprinting (after holding dash). */
+  'player:sprint_start': { position: Vec3Like; stamina: number };
+  /** Fired when the player stops sprinting. */
+  'player:sprint_stop': { position: Vec3Like; stamina: number; reason: 'release' | 'exhausted' | 'action' };
+  /** Fired when stamina drops below the low threshold while sprinting. */
+  'player:stamina_low': { stamina: number; maxStamina: number };
+  /** Fired when stamina reaches zero and player becomes exhausted. */
+  'player:stamina_exhausted': { position: Vec3Like };
+  /** Fired when exhausted player refills stamina past recovery threshold. */
+  'player:stamina_recovered': { stamina: number; maxStamina: number };
 }
 
 export type AudioEventName = keyof AudioEventMap;

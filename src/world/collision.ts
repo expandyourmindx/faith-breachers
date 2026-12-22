@@ -64,6 +64,20 @@ export class CollisionWorld {
     return this.colliders.length;
   }
 
+  /** Counts small circular colliders (trees/poles) within `radius` meters of (x, z). */
+  public countSmallCirclesInRadius(x: number, z: number, radius: number, maxSmallRadius = 1.15): number {
+    const rSq = radius * radius;
+    let hits = 0;
+    for (let i = 0; i < this.colliders.length; i++) {
+      const c = this.colliders[i];
+      if (c.kind !== 'circle' || c.radius > maxSmallRadius) continue;
+      const dx = c.x - x;
+      const dz = c.z - z;
+      if (dx * dx + dz * dz <= rSq) hits++;
+    }
+    return hits;
+  }
+
   /**
    * Analytical 3D raycast against all static circle (cylinder) and oriented-box
    * colliders. Much faster than raycasting full render meshes.
@@ -71,7 +85,8 @@ export class CollisionWorld {
   public raycast(
     origin: THREE.Vector3,
     dir: THREE.Vector3,
-    maxDist: number
+    maxDist: number,
+    minBigSize = 0
   ): ColliderRayHit | null {
     let bestT = maxDist;
     let bestCollider: Collider | null = null;
@@ -91,6 +106,7 @@ export class CollisionWorld {
       const c = this.colliders[i];
 
       if (c.kind === 'circle') {
+        if (minBigSize > 0 && c.radius < minBigSize) continue;
         if (a2D < 1e-8) continue;
         const rx = ox - c.x;
         const rz = oz - c.z;
@@ -112,6 +128,8 @@ export class CollisionWorld {
           bestNz = (hz - c.z) * invR;
         }
       } else {
+        // Skip small prop boxes when filtering for big acoustic reflectors
+        if (minBigSize > 0 && Math.max(c.halfW, c.halfD) < minBigSize) continue;
         // Transform ray into box local XZ space (inverse Y rotation)
         const rox = ox - c.cx;
         const roz = oz - c.cz;

@@ -36,6 +36,16 @@ export interface PlayerMovementStats {
   fovBase: number;
   fovSpeedBoost: number;
   fovDashBoost: number;
+  // Sprint & Stamina
+  sprintSpeedMult: number;
+  staminaCapacity: number;
+  staminaDrainRate: number;
+  staminaRefillRate: number;
+  staminaRefillDelay: number;
+  staminaExhaustedThreshold: number;
+  gunRaiseTime: number;
+  fovSprintBoost: number;
+  sprintBobAmp: number;
 }
 
 export const DEFAULT_PLAYER_STATS: PlayerMovementStats = {
@@ -65,6 +75,15 @@ export const DEFAULT_PLAYER_STATS: PlayerMovementStats = {
   fovBase: 72,
   fovSpeedBoost: 7,
   fovDashBoost: 14,
+  sprintSpeedMult: 1.4,
+  staminaCapacity: 100,
+  staminaDrainRate: 28,
+  staminaRefillRate: 22,
+  staminaRefillDelay: 0.65,
+  staminaExhaustedThreshold: 0.3,
+  gunRaiseTime: 0.15,
+  fovSprintBoost: 6,
+  sprintBobAmp: 0.024,
 };
 
 export interface PlayerMovementState {
@@ -79,6 +98,11 @@ export interface PlayerMovementState {
   isSliding: boolean;
   isCrouching: boolean;
   isSlamming: boolean;
+  isSprinting: boolean;
+  stamina: number;
+  maxStamina: number;
+  staminaExhausted: boolean;
+  gunRaiseTime: number;
 }
 
 const SLIDE_MIN_SPEED = 8.0;
@@ -113,6 +137,14 @@ export class ExplorerControls {
   private dashRechargeTimer = 0;
   private dashTimer = 0;
   private dashDir = new THREE.Vector3();
+
+  // Sprint & Stamina state (separate from dash charges)
+  private sprintArmed = false;
+  private isSprinting = false;
+  private stamina = DEFAULT_PLAYER_STATS.staminaCapacity;
+  private staminaRefillDelayTimer = 0;
+  private staminaExhausted = false;
+  private staminaLowEmitted = false;
 
   // Crouch / slide / slam state
   private currentEyeHeight = DEFAULT_PLAYER_STATS.eyeHeight;
@@ -172,6 +204,25 @@ export class ExplorerControls {
     this.dashCharges = this.stats.maxDashCharges;
     this.airJumpsLeft = this.stats.maxAirJumps;
     this.dashRechargeTimer = 0;
+    this.stamina = this.stats.staminaCapacity;
+    this.staminaExhausted = false;
+    this.staminaRefillDelayTimer = 0;
+    this.sprintArmed = false;
+    this.isSprinting = false;
+  }
+
+  /** Cancels active sprint (e.g. when firing or aiming). */
+  public cancelSprint(): void {
+    this.sprintArmed = false;
+    if (this.isSprinting) {
+      this.isSprinting = false;
+      this.staminaRefillDelayTimer = this.stats.staminaRefillDelay;
+      audioBus.emit('player:sprint_stop', {
+        position: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+        stamina: this.stamina,
+        reason: 'action',
+      });
+    }
   }
 
   public getState(): PlayerMovementState {
@@ -190,6 +241,11 @@ export class ExplorerControls {
       isSliding: this.isSliding,
       isCrouching: this.isCrouching,
       isSlamming: this.isSlamming,
+      isSprinting: this.isSprinting,
+      stamina: this.stamina,
+      maxStamina: this.stats.staminaCapacity,
+      staminaExhausted: this.staminaExhausted,
+      gunRaiseTime: this.stats.gunRaiseTime,
     };
   }
 
@@ -229,6 +285,7 @@ export class ExplorerControls {
     }
 
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      this.sprintArmed = true;
       this.tryDash();
     }
 
@@ -239,6 +296,18 @@ export class ExplorerControls {
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      this.sprintArmed = false;
+      if (this.isSprinting) {
+        this.isSprinting = false;
+        this.staminaRefillDelayTimer = this.stats.staminaRefillDelay;
+        audioBus.emit('player:sprint_stop', {
+          position: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+          stamina: this.stamina,
+          reason: 'release',
+        });
+      }
+    }
   };
 
   private onMouseDown = (e: MouseEvent): void => {
@@ -416,7 +485,64 @@ export class ExplorerControls {
     }
 
     const crouchHeld = this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.keys.has('KeyC');
+    const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const wish = this.computeWishDirection(false);
+
+    if (this.stamina > s.staminaCapacity) this.stamina = s.staminaCapacity;
+
+    const wantsSprint = this.sprintArmed && shiftHeld && !crouchHeld && !this.isSliding && this.dashTimer <= 0 && wish.lengthSq() > 0.01;
+    if (wantsSprint && !this.staminaExhausted && this.stamina > 0) {
+      if (!this.isSprinting) {
+        this.isSprinting = true;
+        this.staminaLowEmitted = false;
+        audioBus.emit('player:sprint_start', {
+          position: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+          stamina: this.stamina,
+        });
+      }
+      this.stamina = Math.max(0, this.stamina - s.staminaDrainRate * dt);
+      this.staminaRefillDelayTimer = s.staminaRefillDelay;
+
+      if (!this.staminaLowEmitted && this.stamina <= s.staminaCapacity * 0.25 && this.stamina > 0) {
+        this.staminaLowEmitted = true;
+        audioBus.emit('player:stamina_low', { stamina: this.stamina, maxStamina: s.staminaCapacity });
+      }
+      if (this.stamina <= 0) {
+        this.isSprinting = false;
+        this.staminaExhausted = true;
+        this.staminaRefillDelayTimer = s.staminaRefillDelay;
+        audioBus.emit('player:sprint_stop', {
+          position: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+          stamina: 0,
+          reason: 'exhausted',
+        });
+        audioBus.emit('player:stamina_exhausted', {
+          position: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+        });
+      }
+    } else {
+      if (this.isSprinting) {
+        this.isSprinting = false;
+        this.staminaRefillDelayTimer = s.staminaRefillDelay;
+        audioBus.emit('player:sprint_stop', {
+          position: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+          stamina: this.stamina,
+          reason: 'release',
+        });
+      }
+      if (this.stamina < s.staminaCapacity) {
+        if (this.staminaRefillDelayTimer > 0) {
+          this.staminaRefillDelayTimer -= dt;
+        } else {
+          this.stamina = Math.min(s.staminaCapacity, this.stamina + s.staminaRefillRate * dt);
+          if (this.staminaExhausted && this.stamina >= s.staminaCapacity * s.staminaExhaustedThreshold) {
+            this.staminaExhausted = false;
+            this.staminaLowEmitted = false;
+            audioBus.emit('player:stamina_recovered', { stamina: this.stamina, maxStamina: s.staminaCapacity });
+          }
+        }
+      }
+    }
 
     // Handle active dash vs normal movement
     if (this.dashTimer > 0) {
@@ -452,7 +578,8 @@ export class ExplorerControls {
       }
     } else {
       this.isCrouching = this.grounded && crouchHeld;
-      const targetSpeed = s.baseSpeed * (this.isCrouching ? s.crouchSpeedMultiplier : 1.0);
+      const moveMult = this.isCrouching ? s.crouchSpeedMultiplier : this.isSprinting ? s.sprintSpeedMult : 1.0;
+      const targetSpeed = s.baseSpeed * moveMult;
 
       if (this.grounded) {
         // Crisp ground friction
@@ -463,10 +590,11 @@ export class ExplorerControls {
           this.velocity.x *= scale;
           this.velocity.z *= scale;
         }
-        // Punchy acceleration toward wish direction
+        // Punchy acceleration toward wish direction (compensated for friction so player always reaches full targetSpeed!)
         if (wish.lengthSq() > 0) {
-          this.velocity.x += wish.x * s.groundAccel * dt;
-          this.velocity.z += wish.z * s.groundAccel * dt;
+          const effAccel = Math.max(s.groundAccel, targetSpeed * s.groundFriction + 80);
+          this.velocity.x += wish.x * effAccel * dt;
+          this.velocity.z += wish.z * effAccel * dt;
           const newSpeed = Math.hypot(this.velocity.x, this.velocity.z);
           if (newSpeed > targetSpeed) {
             const overScale = Math.max(targetSpeed, newSpeed - s.groundFriction * 4.5 * dt) / newSpeed;
@@ -627,7 +755,7 @@ export class ExplorerControls {
     this.currentRoll += (targetRoll - this.currentRoll) * Math.min(1, dt * 12);
 
     // Smooth, subtle head-bob offset (blended via bobWeight so starts/stops never pop)
-    const bobAmp = Math.min(0.036, (horizSpeed / s.baseSpeed) * 0.028) * this.bobWeight;
+    const bobAmp = (this.isSprinting ? s.sprintBobAmp : Math.min(0.036, (horizSpeed / s.baseSpeed) * 0.028)) * this.bobWeight;
     const bobY = Math.sin(this.bobPhase) * bobAmp;
 
     // Fast-recovering weapon kick offset (never fights mouse look)
@@ -643,9 +771,10 @@ export class ExplorerControls {
     this.camera.position.y += camOffsetY;
     this.lastCamOffsetY = camOffsetY;
 
-    // Dynamic FOV kick for speed, slide, and dash
+    // Dynamic FOV kick for speed, sprint, slide, and dash
     const speedFactor = Math.max(0, Math.min(1, (horizSpeed - s.baseSpeed * 0.4) / (s.baseSpeed * 1.1)));
-    const targetFov = s.fovBase + speedFactor * s.fovSpeedBoost + (this.dashTimer > 0 ? s.fovDashBoost : 0);
+    const sprintFov = this.isSprinting ? s.fovSprintBoost : 0;
+    const targetFov = s.fovBase + speedFactor * s.fovSpeedBoost + sprintFov + (this.dashTimer > 0 ? s.fovDashBoost : 0);
     if (Math.abs(targetFov - this.currentFov) > 0.02) {
       this.currentFov += (targetFov - this.currentFov) * Math.min(1, dt * 11);
       this.camera.fov = this.currentFov;

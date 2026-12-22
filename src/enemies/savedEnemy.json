@@ -1,0 +1,20 @@
+{
+  "maxHealth": 25,
+  "bulletDamage": 15,
+  "damage": 5,
+  "patrolSpeed": 1,
+  "noticeRange": 19,
+  "alarmSpreadSpeed": 42,
+  "stareTime": 1.5,
+  "huntSpeedMult": 1,
+  "huntMultMin": 0.9,
+  "huntMultMax": 1,
+  "turnRate": 2.1,
+  "spacing": 2.8,
+  "spawnRate": 2.8,
+  "maxAlive": 66,
+  "spinIdle": 0.65,
+  "spinHunt": 1.85,
+  "spinAttack": 3.1,
+  "transitionSpeed": 6.5
+}

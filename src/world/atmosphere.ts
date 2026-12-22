@@ -658,7 +658,7 @@ export class AtmosphereSystem {
     this.beaconTargetPos.set(worldX, worldY, worldZ);
   }
 
-  public update(dt: number, elapsed: number, cameraPos: THREE.Vector3): void {
+  public update(dt: number, elapsed: number, cameraPos: THREE.Vector3, updateShadowLight = true): void {
     this.skyMesh.position.copy(cameraPos);
     this.mountainMesh.position.set(cameraPos.x, 0, cameraPos.z);
     this.skyMaterial.uniforms.uTime.value = elapsed;
@@ -666,17 +666,19 @@ export class AtmosphereSystem {
     this.particleMaterial.uniforms.uTime.value = elapsed;
 
     // Position the sole obelisk key-light shadow frustum pointing from the obelisk toward the player
-    const texelSize = 220 / 2048;
-    const snapX = Math.floor(cameraPos.x / texelSize) * texelSize;
-    const snapZ = Math.floor(cameraPos.z / texelSize) * texelSize;
-    let dx = this.beaconTargetPos.x - snapX;
-    let dz = this.beaconTargetPos.z - snapZ;
-    const dLen = Math.max(0.001, Math.hypot(dx, dz));
-    dx /= dLen;
-    dz /= dLen;
-    this.beaconLight.target.position.set(snapX, cameraPos.y, snapZ);
-    this.beaconLight.position.set(snapX + dx * 165, cameraPos.y + this.beaconElevation, snapZ + dz * 165);
-    this.beaconLight.target.updateMatrixWorld();
+    if (updateShadowLight) {
+      const texelSize = 220 / 2048;
+      const snapX = Math.floor(cameraPos.x / texelSize) * texelSize;
+      const snapZ = Math.floor(cameraPos.z / texelSize) * texelSize;
+      let dx = this.beaconTargetPos.x - snapX;
+      let dz = this.beaconTargetPos.z - snapZ;
+      const dLen = Math.max(0.001, Math.hypot(dx, dz));
+      dx /= dLen;
+      dz /= dLen;
+      this.beaconLight.target.position.set(snapX, cameraPos.y, snapZ);
+      this.beaconLight.position.set(snapX + dx * 165, cameraPos.y + this.beaconElevation, snapZ + dz * 165);
+      this.beaconLight.target.updateMatrixWorld();
+    }
 
     // Wrap particles in a 180m box around camera
     const half = 90;

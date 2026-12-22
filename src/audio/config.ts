@@ -1,0 +1,297 @@
+import { AudioEventName } from './events';
+
+export type AudioBusId = 'master' | 'sfx' | 'enemies' | 'ambience' | 'music' | 'ui';
+export type AudioFalloff = 'linear' | 'inverse' | 'exponential';
+export type AudioPanningModel = 'equalpower' | 'HRTF';
+
+export const AUDIO_BUS_IDS: AudioBusId[] = ['master', 'sfx', 'enemies', 'ambience', 'music', 'ui'];
+
+export interface BusConfig {
+  volume: number;
+  muted: boolean;
+  solo: boolean;
+}
+
+export interface EventSoundConfig {
+  volume: number;
+  pitchRand: number; // ± fraction (e.g. 0.08 = ±8%)
+  volRand: number; // ± fraction (e.g. 0.1 = ±10%)
+  bus: Exclude<AudioBusId, 'master'>;
+  spatial: boolean; // true = 3D, false = 2D
+  minDist: number;
+  maxDist: number;
+  falloff: AudioFalloff;
+  lowpassWithDist: number; // 0..1 strength of distance low-pass filter
+  maxVoices: number;
+  priority: number; // 1 (lowest) .. 10 (highest)
+  cooldown: number; // seconds between triggers
+}
+
+export interface AudioSystemConfig {
+  panningModel: AudioPanningModel;
+  weaponDuckAmount: number; // 0..1 (e.g. 0.55 ducks ambience down by 55%)
+  weaponDuckRelease: number; // seconds
+  wheelHumMaxVoices: number; // nearest N wheels play hum
+  // Space acoustics & layered gunshots
+  enclosureSensitivity: number;
+  tailMix: number; // Reverb Return master wet gain (0..2.0, up to +6 dB)
+  tightReturn: number; // Tight IR wet return gain (0..2.0)
+  wideReturn: number; // Wide IR wet return gain (0..2.0)
+  closeDry: number; // Dry level for shot_close (independent of send)
+  reportDry: number; // Dry level for shot_report (independent of send)
+  closeReverbSend: number; // small send from shot_close -> shared reverbs
+  reportReverbSend: number; // heavy send from shot_report -> shared reverbs
+  reverbPreDelayMs: number; // 0..80 ms
+  reverbHpHz: number; // high-pass on reverb return (20..600 Hz)
+  reverbLpHz: number; // low-pass on reverb return (1000..18000 Hz)
+  echoCount: number; // 0..4 strongest surfaces
+  echoVolume: number;
+  echoFiltering: number; // 0..1 darkening with distance
+  maxEchoDist: number; // meters (default 400)
+  speedOfSound: number; // m/s clamped 300..400 (default 343)
+  buses: Record<AudioBusId, BusConfig>;
+  events: Record<string, EventSoundConfig>;
+}
+
+/**
+ * Maps event names (`player:fire`) to filesystem-safe folder names
+ * under `public/audio/` (`player_fire`) since Windows forbids `:`.
+ */
+export function eventToFolder(eventName: string): string {
+  return eventName.replace(/:/g, '_');
+}
+
+export const ALL_AUDIO_EVENTS: AudioEventName[] = [
+  'world:atmosphere',
+  'world:seed',
+  'player:biome',
+  'player:gas',
+  'player:step',
+  'player:jump',
+  'player:land',
+  'player:dash',
+  'player:slide',
+  'player:fire',
+  'player:shot',
+  'player:impact',
+  'player:reload',
+  'player:melee',
+  'player:damage',
+  'player:death',
+  'player:sprint_start',
+  'player:sprint_stop',
+  'player:stamina_low',
+  'player:stamina_exhausted',
+  'player:stamina_recovered',
+  'airship:fire',
+  'airship:impact',
+  'artillery:flash',
+  'enemy:patrol',
+  'enemy:sighting',
+  'enemy:alarm_spread',
+  'enemy:hunt_start',
+];
+
+export const ALL_AUDIO_LOOPS = [
+  'loop:ambience',
+  'loop:beacon_drone',
+  'loop:wheel_hum',
+] as const;
+
+export const ALL_SHOT_LAYERS = [
+  'shot:close',
+  'shot:report',
+] as const;
+
+export const ALL_SOUND_IDS: string[] = [...ALL_AUDIO_EVENTS, ...ALL_SHOT_LAYERS, ...ALL_AUDIO_LOOPS];
+
+function makeEventDefault(id: string): EventSoundConfig {
+  if (id.startsWith('enemy:') || id === 'loop:wheel_hum') {
+    return {
+      volume: id === 'loop:wheel_hum' ? 0.45 : 0.85,
+      pitchRand: 0.08,
+      volRand: 0.08,
+      bus: 'enemies',
+      spatial: true,
+      minDist: 4,
+      maxDist: id === 'loop:wheel_hum' ? 65 : 140,
+      falloff: 'inverse',
+      lowpassWithDist: 0.7,
+      maxVoices: id === 'loop:wheel_hum' ? 4 : 6,
+      priority: id === 'enemy:sighting' || id === 'enemy:hunt_start' ? 9 : 6,
+      cooldown: id === 'enemy:alarm_spread' ? 0.14 : 0.06,
+    };
+  }
+  if (id === 'loop:ambience' || id === 'loop:beacon_drone') {
+    return {
+      volume: id === 'loop:ambience' ? 0.55 : 0.7,
+      pitchRand: 0,
+      volRand: 0,
+      bus: 'ambience',
+      spatial: id === 'loop:beacon_drone',
+      minDist: id === 'loop:beacon_drone' ? 28 : 1,
+      maxDist: id === 'loop:beacon_drone' ? 260 : 1000,
+      falloff: 'exponential',
+      lowpassWithDist: id === 'loop:beacon_drone' ? 0.55 : 0,
+      maxVoices: 1,
+      priority: 10,
+      cooldown: 0,
+    };
+  }
+  if (id.startsWith('artillery:') || id.startsWith('airship:')) {
+    return {
+      volume: 0.8,
+      pitchRand: 0.1,
+      volRand: 0.12,
+      bus: 'ambience',
+      spatial: true,
+      minDist: 30,
+      maxDist: 650,
+      falloff: 'inverse',
+      lowpassWithDist: 0.85,
+      maxVoices: 4,
+      priority: 4,
+      cooldown: 0.15,
+    };
+  }
+  if (id === 'player:fire') {
+    return {
+      volume: 0.9,
+      pitchRand: 0.05,
+      volRand: 0.05,
+      bus: 'sfx',
+      spatial: false,
+      minDist: 2,
+      maxDist: 80,
+      falloff: 'inverse',
+      lowpassWithDist: 0,
+      maxVoices: 6,
+      priority: 10,
+      cooldown: 0.03,
+    };
+  }
+  if (id === 'shot:close' || id === 'shot:report') {
+    return {
+      volume: id === 'shot:close' ? 0.9 : 0.78,
+      pitchRand: 0.04,
+      volRand: 0.06,
+      bus: 'sfx',
+      spatial: id === 'shot:report',
+      minDist: id === 'shot:report' ? 12 : 2,
+      maxDist: id === 'shot:report' ? 420 : 95,
+      falloff: 'inverse',
+      lowpassWithDist: id === 'shot:report' ? 0.75 : 0.35,
+      maxVoices: 6,
+      priority: 9,
+      cooldown: 0,
+    };
+  }
+  if (id === 'world:atmosphere' || id === 'world:seed' || id === 'player:biome') {
+    return {
+      volume: 0.5,
+      pitchRand: 0,
+      volRand: 0,
+      bus: id === 'world:atmosphere' ? 'music' : 'ui',
+      spatial: false,
+      minDist: 1,
+      maxDist: 100,
+      falloff: 'linear',
+      lowpassWithDist: 0,
+      maxVoices: 2,
+      priority: 5,
+      cooldown: 0.25,
+    };
+  }
+  return {
+    volume: 0.75,
+    pitchRand: 0.06,
+    volRand: 0.08,
+    bus: 'sfx',
+    spatial: id === 'player:impact',
+    minDist: 2,
+    maxDist: 90,
+    falloff: 'inverse',
+    lowpassWithDist: id === 'player:impact' ? 0.65 : 0.0,
+    maxVoices: id === 'player:step' ? 3 : 5,
+    priority: id === 'player:damage' || id === 'player:death' ? 10 : 5,
+    cooldown: id === 'player:step' ? 0.08 : 0.04,
+  };
+}
+
+export function createDefaultAudioConfig(): AudioSystemConfig {
+  const events: Record<string, EventSoundConfig> = {};
+  for (const id of ALL_SOUND_IDS) {
+    events[id] = makeEventDefault(id);
+  }
+  return {
+    panningModel: 'equalpower',
+    weaponDuckAmount: 0.55,
+    weaponDuckRelease: 0.6,
+    wheelHumMaxVoices: 4,
+    enclosureSensitivity: 1.0,
+    tailMix: 0.65,
+    tightReturn: 1.0,
+    wideReturn: 1.0,
+    closeDry: 1.0,
+    reportDry: 1.0,
+    closeReverbSend: 0.15,
+    reportReverbSend: 0.95,
+    reverbPreDelayMs: 18,
+    reverbHpHz: 110,
+    reverbLpHz: 9500,
+    echoCount: 4,
+    echoVolume: 0.55,
+    echoFiltering: 0.9,
+    maxEchoDist: 400,
+    speedOfSound: 343,
+    buses: {
+      master: { volume: 1.0, muted: false, solo: false },
+      sfx: { volume: 0.9, muted: false, solo: false },
+      enemies: { volume: 0.9, muted: false, solo: false },
+      ambience: { volume: 0.7, muted: false, solo: false },
+      music: { volume: 0.6, muted: false, solo: false },
+      ui: { volume: 0.75, muted: false, solo: false },
+    },
+    events,
+  };
+}
+
+export function mergeAudioConfig(base: AudioSystemConfig, saved: unknown): AudioSystemConfig {
+  if (!saved || typeof saved !== 'object') return base;
+  const s = saved as Partial<AudioSystemConfig>;
+  const out: AudioSystemConfig = {
+    panningModel: s.panningModel === 'HRTF' ? 'HRTF' : base.panningModel,
+    weaponDuckAmount: typeof s.weaponDuckAmount === 'number' ? s.weaponDuckAmount : base.weaponDuckAmount,
+    weaponDuckRelease: typeof s.weaponDuckRelease === 'number' ? s.weaponDuckRelease : base.weaponDuckRelease,
+    wheelHumMaxVoices: typeof s.wheelHumMaxVoices === 'number' ? s.wheelHumMaxVoices : base.wheelHumMaxVoices,
+    enclosureSensitivity: typeof s.enclosureSensitivity === 'number' ? s.enclosureSensitivity : base.enclosureSensitivity,
+    tailMix: typeof s.tailMix === 'number' ? Math.max(0, Math.min(2.0, s.tailMix)) : base.tailMix,
+    tightReturn: typeof s.tightReturn === 'number' ? Math.max(0, Math.min(2.0, s.tightReturn)) : base.tightReturn,
+    wideReturn: typeof s.wideReturn === 'number' ? Math.max(0, Math.min(2.0, s.wideReturn)) : base.wideReturn,
+    closeDry: typeof s.closeDry === 'number' ? Math.max(0, Math.min(2.0, s.closeDry)) : base.closeDry,
+    reportDry: typeof s.reportDry === 'number' ? Math.max(0, Math.min(2.0, s.reportDry)) : base.reportDry,
+    closeReverbSend: typeof s.closeReverbSend === 'number' ? s.closeReverbSend : base.closeReverbSend,
+    reportReverbSend: typeof s.reportReverbSend === 'number' ? s.reportReverbSend : base.reportReverbSend,
+    reverbPreDelayMs: typeof s.reverbPreDelayMs === 'number' ? Math.max(0, Math.min(80, s.reverbPreDelayMs)) : base.reverbPreDelayMs,
+    reverbHpHz: typeof s.reverbHpHz === 'number' ? Math.max(20, Math.min(600, s.reverbHpHz)) : base.reverbHpHz,
+    reverbLpHz: typeof s.reverbLpHz === 'number' ? Math.max(1000, Math.min(18000, s.reverbLpHz)) : base.reverbLpHz,
+    echoCount: typeof s.echoCount === 'number' ? s.echoCount : base.echoCount,
+    echoVolume: typeof s.echoVolume === 'number' ? s.echoVolume : base.echoVolume,
+    echoFiltering: typeof s.echoFiltering === 'number' ? s.echoFiltering : base.echoFiltering,
+    maxEchoDist: typeof s.maxEchoDist === 'number' ? s.maxEchoDist : base.maxEchoDist,
+    speedOfSound: typeof s.speedOfSound === 'number' ? Math.max(300, Math.min(400, s.speedOfSound)) : base.speedOfSound,
+    buses: { ...base.buses },
+    events: { ...base.events },
+  };
+  if (s.buses) {
+    for (const id of AUDIO_BUS_IDS) {
+      if (s.buses[id]) out.buses[id] = { ...base.buses[id], ...s.buses[id] };
+    }
+  }
+  if (s.events) {
+    for (const id of ALL_SOUND_IDS) {
+      if (s.events[id]) out.events[id] = { ...base.events[id], ...s.events[id] };
+    }
+  }
+  return out;
+}

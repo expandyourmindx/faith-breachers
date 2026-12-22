@@ -1,7 +1,19 @@
 import { ATMOSPHERE_PRESETS } from '../world/atmosphere';
 import { AtmospherePresetId, BiomeId, WorldParams } from '../world/types';
 import { DEFAULT_VIEWMODEL_CONFIG, DEFAULT_WEAPON_FIT, ViewmodelSystem } from '../player/viewmodel';
-import { PlayerMovementState } from './controls';
+import { ThroneAngelConfig } from '../enemies/throneAngel';
+import { PlayerMovementState, PlayerMovementStats } from './controls';
+
+export interface RenderOptSettings {
+  renderScale: number;
+  dprCap15: boolean;
+  autoRenderScale: boolean;
+  halfResGodRays: boolean;
+  halfResBloom: boolean;
+  smartShadows: boolean;
+  cullSmallProps: boolean;
+  precompileShaders: boolean;
+}
 
 export interface HudCallbacks {
   onParamsChange: (rebuildTerrain: boolean) => void;
@@ -15,6 +27,21 @@ export interface HudCallbacks {
   onTeleportHangingTree: () => void;
   onTeleportTrainDepot: () => void;
   onTogglePointerLock: () => void;
+  onRenderOptChange?: (opts: RenderOptSettings) => void;
+  onSaveRenderOpts?: (opts: RenderOptSettings) => Promise<string>;
+  onResetRenderOpts?: () => RenderOptSettings;
+  onEnemyConfigChange?: (cfg: ThroneAngelConfig) => void;
+  onSaveEnemyConfig?: (cfg: ThroneAngelConfig) => Promise<string>;
+  onResetEnemyConfig?: () => ThroneAngelConfig;
+  onSaveWorldParams?: (params: WorldParams) => Promise<string>;
+  onResetWorldParams?: () => WorldParams;
+  onMovementStatsChange?: (stats: PlayerMovementStats) => void;
+  onSaveMovementStats?: (stats: PlayerMovementStats) => Promise<string>;
+  onResetMovementStats?: () => PlayerMovementStats;
+  onSpawnEnemies?: (count: number, forceHunt?: boolean) => void;
+  onSpawnPatrols?: () => void;
+  onClearEnemies?: () => void;
+  onPlayerRespawn?: () => void;
 }
 
 const BIOME_LABELS: Record<BiomeId, string> = {
@@ -35,14 +62,37 @@ export class WorldHud {
   private dashHudEl: HTMLElement;
   private dashBarsEl: HTMLElement;
   private dashCountEl: HTMLElement;
+  private staminaHudEl: HTMLElement | null = null;
+  private staminaFillEl: HTMLElement | null = null;
+  private staminaPctEl: HTMLElement | null = null;
   private controlsPanelEl: HTMLElement;
   private hudRootEl: HTMLElement;
   private crosshairEl: HTMLElement;
   private gasVignetteEl: HTMLElement;
   private gasWarningEl: HTMLElement;
   private lastDashBarCount = 0;
+  private renderScaleInput: HTMLInputElement | null = null;
+  private renderScaleValEl: HTMLElement | null = null;
+  private renderResValEl: HTMLElement | null = null;
+  private compileValEl: HTMLElement | null = null;
+  private enemyStatsEl: HTMLElement | null = null;
+  private enemyCpuEl: HTMLElement | null = null;
+  private playerHpEl: HTMLElement | null = null;
+  private damageFlashEl: HTMLElement | null = null;
+  private countdownEl: HTMLElement | null = null;
+  private godBadgeEl: HTMLElement | null = null;
+  private collapseBtnEl: HTMLButtonElement | null = null;
+  private damageFlashAlpha = 0;
 
-  constructor(container: HTMLElement, params: WorldParams, callbacks: HudCallbacks, viewmodel?: ViewmodelSystem) {
+  constructor(
+    container: HTMLElement,
+    params: WorldParams,
+    callbacks: HudCallbacks,
+    viewmodel?: ViewmodelSystem,
+    renderOpts?: RenderOptSettings,
+    enemyCfg?: ThroneAngelConfig,
+    movementStats?: PlayerMovementStats
+  ) {
     container.innerHTML = `
       <div id="hud">
         <div id="telemetry" class="panel">
@@ -54,8 +104,15 @@ export class WorldHud {
           <div class="telemetry-row"><span>FRAME</span><span id="hud-frametime">—</span></div>
           <div class="telemetry-row"><span>GPU</span><span id="hud-gputime">—</span></div>
           <div class="telemetry-row"><span>SPEED</span><span id="hud-speed">0.0 m/s</span></div>
+          <div class="telemetry-row"><span>HP</span><span id="hud-hp">100 / 100</span></div>
+          <div id="hud-god-badge" style="display:none;color:#ffd166;font-size:10px;font-weight:700;letter-spacing:0.1em;margin-top:2px;">★ GOD MODE</div>
           <div id="gas-warning">⚠ MUSTARD GAS PERIMETER</div>
         </div>
+        <div id="hud-hotkeys" style="position:fixed;left:16px;bottom:14px;padding:6px 10px;background:rgba(12,10,10,0.68);border:1px solid rgba(255,255,255,0.12);border-radius:6px;font:11px/1.4 monospace;color:rgba(240,235,228,0.86);pointer-events:none;z-index:12;letter-spacing:0.03em;">
+          <b>[1]</b> +5 &nbsp; <b>[2]</b> +20 &nbsp; <b>[3]</b> Kill All &nbsp; <b>[4]</b> Full HP &nbsp; <b>[5]</b> God Mode &nbsp; <b>[K]</b> Respawn
+        </div>
+        <div id="spawn-countdown" style="display:none;position:fixed;inset:0;align-items:center;justify-content:center;font:800 96px/1 sans-serif;color:#fff4df;text-shadow:0 6px 28px rgba(0,0,0,0.85);pointer-events:none;z-index:25;"></div>
+        <div id="damage-flash" style="position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle,transparent 38%,rgba(190,22,12,0.72) 100%);opacity:0;z-index:20;"></div>
 
         <div id="controls" class="panel">
           <div class="panel-header">
@@ -72,6 +129,159 @@ export class WorldHud {
                 </div>
               </div>
             </details>
+
+            ${
+              movementStats
+                ? `
+            <details class="hud-section">
+              <summary>Sprint & Stamina</summary>
+              <div class="hud-section-body">
+                <div class="control-label"><span>Sprint × Walk</span><span id="val-mv-sspd" class="val">${movementStats.sprintSpeedMult.toFixed(2)}×</span></div>
+                <input id="rng-mv-sspd" type="range" min="1.05" max="2.2" step="0.02" value="${movementStats.sprintSpeedMult}" />
+                <div class="control-label"><span>Stamina Capacity</span><span id="val-mv-scap" class="val">${Math.round(movementStats.staminaCapacity)}</span></div>
+                <input id="rng-mv-scap" type="range" min="20" max="250" step="5" value="${movementStats.staminaCapacity}" />
+                <div class="control-label"><span>Drain Rate</span><span id="val-mv-sdrain" class="val">${Math.round(movementStats.staminaDrainRate)}/s</span></div>
+                <input id="rng-mv-sdrain" type="range" min="5" max="80" step="1" value="${movementStats.staminaDrainRate}" />
+                <div class="control-label"><span>Refill Rate</span><span id="val-mv-srefill" class="val">${Math.round(movementStats.staminaRefillRate)}/s</span></div>
+                <input id="rng-mv-srefill" type="range" min="5" max="80" step="1" value="${movementStats.staminaRefillRate}" />
+                <div class="control-label"><span>Refill Delay</span><span id="val-mv-sdelay" class="val">${movementStats.staminaRefillDelay.toFixed(2)}s</span></div>
+                <input id="rng-mv-sdelay" type="range" min="0" max="2.5" step="0.05" value="${movementStats.staminaRefillDelay}" />
+                <div class="control-label"><span>Exhausted Threshold</span><span id="val-mv-sexh" class="val">${Math.round(movementStats.staminaExhaustedThreshold * 100)}%</span></div>
+                <input id="rng-mv-sexh" type="range" min="0.1" max="0.8" step="0.02" value="${movementStats.staminaExhaustedThreshold}" />
+                <div class="control-label"><span>Gun Raise Time</span><span id="val-mv-raise" class="val">${movementStats.gunRaiseTime.toFixed(2)}s</span></div>
+                <input id="rng-mv-raise" type="range" min="0.04" max="0.5" step="0.01" value="${movementStats.gunRaiseTime}" />
+                <div class="control-label"><span>Sprint FOV Boost</span><span id="val-mv-sfov" class="val">+${movementStats.fovSprintBoost.toFixed(1)}°</span></div>
+                <input id="rng-mv-sfov" type="range" min="0" max="16" step="0.5" value="${movementStats.fovSprintBoost}" />
+                <div class="control-label"><span>Sprint Cam Bob</span><span id="val-mv-sbob" class="val">${movementStats.sprintBobAmp.toFixed(3)}</span></div>
+                <input id="rng-mv-sbob" type="range" min="0" max="0.08" step="0.002" value="${movementStats.sprintBobAmp}" />
+                <div class="btn-grid" style="margin-top:6px;">
+                  <button id="btn-mv-save" class="btn" type="button">Save</button>
+                  <button id="btn-mv-reset" class="btn btn-subtle" type="button">Reset Defaults</button>
+                </div>
+                <div id="status-mv-save" style="font-size:10px;opacity:0.8;margin-top:3px;">Saved</div>
+              </div>
+            </details>
+            `
+                : ''
+            }
+
+            ${
+              enemyCfg
+                ? `
+            <details class="hud-section" open>
+              <summary>Throne Angel Horde</summary>
+              <div class="hud-section-body">
+                <div class="control-label"><span>Squad / State</span><span id="val-enemy-stats" class="val">0 / 0 · IDLE</span></div>
+                <div class="control-label"><span>Enemy CPU / Rings</span><span id="val-enemy-cpu" class="val">0.00 ms · 0 rings</span></div>
+                <div class="btn-grid">
+                  <button id="btn-enemy-patrol" class="btn btn-subtle" type="button">Patrol POIs</button>
+                  <button id="btn-enemy-spawn5" class="btn btn-subtle" type="button">Spawn 5</button>
+                  <button id="btn-enemy-spawn40" class="btn btn-subtle" type="button">Spawn 40</button>
+                  <button id="btn-enemy-spawn80" class="btn btn-subtle" type="button">Spawn 80</button>
+                  <button id="btn-enemy-spawn150" class="btn btn-subtle" type="button">Spawn 150</button>
+                  <button id="btn-enemy-spawn300" class="btn btn-subtle" type="button">Spawn 300</button>
+                  <button id="btn-enemy-clear" class="btn btn-subtle" type="button">Clear</button>
+                  <button id="btn-player-respawn" class="btn btn-subtle" type="button">Respawn (K)</button>
+                </div>
+                <div class="control-label"><span>Patrol Speed</span><span id="val-en-pspd" class="val">${enemyCfg.patrolSpeed.toFixed(1)}</span></div>
+                <input id="rng-en-pspd" type="range" min="0.5" max="10" step="0.1" value="${enemyCfg.patrolSpeed}" />
+                <div class="control-label"><span>Notice Range</span><span id="val-en-notice" class="val">${enemyCfg.noticeRange}m</span></div>
+                <input id="rng-en-notice" type="range" min="8" max="120" step="1" value="${enemyCfg.noticeRange}" />
+                <div class="control-label"><span>Alarm Spread</span><span id="val-en-spread" class="val">${enemyCfg.alarmSpreadSpeed} m/s</span></div>
+                <input id="rng-en-spread" type="range" min="8" max="120" step="2" value="${enemyCfg.alarmSpreadSpeed}" />
+                <div class="control-label"><span>Stare Time</span><span id="val-en-stare" class="val">${enemyCfg.stareTime.toFixed(1)}s</span></div>
+                <input id="rng-en-stare" type="range" min="0.2" max="4.0" step="0.1" value="${enemyCfg.stareTime}" />
+                <div class="control-label"><span>Hunt × Walk</span><span id="val-en-hspd" class="val">${enemyCfg.huntSpeedMult.toFixed(2)}×</span></div>
+                <input id="rng-en-hspd" type="range" min="0.6" max="2.2" step="0.02" value="${enemyCfg.huntSpeedMult}" />
+                <div class="control-label"><span>Hunt Min × Walk</span><span id="val-en-hmin" class="val">${enemyCfg.huntMultMin.toFixed(2)}×</span></div>
+                <input id="rng-en-hmin" type="range" min="0.5" max="2.0" step="0.01" value="${enemyCfg.huntMultMin}" />
+                <div class="control-label"><span>Hunt Max × Walk</span><span id="val-en-hmax" class="val">${enemyCfg.huntMultMax.toFixed(2)}×</span></div>
+                <input id="rng-en-hmax" type="range" min="0.6" max="2.5" step="0.01" value="${enemyCfg.huntMultMax}" />
+                <div class="control-label"><span>Turn Rate</span><span id="val-en-turn" class="val">${enemyCfg.turnRate.toFixed(1)} rad/s</span></div>
+                <input id="rng-en-turn" type="range" min="0.4" max="8.0" step="0.1" value="${enemyCfg.turnRate}" />
+                <div class="control-label"><span>Spacing</span><span id="val-en-space" class="val">${enemyCfg.spacing.toFixed(1)}m</span></div>
+                <input id="rng-en-space" type="range" min="1.5" max="12" step="0.2" value="${enemyCfg.spacing}" />
+                <div class="control-label"><span>Enemy Damage</span><span id="val-en-edmg" class="val">${enemyCfg.damage}</span></div>
+                <input id="rng-en-edmg" type="range" min="1" max="50" step="1" value="${enemyCfg.damage}" />
+                <div class="control-label"><span>Spawn Rate</span><span id="val-en-srate" class="val">${enemyCfg.spawnRate.toFixed(1)}/s</span></div>
+                <input id="rng-en-srate" type="range" min="0" max="10" step="0.2" value="${enemyCfg.spawnRate}" />
+                <div class="control-label"><span>Max Alive</span><span id="val-en-max" class="val">${enemyCfg.maxAlive}</span></div>
+                <input id="rng-en-max" type="range" min="1" max="300" step="1" value="${enemyCfg.maxAlive}" />
+                <div class="control-label"><span>Grunt Health</span><span id="val-enemy-hp" class="val">${enemyCfg.maxHealth}</span></div>
+                <input id="rng-enemy-hp" type="range" min="1" max="200" step="1" value="${enemyCfg.maxHealth}" />
+                <div class="control-label"><span>Shot Damage</span><span id="val-enemy-dmg" class="val">${enemyCfg.bulletDamage}</span></div>
+                <input id="rng-enemy-dmg" type="range" min="1" max="100" step="1" value="${enemyCfg.bulletDamage}" />
+                <div class="control-label"><span>Spin: Patrol</span><span id="val-en-spidle" class="val">${enemyCfg.spinIdle.toFixed(2)}×</span></div>
+                <input id="rng-en-spidle" type="range" min="0" max="4" step="0.05" value="${enemyCfg.spinIdle}" />
+                <div class="control-label"><span>Spin: Hunt</span><span id="val-en-sphunt" class="val">${enemyCfg.spinHunt.toFixed(2)}×</span></div>
+                <input id="rng-en-sphunt" type="range" min="0" max="5" step="0.05" value="${enemyCfg.spinHunt}" />
+                <div class="control-label"><span>Spin: Ram</span><span id="val-en-spatk" class="val">${enemyCfg.spinAttack.toFixed(2)}×</span></div>
+                <input id="rng-en-spatk" type="range" min="0" max="6" step="0.05" value="${enemyCfg.spinAttack}" />
+                <div class="control-label"><span>Spin Blend</span><span id="val-en-blend" class="val">${enemyCfg.transitionSpeed.toFixed(1)}</span></div>
+                <input id="rng-en-blend" type="range" min="0.5" max="20" step="0.5" value="${enemyCfg.transitionSpeed}" />
+                <div class="btn-grid" style="margin-top:6px;">
+                  <button id="btn-enemy-save" class="btn" type="button">Save</button>
+                  <button id="btn-enemy-reset" class="btn btn-subtle" type="button">Reset Defaults</button>
+                </div>
+                <div id="status-enemy-save" style="font-size:10px;opacity:0.8;margin-top:3px;">Saved</div>
+              </div>
+            </details>
+            `
+                : ''
+            }
+
+            ${
+              renderOpts
+                ? `
+            <details class="hud-section" open>
+              <summary>Performance & Resolution</summary>
+              <div class="hud-section-body">
+                <div class="control-group">
+                  <div class="control-label"><span>Render Scale</span><span id="val-opt-scale" class="val">${renderOpts.renderScale.toFixed(2)}×</span></div>
+                  <input id="rng-opt-scale" type="range" min="0.5" max="1.0" step="0.05" value="${renderOpts.renderScale}" />
+                </div>
+                <div class="control-label"><span>3D Target</span><span id="val-opt-res" class="val">—</span></div>
+                <div class="control-group" style="display:flex;flex-direction:column;gap:4px;margin-top:4px;font-size:11px;">
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                    <input id="chk-opt-dpr15" type="checkbox" ${renderOpts.dprCap15 ? 'checked' : ''} />
+                    <span>Cap DPR at 1.5× (vs 2.0×)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                    <input id="chk-opt-auto" type="checkbox" ${renderOpts.autoRenderScale ? 'checked' : ''} />
+                    <span>Auto Render Scale (GPU budget)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                    <input id="chk-opt-godrays" type="checkbox" ${renderOpts.halfResGodRays ? 'checked' : ''} />
+                    <span>Half-Res God Rays</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                    <input id="chk-opt-bloom" type="checkbox" ${renderOpts.halfResBloom ? 'checked' : ''} />
+                    <span>Half-Res Bloom</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                    <input id="chk-opt-shadows" type="checkbox" ${renderOpts.smartShadows ? 'checked' : ''} />
+                    <span>Smart Shadow Updates (6m move)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                    <input id="chk-opt-cull" type="checkbox" ${renderOpts.cullSmallProps ? 'checked' : ''} />
+                    <span>Distance-Cull Grass & Stakes</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                    <input id="chk-opt-precompile" type="checkbox" ${renderOpts.precompileShaders ? 'checked' : ''} />
+                    <span>Precompile Shaders (reload)</span>
+                  </label>
+                </div>
+                <div class="control-label" style="margin-top:4px;"><span>Precompile</span><span id="val-opt-compile" class="val">—</span></div>
+                <div class="btn-grid" style="margin-top:6px;">
+                  <button id="btn-perf-save" class="btn" type="button">Save</button>
+                  <button id="btn-perf-reset" class="btn btn-subtle" type="button">Reset Defaults</button>
+                </div>
+                <div id="status-perf-save" style="font-size:10px;opacity:0.8;margin-top:3px;">Saved</div>
+              </div>
+            </details>
+            `
+                : ''
+            }
 
             ${
               viewmodel
@@ -194,6 +404,11 @@ export class WorldHud {
                   <div class="control-label"><span>Foliage & Trees Density</span><span id="val-foliage" class="val">${params.foliageDensity.toFixed(2)}</span></div>
                   <input id="rng-foliage" type="range" min="0.1" max="2.0" step="0.05" value="${params.foliageDensity}" />
                 </div>
+                <div class="btn-grid" style="margin-top:6px;">
+                  <button id="btn-world-save" class="btn" type="button">Save</button>
+                  <button id="btn-world-reset" class="btn btn-subtle" type="button">Reset Defaults</button>
+                </div>
+                <div id="status-world-save" style="font-size:10px;opacity:0.8;margin-top:3px;">Saved</div>
               </div>
             </details>
 
@@ -227,6 +442,17 @@ export class WorldHud {
           <span><span class="kbd">F2</span> HUD</span>
           <span><span class="kbd">F3</span> Rig Studio</span>
           <span><span class="kbd">F4</span> Atmosphere</span>
+          <span><span class="kbd">F5</span> Sound</span>
+        </div>
+
+        <div id="stamina-hud" class="panel full">
+          <div class="dash-header">
+            <span class="dash-label">STAMINA</span>
+            <span id="stamina-pct" class="dash-count">100%</span>
+          </div>
+          <div class="stamina-bar-track">
+            <div id="stamina-fill" class="stamina-bar-fill"></div>
+          </div>
         </div>
 
         <div id="dash-hud" class="panel">
@@ -252,18 +478,233 @@ export class WorldHud {
     this.dashHudEl = container.querySelector('#dash-hud')!;
     this.dashBarsEl = container.querySelector('#dash-bars')!;
     this.dashCountEl = container.querySelector('#dash-count')!;
+    this.staminaHudEl = container.querySelector('#stamina-hud');
+    this.staminaFillEl = container.querySelector('#stamina-fill');
+    this.staminaPctEl = container.querySelector('#stamina-pct');
     this.hudRootEl = container.querySelector('#hud')!;
     this.controlsPanelEl = container.querySelector('#controls')!;
     this.crosshairEl = container.querySelector('#crosshair')!;
     this.gasVignetteEl = container.querySelector('#gas-vignette')!;
     this.gasWarningEl = container.querySelector('#gas-warning')!;
+    this.playerHpEl = container.querySelector('#hud-hp');
+    this.damageFlashEl = container.querySelector('#damage-flash');
+    this.countdownEl = container.querySelector('#spawn-countdown');
+    this.godBadgeEl = container.querySelector('#hud-god-badge');
 
     const controlsPanel = this.controlsPanelEl;
     const collapseBtn = container.querySelector('#btn-collapse') as HTMLButtonElement;
+    this.collapseBtnEl = collapseBtn;
     collapseBtn.addEventListener('click', () => {
       controlsPanel.classList.toggle('collapsed');
       collapseBtn.textContent = controlsPanel.classList.contains('collapsed') ? 'Controls' : 'Hide';
     });
+
+    if (renderOpts) {
+      const scaleRng = container.querySelector('#rng-opt-scale') as HTMLInputElement;
+      const scaleVal = container.querySelector('#val-opt-scale') as HTMLElement;
+      const resVal = container.querySelector('#val-opt-res') as HTMLElement;
+      const dprChk = container.querySelector('#chk-opt-dpr15') as HTMLInputElement;
+      const autoChk = container.querySelector('#chk-opt-auto') as HTMLInputElement;
+      const godChk = container.querySelector('#chk-opt-godrays') as HTMLInputElement;
+      const bloomChk = container.querySelector('#chk-opt-bloom') as HTMLInputElement;
+      const shadowChk = container.querySelector('#chk-opt-shadows') as HTMLInputElement;
+      const cullChk = container.querySelector('#chk-opt-cull') as HTMLInputElement;
+      const precompileChk = container.querySelector('#chk-opt-precompile') as HTMLInputElement;
+      this.renderScaleInput = scaleRng;
+      this.renderScaleValEl = scaleVal;
+      this.renderResValEl = resVal;
+      this.compileValEl = container.querySelector('#val-opt-compile') as HTMLElement;
+
+      const perfStatus = container.querySelector('#status-perf-save') as HTMLElement | null;
+      const setPerfStatus = (msg: string, dirty = false) => {
+        if (!perfStatus) return;
+        perfStatus.textContent = msg;
+        perfStatus.style.color = dirty ? '#ffb347' : '';
+      };
+
+      const emit = () => {
+        setPerfStatus('● Unsaved changes', true);
+        callbacks.onRenderOptChange?.({ ...renderOpts });
+      };
+      scaleRng.addEventListener('input', () => {
+        renderOpts.renderScale = parseFloat(scaleRng.value);
+        scaleVal.textContent = `${renderOpts.renderScale.toFixed(2)}×`;
+        emit();
+      });
+      dprChk.addEventListener('change', () => {
+        renderOpts.dprCap15 = dprChk.checked;
+        emit();
+      });
+      autoChk.addEventListener('change', () => {
+        renderOpts.autoRenderScale = autoChk.checked;
+        emit();
+      });
+      godChk.addEventListener('change', () => {
+        renderOpts.halfResGodRays = godChk.checked;
+        emit();
+      });
+      bloomChk.addEventListener('change', () => {
+        renderOpts.halfResBloom = bloomChk.checked;
+        emit();
+      });
+      shadowChk.addEventListener('change', () => {
+        renderOpts.smartShadows = shadowChk.checked;
+        emit();
+      });
+      cullChk.addEventListener('change', () => {
+        renderOpts.cullSmallProps = cullChk.checked;
+        emit();
+      });
+      precompileChk.addEventListener('change', () => {
+        renderOpts.precompileShaders = precompileChk.checked;
+        emit();
+      });
+      container.querySelector('#btn-perf-save')?.addEventListener('click', async () => {
+        const msg = (await callbacks.onSaveRenderOpts?.({ ...renderOpts })) ?? 'Saved';
+        setPerfStatus(msg, false);
+      });
+      container.querySelector('#btn-perf-reset')?.addEventListener('click', () => {
+        const def = callbacks.onResetRenderOpts?.();
+        if (def) {
+          Object.assign(renderOpts, def);
+          scaleRng.value = String(renderOpts.renderScale);
+          scaleVal.textContent = `${renderOpts.renderScale.toFixed(2)}×`;
+          dprChk.checked = renderOpts.dprCap15;
+          autoChk.checked = renderOpts.autoRenderScale;
+          godChk.checked = renderOpts.halfResGodRays;
+          bloomChk.checked = renderOpts.halfResBloom;
+          shadowChk.checked = renderOpts.smartShadows;
+          cullChk.checked = renderOpts.cullSmallProps;
+          precompileChk.checked = renderOpts.precompileShaders;
+          setPerfStatus('Reset to defaults (unsaved)', true);
+        }
+      });
+    }
+
+    if (movementStats) {
+      const mvStatus = container.querySelector('#status-mv-save') as HTMLElement | null;
+      const setMvStatus = (msg: string, dirty = false) => {
+        if (!mvStatus) return;
+        mvStatus.textContent = msg;
+        mvStatus.style.color = dirty ? '#ffb347' : '';
+      };
+      const emitMv = () => {
+        setMvStatus('● Unsaved changes', true);
+        callbacks.onMovementStatsChange?.({ ...movementStats });
+      };
+      const mvBinders: Array<{ sel: string; valSel: string; get: () => number; fmt: (v: number) => string; set: (v: number) => void }> = [
+        { sel: '#rng-mv-sspd', valSel: '#val-mv-sspd', get: () => movementStats.sprintSpeedMult, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { movementStats.sprintSpeedMult = v; } },
+        { sel: '#rng-mv-scap', valSel: '#val-mv-scap', get: () => movementStats.staminaCapacity, fmt: (v) => `${Math.round(v)}`, set: (v) => { movementStats.staminaCapacity = v; } },
+        { sel: '#rng-mv-sdrain', valSel: '#val-mv-sdrain', get: () => movementStats.staminaDrainRate, fmt: (v) => `${Math.round(v)}/s`, set: (v) => { movementStats.staminaDrainRate = v; } },
+        { sel: '#rng-mv-srefill', valSel: '#val-mv-srefill', get: () => movementStats.staminaRefillRate, fmt: (v) => `${Math.round(v)}/s`, set: (v) => { movementStats.staminaRefillRate = v; } },
+        { sel: '#rng-mv-sdelay', valSel: '#val-mv-sdelay', get: () => movementStats.staminaRefillDelay, fmt: (v) => `${v.toFixed(2)}s`, set: (v) => { movementStats.staminaRefillDelay = v; } },
+        { sel: '#rng-mv-sexh', valSel: '#val-mv-sexh', get: () => movementStats.staminaExhaustedThreshold, fmt: (v) => `${Math.round(v * 100)}%`, set: (v) => { movementStats.staminaExhaustedThreshold = v; } },
+        { sel: '#rng-mv-raise', valSel: '#val-mv-raise', get: () => movementStats.gunRaiseTime, fmt: (v) => `${v.toFixed(2)}s`, set: (v) => { movementStats.gunRaiseTime = v; } },
+        { sel: '#rng-mv-sfov', valSel: '#val-mv-sfov', get: () => movementStats.fovSprintBoost, fmt: (v) => `+${v.toFixed(1)}°`, set: (v) => { movementStats.fovSprintBoost = v; } },
+        { sel: '#rng-mv-sbob', valSel: '#val-mv-sbob', get: () => movementStats.sprintBobAmp, fmt: (v) => v.toFixed(3), set: (v) => { movementStats.sprintBobAmp = v; } },
+      ];
+      for (const b of mvBinders) {
+        const rng = container.querySelector(b.sel) as HTMLInputElement;
+        const val = container.querySelector(b.valSel) as HTMLElement;
+        rng.addEventListener('input', () => {
+          const v = parseFloat(rng.value);
+          b.set(v);
+          val.textContent = b.fmt(v);
+          emitMv();
+        });
+      }
+      container.querySelector('#btn-mv-save')?.addEventListener('click', async () => {
+        const msg = (await callbacks.onSaveMovementStats?.({ ...movementStats })) ?? 'Saved';
+        setMvStatus(msg, false);
+      });
+      container.querySelector('#btn-mv-reset')?.addEventListener('click', () => {
+        const def = callbacks.onResetMovementStats?.();
+        if (def) {
+          Object.assign(movementStats, def);
+          for (const b of mvBinders) {
+            const rng = container.querySelector(b.sel) as HTMLInputElement;
+            const val = container.querySelector(b.valSel) as HTMLElement;
+            const v = b.get();
+            rng.value = String(v);
+            val.textContent = b.fmt(v);
+          }
+          setMvStatus('Reset to defaults (unsaved)', true);
+        }
+      });
+    }
+
+    if (enemyCfg) {
+      this.enemyStatsEl = container.querySelector('#val-enemy-stats') as HTMLElement;
+      this.enemyCpuEl = container.querySelector('#val-enemy-cpu') as HTMLElement;
+      const enemyStatus = container.querySelector('#status-enemy-save') as HTMLElement | null;
+      const setEnemyStatus = (msg: string, dirty = false) => {
+        if (!enemyStatus) return;
+        enemyStatus.textContent = msg;
+        enemyStatus.style.color = dirty ? '#ffb347' : '';
+      };
+
+      const emitEnemy = () => {
+        setEnemyStatus('● Unsaved changes', true);
+        callbacks.onEnemyConfigChange?.({ ...enemyCfg });
+      };
+      container.querySelector('#btn-enemy-patrol')?.addEventListener('click', () => callbacks.onSpawnPatrols?.());
+      container.querySelector('#btn-enemy-spawn5')?.addEventListener('click', () => callbacks.onSpawnEnemies?.(5, false));
+      container.querySelector('#btn-enemy-spawn40')?.addEventListener('click', () => callbacks.onSpawnEnemies?.(40, true));
+      container.querySelector('#btn-enemy-spawn80')?.addEventListener('click', () => callbacks.onSpawnEnemies?.(80, true));
+      container.querySelector('#btn-enemy-spawn150')?.addEventListener('click', () => callbacks.onSpawnEnemies?.(150, true));
+      container.querySelector('#btn-enemy-spawn300')?.addEventListener('click', () => callbacks.onSpawnEnemies?.(300, true));
+      container.querySelector('#btn-enemy-clear')?.addEventListener('click', () => callbacks.onClearEnemies?.());
+      container.querySelector('#btn-player-respawn')?.addEventListener('click', () => callbacks.onPlayerRespawn?.());
+
+      const enemyBinders: Array<{ sel: string; valSel: string; get: () => number; fmt: (v: number) => string; set: (v: number) => void }> = [
+        { sel: '#rng-en-pspd', valSel: '#val-en-pspd', get: () => enemyCfg.patrolSpeed, fmt: (v) => v.toFixed(1), set: (v) => { enemyCfg.patrolSpeed = v; } },
+        { sel: '#rng-en-notice', valSel: '#val-en-notice', get: () => enemyCfg.noticeRange, fmt: (v) => `${Math.round(v)}m`, set: (v) => { enemyCfg.noticeRange = v; } },
+        { sel: '#rng-en-spread', valSel: '#val-en-spread', get: () => enemyCfg.alarmSpreadSpeed, fmt: (v) => `${Math.round(v)} m/s`, set: (v) => { enemyCfg.alarmSpreadSpeed = v; } },
+        { sel: '#rng-en-stare', valSel: '#val-en-stare', get: () => enemyCfg.stareTime, fmt: (v) => `${v.toFixed(1)}s`, set: (v) => { enemyCfg.stareTime = v; } },
+        { sel: '#rng-en-hspd', valSel: '#val-en-hspd', get: () => enemyCfg.huntSpeedMult, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { enemyCfg.huntSpeedMult = v; } },
+        { sel: '#rng-en-hmin', valSel: '#val-en-hmin', get: () => enemyCfg.huntMultMin, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { enemyCfg.huntMultMin = v; } },
+        { sel: '#rng-en-hmax', valSel: '#val-en-hmax', get: () => enemyCfg.huntMultMax, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { enemyCfg.huntMultMax = v; } },
+        { sel: '#rng-en-turn', valSel: '#val-en-turn', get: () => enemyCfg.turnRate, fmt: (v) => `${v.toFixed(1)} rad/s`, set: (v) => { enemyCfg.turnRate = v; } },
+        { sel: '#rng-en-space', valSel: '#val-en-space', get: () => enemyCfg.spacing, fmt: (v) => `${v.toFixed(1)}m`, set: (v) => { enemyCfg.spacing = v; } },
+        { sel: '#rng-en-edmg', valSel: '#val-en-edmg', get: () => enemyCfg.damage, fmt: (v) => `${Math.round(v)}`, set: (v) => { enemyCfg.damage = v; } },
+        { sel: '#rng-en-srate', valSel: '#val-en-srate', get: () => enemyCfg.spawnRate, fmt: (v) => `${v.toFixed(1)}/s`, set: (v) => { enemyCfg.spawnRate = v; } },
+        { sel: '#rng-en-max', valSel: '#val-en-max', get: () => enemyCfg.maxAlive, fmt: (v) => `${Math.round(v)}`, set: (v) => { enemyCfg.maxAlive = v; } },
+        { sel: '#rng-enemy-hp', valSel: '#val-enemy-hp', get: () => enemyCfg.maxHealth, fmt: (v) => `${Math.round(v)}`, set: (v) => { enemyCfg.maxHealth = v; } },
+        { sel: '#rng-enemy-dmg', valSel: '#val-enemy-dmg', get: () => enemyCfg.bulletDamage, fmt: (v) => `${Math.round(v)}`, set: (v) => { enemyCfg.bulletDamage = v; } },
+        { sel: '#rng-en-spidle', valSel: '#val-en-spidle', get: () => enemyCfg.spinIdle, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { enemyCfg.spinIdle = v; } },
+        { sel: '#rng-en-sphunt', valSel: '#val-en-sphunt', get: () => enemyCfg.spinHunt, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { enemyCfg.spinHunt = v; } },
+        { sel: '#rng-en-spatk', valSel: '#val-en-spatk', get: () => enemyCfg.spinAttack, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { enemyCfg.spinAttack = v; } },
+        { sel: '#rng-en-blend', valSel: '#val-en-blend', get: () => enemyCfg.transitionSpeed, fmt: (v) => v.toFixed(1), set: (v) => { enemyCfg.transitionSpeed = v; } },
+      ];
+      for (const b of enemyBinders) {
+        const rng = container.querySelector(b.sel) as HTMLInputElement;
+        const val = container.querySelector(b.valSel) as HTMLElement;
+        rng.addEventListener('input', () => {
+          const v = parseFloat(rng.value);
+          b.set(v);
+          val.textContent = b.fmt(v);
+          emitEnemy();
+        });
+      }
+      container.querySelector('#btn-enemy-save')?.addEventListener('click', async () => {
+        const msg = (await callbacks.onSaveEnemyConfig?.({ ...enemyCfg })) ?? 'Saved';
+        setEnemyStatus(msg, false);
+      });
+      container.querySelector('#btn-enemy-reset')?.addEventListener('click', () => {
+        const def = callbacks.onResetEnemyConfig?.();
+        if (def) {
+          Object.assign(enemyCfg, def);
+          for (const b of enemyBinders) {
+            const rng = container.querySelector(b.sel) as HTMLInputElement;
+            const val = container.querySelector(b.valSel) as HTMLElement;
+            const v = b.get();
+            rng.value = String(v);
+            val.textContent = b.fmt(v);
+          }
+          setEnemyStatus('Reset to defaults (unsaved)', true);
+        }
+      });
+    }
 
     window.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
@@ -276,9 +717,31 @@ export class WorldHud {
       }
     });
 
+    const worldStatus = container.querySelector('#status-world-save') as HTMLElement | null;
+    const setWorldStatus = (msg: string, dirty = false) => {
+      if (!worldStatus) return;
+      worldStatus.textContent = msg;
+      worldStatus.style.color = dirty ? '#ffb347' : '';
+    };
+    container.querySelector('#btn-world-save')?.addEventListener('click', async () => {
+      const msg = (await callbacks.onSaveWorldParams?.({ ...params })) ?? 'Saved';
+      setWorldStatus(msg, false);
+    });
+    container.querySelector('#btn-world-reset')?.addEventListener('click', () => {
+      const def = callbacks.onResetWorldParams?.();
+      if (def) {
+        Object.assign(params, def);
+        setWorldStatus('Reset to defaults (unsaved)', true);
+        callbacks.onParamsChange(true);
+      }
+    });
+
     const seedInput = container.querySelector('#inp-seed') as HTMLInputElement;
     const randBtn = container.querySelector('#btn-rand-seed') as HTMLButtonElement;
-    seedInput.addEventListener('change', () => callbacks.onSeedChange(seedInput.value.trim() || 'faith-breachers'));
+    seedInput.addEventListener('change', () => {
+      setWorldStatus('● Unsaved changes', true);
+      callbacks.onSeedChange(seedInput.value.trim() || 'faith-breachers');
+    });
     randBtn.addEventListener('click', () => {
       const next = `fb-${Math.random().toString(36).slice(2, 8)}`;
       seedInput.value = next;
@@ -522,6 +985,75 @@ export class WorldHud {
     this.crosshairEl.classList.toggle('active', locked);
   }
 
+  public updateRenderScaleDisplay(scale: number, width: number, height: number, auto = false): void {
+    if (this.renderScaleInput) {
+      this.renderScaleInput.value = String(scale);
+    }
+    if (this.renderScaleValEl) {
+      this.renderScaleValEl.textContent = auto ? `${scale.toFixed(2)}× (auto)` : `${scale.toFixed(2)}×`;
+    }
+    if (this.renderResValEl) {
+      this.renderResValEl.textContent = `${width}×${height}`;
+    }
+  }
+
+  public setCompileTimeDisplay(text: string): void {
+    if (this.compileValEl) {
+      this.compileValEl.textContent = text;
+    }
+  }
+
+  public setEnemyStatsDisplay(alive: number, total: number, hordeState = 'IDLE'): void {
+    if (this.enemyStatsEl) {
+      this.enemyStatsEl.textContent = `${alive} / ${total} · ${hordeState}`;
+    }
+  }
+
+  public setEnemyCpuDisplay(cpuMs: number, ringsCount: number): void {
+    if (this.enemyCpuEl) {
+      this.enemyCpuEl.textContent = `${cpuMs.toFixed(2)} ms · ${ringsCount} rings`;
+    }
+  }
+
+  public setPlayerHealthDisplay(hp: number, maxHp: number, godMode = false): void {
+    if (this.playerHpEl) {
+      this.playerHpEl.textContent = godMode ? `${Math.max(0, Math.ceil(hp))} / ${maxHp} (GOD)` : `${Math.max(0, Math.ceil(hp))} / ${maxHp}`;
+    }
+    if (this.godBadgeEl) {
+      this.godBadgeEl.style.display = godMode ? 'block' : 'none';
+    }
+  }
+
+  public collapseControlsPanel(): void {
+    this.controlsPanelEl.classList.add('collapsed');
+    if (this.collapseBtnEl) this.collapseBtnEl.textContent = 'Controls';
+  }
+
+  public setCountdown(text: string | null): void {
+    if (!this.countdownEl) return;
+    if (text === null) {
+      this.countdownEl.style.display = 'none';
+      this.countdownEl.textContent = '';
+    } else {
+      this.countdownEl.style.display = 'flex';
+      this.countdownEl.textContent = text;
+    }
+  }
+
+  public triggerDamageFlash(intensity = 1.0): void {
+    this.damageFlashAlpha = Math.min(1, Math.max(this.damageFlashAlpha, intensity));
+  }
+
+  public updateDamageFlash(dt: number): void {
+    if (!this.damageFlashEl) return;
+    if (this.damageFlashAlpha > 0.005) {
+      this.damageFlashAlpha = Math.max(0, this.damageFlashAlpha - dt * 2.8);
+      this.damageFlashEl.style.opacity = this.damageFlashAlpha.toFixed(3);
+    } else if (this.damageFlashEl.style.opacity !== '0') {
+      this.damageFlashEl.style.opacity = '0';
+    }
+  }
+
   private renderDashBars(maxCharges: number): void {
     if (this.lastDashBarCount === maxCharges) return;
     this.lastDashBarCount = maxCharges;
@@ -578,6 +1110,13 @@ export class WorldHud {
           pip.classList.remove('ready');
           fill.style.width = '0%';
         }
+      }
+      if (this.staminaHudEl && this.staminaFillEl && this.staminaPctEl) {
+        const frac = movement.maxStamina > 0 ? Math.max(0, Math.min(1, movement.stamina / movement.maxStamina)) : 1;
+        this.staminaFillEl.style.width = `${(frac * 100).toFixed(1)}%`;
+        this.staminaPctEl.textContent = movement.staminaExhausted ? 'EXHAUSTED' : `${Math.round(frac * 100)}%`;
+        this.staminaHudEl.classList.toggle('exhausted', movement.staminaExhausted);
+        this.staminaHudEl.classList.toggle('full', frac >= 0.999 && !movement.staminaExhausted);
       }
     }
     this.gasVignetteEl.style.opacity = String(Math.min(1, Math.max(0, gasIntensity)));

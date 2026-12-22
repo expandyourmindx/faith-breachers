@@ -5,7 +5,9 @@ import { hash2D } from './noise';
 import { SharedPropAssets } from './props';
 import {
   OBELISK_SCATTER_MULT,
+  PROP_CULL_ENABLED,
   applySharedFogToGroup,
+  patchMaterialWithDistanceShrink,
   patchMaterialWithSharedFog,
   updateSharedFogUniforms,
 } from './sharedFog';
@@ -16,6 +18,11 @@ const CHUNK_SEGMENTS = 48;
 const CHUNK_MIN = -6; // -528m..+528m (1056m x 1056m total, 12x12 = 144 chunks)
 const CHUNK_MAX = 5;
 const LANDMARK_CELL = 290;
+const CHUNK_HALF_DIAG = CHUNK_SIZE * 0.7072; // ~62.2m
+const GRASS_CULL_START = 105;
+const GRASS_CULL_END = 145;
+const STAKE_CULL_START = 130;
+const STAKE_CULL_END = 180;
 
 const COLOR_TUNDRA = new THREE.Color('#872d25');
 const COLOR_BURNED = new THREE.Color('#66615c');
@@ -31,9 +38,13 @@ interface ChunkData {
   key: string;
   cx: number;
   cz: number;
+  centerX: number;
+  centerZ: number;
   group: THREE.Group;
   terrainGeo: THREE.BufferGeometry;
   waterGeo?: THREE.BufferGeometry;
+  grassInst?: THREE.InstancedMesh;
+  stakeInst?: THREE.InstancedMesh;
 }
 
 export class ChunkManager {
@@ -54,6 +65,7 @@ export class ChunkManager {
   private hangingTreeGroup: THREE.Group | null = null;
   private trainDepotGroup: THREE.Group | null = null;
   private built = false;
+  private propCullingEnabled = true;
 
   constructor(
     scene: THREE.Scene,
@@ -84,6 +96,19 @@ export class ChunkManager {
     patchMaterialWithSharedFog(assets.spikeMat);
     patchMaterialWithSharedFog(assets.stakeMat);
     patchMaterialWithSharedFog(assets.stoneMat);
+    patchMaterialWithDistanceShrink(assets.grassMat, GRASS_CULL_START, GRASS_CULL_END);
+    patchMaterialWithDistanceShrink(assets.stakeMat, STAKE_CULL_START, STAKE_CULL_END);
+  }
+
+  public setPropCullingEnabled(enabled: boolean): void {
+    this.propCullingEnabled = enabled;
+    PROP_CULL_ENABLED.value = enabled ? 1.0 : 0.0;
+    if (!enabled) {
+      for (const chunk of this.chunks.values()) {
+        if (chunk.grassInst) chunk.grassInst.visible = true;
+        if (chunk.stakeInst) chunk.stakeInst.visible = true;
+      }
+    }
   }
 
   private installTerrainSplatShader(
@@ -267,8 +292,19 @@ export class ChunkManager {
     chunk.waterGeo?.dispose();
   }
 
-  public update(_cameraPos: THREE.Vector3, params: WorldParams): number {
+  public update(cameraPos: THREE.Vector3, params: WorldParams): number {
     if (this.built) {
+      if (this.propCullingEnabled) {
+        const grassCutoffSq = (GRASS_CULL_END + CHUNK_HALF_DIAG) ** 2;
+        const stakeCutoffSq = (STAKE_CULL_END + CHUNK_HALF_DIAG) ** 2;
+        for (const chunk of this.chunks.values()) {
+          const dx = chunk.centerX - cameraPos.x;
+          const dz = chunk.centerZ - cameraPos.z;
+          const dSq = dx * dx + dz * dz;
+          if (chunk.grassInst) chunk.grassInst.visible = dSq <= grassCutoffSq;
+          if (chunk.stakeInst) chunk.stakeInst.visible = dSq <= stakeCutoffSq;
+        }
+      }
       return this.chunks.size;
     }
     this.built = true;
@@ -486,26 +522,30 @@ export class ChunkManager {
       group.add(waterMesh);
     }
 
-    this.populateProps(group, cx, cz, worldX, worldZ, params);
-
-    return {
+    const chunk: ChunkData = {
       key: `${cx},${cz}`,
       cx,
       cz,
+      centerX: worldX + CHUNK_SIZE * 0.5,
+      centerZ: worldZ + CHUNK_SIZE * 0.5,
       group,
       terrainGeo: geo,
       waterGeo,
     };
+    this.populateProps(chunk, cx, cz, worldX, worldZ, params);
+
+    return chunk;
   }
 
   private populateProps(
-    group: THREE.Group,
+    chunk: ChunkData,
     cx: number,
     cz: number,
     worldX: number,
     worldZ: number,
     params: WorldParams
   ): void {
+    const group = chunk.group;
     const grassMatrices: THREE.Matrix4[] = [];
     const deadTreeMatrices: THREE.Matrix4[] = [];
     const pineMatrices: THREE.Matrix4[] = [];
@@ -610,11 +650,11 @@ export class ChunkManager {
       }
     }
 
-    this.addInstanced(group, this.assets.grassGeo, this.assets.grassMat, grassMatrices, false);
+    chunk.grassInst = this.addInstanced(group, this.assets.grassGeo, this.assets.grassMat, grassMatrices, false);
     this.addInstanced(group, this.assets.deadTreeGeo, this.assets.deadTreeMat, deadTreeMatrices, true);
     this.addInstanced(group, this.assets.pineTreeGeo, this.assets.pineTreeMat, pineMatrices, true);
     this.addInstanced(group, this.assets.spikeGeo, this.assets.spikeMat, spikeMatrices, true);
-    this.addInstanced(group, this.assets.stakeGeo, this.assets.stakeMat, stakeMatrices, true);
+    chunk.stakeInst = this.addInstanced(group, this.assets.stakeGeo, this.assets.stakeMat, stakeMatrices, true);
   }
 
   private isNearObeliskOrSpawn(x: number, z: number): boolean {
@@ -641,8 +681,8 @@ export class ChunkManager {
     mat: THREE.Material,
     matrices: THREE.Matrix4[],
     castShadow = false
-  ): void {
-    if (matrices.length === 0) return;
+  ): THREE.InstancedMesh | undefined {
+    if (matrices.length === 0) return undefined;
     const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
     for (let i = 0; i < matrices.length; i++) {
       inst.setMatrixAt(i, matrices[i]);
@@ -651,6 +691,7 @@ export class ChunkManager {
     inst.receiveShadow = true;
     inst.instanceMatrix.needsUpdate = true;
     group.add(inst);
+    return inst;
   }
 
   private registerLandmarkPads(params: WorldParams): void {

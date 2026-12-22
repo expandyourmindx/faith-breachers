@@ -297,6 +297,16 @@ export class BallisticsSystem {
     }
   }
 
+  /**
+   * Temporarily reveals one tracer, one impact particle, and one decal so
+   * `renderer.compile(scene, camera)` compiles all hitscan VFX shaders upfront.
+   */
+  public setPrecompileVisible(enable: boolean): void {
+    if (this.tracers[0] && !this.tracers[0].active) this.tracers[0].line.visible = enable;
+    if (this.particles[0] && !this.particles[0].active) this.particles[0].mesh.visible = enable;
+    if (this.decals[0] && !this.decals[0].active) this.decals[0].mesh.visible = enable;
+  }
+
   public fireAndPlay(
     weapon: string,
     muzzleWorldPos: THREE.Vector3,
