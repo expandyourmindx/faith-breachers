@@ -58,6 +58,11 @@ export class ChunkManager {
   private landmarks = new Map<string, THREE.Group>();
   private obeliskGroup: THREE.Group | null = null;
   private megaStatuesGroup: THREE.Group | null = null;
+  private reliquaryExclusion: ((x: number, z: number) => boolean) | null = null;
+
+  public setReliquaryExclusion(fn: ((x: number, z: number) => boolean) | null): void {
+    this.reliquaryExclusion = fn;
+  }
   private radarArrayGroup: THREE.Group | null = null;
   private battleLineGroup: THREE.Group | null = null;
   private crashedAirshipGroup: THREE.Group | null = null;
@@ -66,6 +71,7 @@ export class ChunkManager {
   private trainDepotGroup: THREE.Group | null = null;
   private built = false;
   private propCullingEnabled = true;
+  private grassFraction = 1.0;
 
   constructor(
     scene: THREE.Scene,
@@ -109,6 +115,16 @@ export class ChunkManager {
         if (chunk.stakeInst) chunk.stakeInst.visible = true;
       }
     }
+  }
+
+  /** Draws only the first `fraction` of each chunk's (randomly ordered) grass instances. */
+  public setGrassDensity(fraction: number): void {
+    this.grassFraction = fraction;
+    for (const chunk of this.chunks.values()) this.applyGrassDensity(chunk.grassInst);
+  }
+
+  private applyGrassDensity(inst: THREE.InstancedMesh | undefined): void {
+    if (inst) inst.count = Math.round(inst.instanceMatrix.count * this.grassFraction);
   }
 
   private installTerrainSplatShader(
@@ -563,7 +579,7 @@ export class ChunkManager {
       const wx = worldX + rx * CHUNK_SIZE;
       const wz = worldZ + rz * CHUNK_SIZE;
       const s = this.sampler.sample(wx, wz, params);
-      if (s.pathFactor > 0.15) continue;
+      if (s.pathFactor > 0.15 || this.reliquaryExclusion?.(wx, wz)) continue;
       if (s.height > params.waterLevel + 0.15 && s.biomes.tundra > 0.35 && s.riverFactor < 0.25) {
         dummy.position.set(wx, s.height - 0.05, wz);
         dummy.rotation.set(0, rx * Math.PI * 2, 0);
@@ -651,6 +667,7 @@ export class ChunkManager {
     }
 
     chunk.grassInst = this.addInstanced(group, this.assets.grassGeo, this.assets.grassMat, grassMatrices, false);
+    this.applyGrassDensity(chunk.grassInst);
     this.addInstanced(group, this.assets.deadTreeGeo, this.assets.deadTreeMat, deadTreeMatrices, true);
     this.addInstanced(group, this.assets.pineTreeGeo, this.assets.pineTreeMat, pineMatrices, true);
     this.addInstanced(group, this.assets.spikeGeo, this.assets.spikeMat, spikeMatrices, true);
@@ -658,6 +675,7 @@ export class ChunkManager {
   }
 
   private isNearObeliskOrSpawn(x: number, z: number): boolean {
+    if (this.reliquaryExclusion?.(x, z)) return true;
     if (this.sampler.megaStatues?.isInside(x, z, 6)) return true;
     if (this.sampler.radarArray?.isInside(x, z, 8)) return true;
     if (this.sampler.battleLine?.isInside(x, z, 8)) return true;
@@ -704,6 +722,7 @@ export class ChunkManager {
         const rz = hash2D(gx - 29, gz + 19, seed + 779);
         const wx = (gx + 0.2 + rx * 0.6) * LANDMARK_CELL;
         const wz = (gz + 0.2 + rz * 0.6) * LANDMARK_CELL;
+        if (this.reliquaryExclusion?.(wx, wz)) continue;
         if (this.sampler.megaStatues?.isInside(wx, wz, 20)) continue;
         if (this.sampler.radarArray?.isInside(wx, wz, 22)) continue;
         if (this.sampler.battleLine?.isInside(wx, wz, 24)) continue;
@@ -753,7 +772,8 @@ export class ChunkManager {
     const rz = hash2D(gx - 29, gz + 19, seed + 779);
     const wx = (gx + 0.2 + rx * 0.6) * LANDMARK_CELL;
     const wz = (gz + 0.2 + rz * 0.6) * LANDMARK_CELL;
-    // Do not spawn secondary ruins inside the obelisk arena, across the walkable path, sightline, or Hero POIs
+    // Do not spawn secondary ruins inside the reliquary, obelisk arena, walkable path, sightline, or Hero POIs
+    if (this.reliquaryExclusion?.(wx, wz)) return null;
     if (this.sampler.megaStatues?.isInside(wx, wz, 20)) return null;
     if (this.sampler.radarArray?.isInside(wx, wz, 22)) return null;
     if (this.sampler.battleLine?.isInside(wx, wz, 24)) return null;

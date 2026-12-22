@@ -136,6 +136,7 @@ function rigSavePlugin() {
       registerJsonSave('/__perf-save', 'src/world/savedRenderOpts.json');
       registerJsonSave('/__world-save', 'src/world/savedWorldParams.json');
       registerJsonSave('/__movement-save', 'src/player/savedMovement.json');
+      registerJsonSave('/__gameplay-save', 'src/game/savedGameplay.json');
       registerJsonSave('/__audio-save', 'src/audio/savedAudio.json');
 
       // Auto-discover audio variation files inside public/audio/<folder>/*.{ogg,mp3,m4a,webm,wav}

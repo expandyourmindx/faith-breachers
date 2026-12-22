@@ -1,0 +1,77 @@
+import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
+import { DEFAULT_GAMEPLAY_CONFIG, GAMEPLAY_SLIDERS, GameplayConfig } from '../game/gameConfig';
+
+export interface DevPanelCallbacks {
+  onSave: () => Promise<string>;
+  onSkipToHoldout: () => void;
+  onInstantCapture: () => void;
+  onRespawnBreach: () => void;
+  getGodMode: () => boolean;
+  setGodMode: (on: boolean) => void;
+}
+
+/** Dev Mode gameplay tuning panel (backquote). Hidden and inert in Player Mode. */
+export class DevPanel {
+  public open = false;
+  private gui: GUI;
+  private cheats: { godMode: boolean };
+  private cb: DevPanelCallbacks;
+
+  constructor(config: GameplayConfig, cb: DevPanelCallbacks) {
+    this.cb = cb;
+    this.gui = new GUI({ title: 'Run Tuning  ( ` )', width: 290 });
+    this.gui.domElement.id = 'dev-gui';
+
+    const tests = this.gui.addFolder('Quick Tests');
+    tests.add({ fn: cb.onSkipToHoldout }, 'fn').name('Skip to holdout');
+    tests.add({ fn: cb.onInstantCapture }, 'fn').name('Instant 100% capture');
+    tests.add({ fn: cb.onRespawnBreach }, 'fn').name('Respawn exit breach');
+    this.cheats = { godMode: cb.getGodMode() };
+    tests.add(this.cheats, 'godMode').name('God mode').onChange((on: boolean) => cb.setGodMode(on));
+
+    const folders = new Map<string, GUI>();
+    for (const s of GAMEPLAY_SLIDERS) {
+      let folder = folders.get(s.folder);
+      if (!folder) {
+        folder = this.gui.addFolder(s.folder);
+        folders.set(s.folder, folder);
+      }
+      folder.add(config, s.key, s.min, s.max, s.step).name(s.label);
+    }
+    folders.get('Run')?.add(config, 'exploreEnemyPatrols').name('POI patrols');
+
+    const saveCtl = this.gui.add({ fn: () => void this.save(saveCtl) }, 'fn').name('Save tuning');
+    this.gui
+      .add(
+        {
+          fn: () => {
+            Object.assign(config, DEFAULT_GAMEPLAY_CONFIG);
+            this.refresh();
+          },
+        },
+        'fn'
+      )
+      .name('Reset to defaults');
+    this.gui.hide();
+  }
+
+  private async save(ctl: { name: (n: string) => unknown }): Promise<void> {
+    ctl.name(await this.cb.onSave());
+    window.setTimeout(() => ctl.name('Save tuning'), 1600);
+  }
+
+  public refresh(): void {
+    this.cheats.godMode = this.cb.getGodMode();
+    for (const c of this.gui.controllersRecursive()) c.updateDisplay();
+  }
+
+  public setOpen(next: boolean): void {
+    this.open = next;
+    if (next) {
+      this.refresh();
+      this.gui.show();
+    } else {
+      this.gui.hide();
+    }
+  }
+}

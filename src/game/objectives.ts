@@ -1,0 +1,176 @@
+import * as THREE from 'three';
+import { WorldSampler } from '../world/biomes';
+import { CollisionWorld } from '../world/collision';
+import { ExitBreach, findExitBreachSpot } from '../world/exitBreach';
+import { ObeliskAltar } from '../world/obeliskAltar';
+import { SharedPropAssets } from '../world/props';
+import { WorldParams } from '../world/types';
+import { GameplayConfig } from './gameConfig';
+import { RunState } from './runState';
+
+const RELIC_LIGHT = new THREE.Color('#ffb15c');
+const FLASH_LIGHT = new THREE.Color('#dfeaff');
+const BREACH_LIGHT = new THREE.Color('#57d6ff');
+
+/**
+ * Objective loop: altar -> holdout -> lightning -> relic -> random exit breach -> extraction.
+ * Owns capture/extract progress and drives RunState; visuals live in ObeliskAltar / ExitBreach.
+ */
+export class ObjectiveSystem {
+  public readonly altar: ObeliskAltar;
+  public readonly breach = new ExitBreach();
+  /** Contextual [E] prompt for the HUD, or null. */
+  public prompt: string | null = null;
+  /** Meters to the current objective (0 when there is none). */
+  public targetDistance = 0;
+  /** True while the player stands in the zone that is charging. */
+  public inZone = false;
+  public onLightning?: () => void;
+
+  private readonly run: RunState;
+  private readonly cfg: GameplayConfig;
+  /** One light for every objective effect. Idles at intensity 0 so the scene light count never changes. */
+  private readonly light = new THREE.PointLight('#ffb15c', 0, 120, 1.3);
+  private sampler!: WorldSampler;
+  private params!: WorldParams;
+  private collisions!: CollisionWorld;
+  private relicTimer = 0;
+
+  constructor(scene: THREE.Scene, assets: SharedPropAssets, run: RunState, cfg: GameplayConfig) {
+    this.run = run;
+    this.cfg = cfg;
+    this.altar = new ObeliskAltar(assets);
+    scene.add(this.altar.group, this.breach.group, this.light);
+    run.on('phase:change', ({ to }) => {
+      this.prompt = null;
+      this.inZone = false;
+      if (to === 'menu' || to === 'reliquary') {
+        this.altar.clearEffects();
+        this.breach.group.visible = false;
+      }
+    });
+  }
+
+  private groundY = (x: number, z: number): number =>
+    Math.max(this.sampler.sample(x, z, this.params).height, this.params.waterLevel);
+
+  /** Call after every terrain rebuild: rebuilding clears `collisions`, so the altar must re-register. */
+  public rebuild(sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld): void {
+    this.sampler = sampler;
+    this.params = params;
+    this.collisions = collisions;
+    const layout = sampler.layout;
+    if (!layout) return;
+    // The bastion leaves its entrance side open, which faces back along the end of the path
+    const end = layout.samplePathAt(1);
+    this.altar.place(layout.obeliskPos.x, layout.obeliskPos.z, -end.dirX, -end.dirZ, this.groundY);
+    const p = this.altar.position;
+    collisions.addCircle(p.x, p.z, ObeliskAltar.COLLIDER_RADIUS, p.y + ObeliskAltar.COLLIDER_HEIGHT);
+    if (this.run.phase === 'extract') this.spawnBreach();
+  }
+
+  /** Handles the interact key. */
+  public interact(playerPos: THREE.Vector3): void {
+    const d = this.distTo(this.altar.position, playerPos);
+    if (this.run.phase === 'explore' && d <= this.cfg.altarInteractRadius) {
+      this.run.transition('holdout');
+    } else if (this.run.phase === 'relic_dropped' && this.relicTimer <= 0 && d <= this.cfg.relicInteractRadius) {
+      this.pickUpRelic();
+    }
+  }
+
+  public pickUpRelic(): void {
+    if (!this.run.transition('extract')) return;
+    this.altar.setRelicVisible(false);
+    this.spawnBreach();
+  }
+
+  /** Places (or re-rolls) the exit breach and resets the extraction channel. */
+  public spawnBreach(): void {
+    const spot = findExitBreachSpot(this.sampler, this.params, this.collisions, this.cfg);
+    const a = this.altar.position;
+    this.breach.spawn(spot.x, spot.z, a.x, a.z, this.groundY);
+    this.run.extractProgress = 0;
+    const p = this.breach.position;
+    this.run.emit('breach:spawn', { x: p.x, y: p.y, z: p.z });
+  }
+
+  private distTo(target: THREE.Vector3, p: THREE.Vector3): number {
+    return Math.hypot(p.x - target.x, p.z - target.z);
+  }
+
+  public update(dt: number, elapsed: number, playerPos: THREE.Vector3): void {
+    const { run, cfg, altar } = this;
+    this.prompt = null;
+    this.inZone = false;
+    this.targetDistance = 0;
+    const altarDist = this.distTo(altar.position, playerPos);
+
+    switch (run.phase) {
+      case 'explore':
+        this.targetDistance = altarDist;
+        if (altarDist <= cfg.altarInteractRadius) this.prompt = 'Activate Obelisk';
+        break;
+      case 'holdout': {
+        this.targetDistance = altarDist;
+        this.inZone = altarDist <= cfg.captureRingRadius;
+        const rate = this.inZone ? 1 : -cfg.captureDecayMultiplier;
+        run.captureProgress = Math.max(0, Math.min(1, run.captureProgress + (dt * rate) / cfg.captureDuration));
+        if (run.captureProgress >= 1 && run.transition('relic_dropped')) {
+          this.relicTimer = cfg.relicPickupDelay;
+          altar.strikeLightning();
+          altar.setRelicVisible(true);
+          this.onLightning?.();
+        }
+        break;
+      }
+      case 'relic_dropped':
+        this.targetDistance = altarDist;
+        this.relicTimer = Math.max(0, this.relicTimer - dt);
+        if (this.relicTimer <= 0) {
+          if (altarDist <= cfg.relicPickupRadius) this.pickUpRelic();
+          else if (altarDist <= cfg.relicInteractRadius) this.prompt = 'Take the Relic';
+        }
+        break;
+      case 'extract': {
+        const d = this.distTo(this.breach.position, playerPos);
+        this.targetDistance = d;
+        this.inZone = d <= cfg.exitBreachRadius;
+        const rate = this.inZone ? 1 : -cfg.extractionDecayMultiplier;
+        run.extractProgress = Math.max(
+          0,
+          Math.min(1, run.extractProgress + (dt * rate) / cfg.extractionChannelDuration)
+        );
+        if (run.extractProgress >= 1) run.transition('victory');
+        break;
+      }
+    }
+
+    const holdout = run.phase === 'holdout';
+    const spent = run.phase === 'extract' || run.phase === 'victory';
+    altar.update(dt, elapsed, cfg.captureRingRadius, run.captureProgress, spent ? 0.15 : holdout ? 1.25 : 0.8, holdout);
+    this.breach.update(elapsed, cfg.exitBreachRadius, run.extractProgress);
+    this.updateLight(elapsed);
+  }
+
+  private updateLight(elapsed: number): void {
+    const flash = this.altar.flash;
+    const a = this.altar.position;
+    if (flash > 0.02) {
+      this.light.color.copy(FLASH_LIGHT);
+      this.light.position.set(a.x, a.y + 22, a.z);
+      this.light.intensity = flash * 900;
+    } else if (this.run.phase === 'relic_dropped') {
+      this.light.color.copy(RELIC_LIGHT);
+      this.light.position.set(a.x, a.y + 5, a.z);
+      this.light.intensity = 26 + Math.sin(elapsed * 3) * 4;
+    } else if (this.run.phase === 'extract') {
+      const b = this.breach.position;
+      this.light.color.copy(BREACH_LIGHT);
+      this.light.position.set(b.x, b.y + 5, b.z);
+      this.light.intensity = 34;
+    } else {
+      this.light.intensity = 0;
+    }
+  }
+}

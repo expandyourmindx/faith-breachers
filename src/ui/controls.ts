@@ -165,8 +165,10 @@ export class ExplorerControls {
   private landVel = 0;
   private shakeIntensity = 0;
   private currentFov = DEFAULT_PLAYER_STATS.fovBase;
+  private portalFovKick = 0;
   private lastCamOffsetY = 0;
   private lastFlyMode = false;
+  public floorOverride: ((x: number, z: number) => number | null) | null = null;
 
   // Reusable scratch vectors to avoid per-frame allocations
   private readonly forwardVec = new THREE.Vector3();
@@ -176,6 +178,12 @@ export class ExplorerControls {
   private readonly yawEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   public isPointerLocked = false;
+  /** When false (menus, end screen) all keyboard and mouse look input is ignored. */
+  public enabled = false;
+  /** Player look-speed multiplier from Settings. */
+  public sensitivity = 1;
+  /** Player FOV from Settings; replaces `stats.fovBase` as the resting FOV when set. */
+  private userFov: number | null = null;
   public onLockChange?: (locked: boolean) => void;
 
   constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
@@ -195,8 +203,59 @@ export class ExplorerControls {
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
   }
 
-  public requestPointerLock(): void {
-    this.domElement.requestPointerLock?.();
+  /** Resolves to false if the browser refused (e.g. Chrome's cooldown right after ESC). */
+  public async requestPointerLock(): Promise<boolean> {
+    try {
+      await this.domElement.requestPointerLock();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public setEnabled(on: boolean): void {
+    this.enabled = on;
+    this.keys.clear();
+    this.isDragging = false;
+    this.sprintArmed = false;
+  }
+
+  /** Applies immediately, so the Settings slider previews even while the game is paused. */
+  public setBaseFov(fov: number): void {
+    this.userFov = fov;
+    this.currentFov = fov;
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Clears momentum, camera juice, and meters. Call before teleporting or starting a run. */
+  public resetMotion(): void {
+    this.velocity.set(0, 0, 0);
+    this.grounded = false;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.airJumpsLeft = this.stats.maxAirJumps;
+    this.dashCharges = this.stats.maxDashCharges;
+    this.dashRechargeTimer = 0;
+    this.dashTimer = 0;
+    this.isSprinting = false;
+    this.stamina = this.stats.staminaCapacity;
+    this.staminaExhausted = false;
+    this.staminaRefillDelayTimer = 0;
+    this.isSliding = false;
+    this.isCrouching = false;
+    this.isSlamming = false;
+    this.slideStartPending = false;
+    this.currentEyeHeight = this.stats.eyeHeight;
+    this.bobWeight = 0;
+    this.currentRoll = 0;
+    this.camera.rotation.z = 0;
+    this.landOffset = 0;
+    this.landVel = 0;
+    this.shakeIntensity = 0;
+    this.recoilPitch = 0;
+    this.recoilYaw = 0;
+    this.lastCamOffsetY = 0;
   }
 
   public resetStats(): void {
@@ -271,6 +330,7 @@ export class ExplorerControls {
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (!this.enabled) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
       e.preventDefault();
@@ -311,7 +371,7 @@ export class ExplorerControls {
   };
 
   private onMouseDown = (e: MouseEvent): void => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !this.enabled) return;
     this.isDragging = true;
     this.lastMouseX = e.clientX;
     this.lastMouseY = e.clientY;
@@ -322,6 +382,7 @@ export class ExplorerControls {
   };
 
   private onMouseMove = (e: MouseEvent): void => {
+    if (!this.enabled) return;
     let dx = 0;
     let dy = 0;
     if (this.isPointerLocked) {
@@ -336,7 +397,7 @@ export class ExplorerControls {
       return;
     }
 
-    const sensitivity = 0.0022;
+    const sensitivity = 0.0022 * this.sensitivity;
     this.yaw -= dx * sensitivity;
     this.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, this.pitch - dy * sensitivity));
   };
@@ -426,12 +487,22 @@ export class ExplorerControls {
     const bridgeY = sampler.layout?.getBridgeDeckHeight(x, z) ?? null;
     const sample = sampler.sample(x, z, params);
     const terrainY = sample.height;
+    const overrideY = this.floorOverride ? this.floorOverride(x, z) : null;
+    if (overrideY !== null) {
+      return { bridgeY, sample, terrainY, floorY: overrideY, ground: overrideY };
+    }
     const floorY = bridgeY !== null ? Math.max(terrainY, bridgeY) : terrainY;
     const ground = Math.max(params.waterLevel - 0.5, floorY);
     return { bridgeY, sample, terrainY, floorY, ground };
   }
 
-  public update(dt: number, sampler: WorldSampler, params: WorldParams, collisions?: CollisionWorld): void {
+  public update(
+    dt: number,
+    sampler: WorldSampler,
+    params: WorldParams,
+    collisions?: CollisionWorld,
+    extraCollisions?: CollisionWorld | null
+  ): void {
     this.lastFlyMode = params.flyMode;
 
     // Remove previous frame's visual camera offset so physics height never drifts
@@ -663,6 +734,7 @@ export class ExplorerControls {
 
     // Smooth horizontal collision resolution
     collisions?.resolve(this.camera.position, PLAYER_RADIUS);
+    extraCollisions?.resolve(this.camera.position, PLAYER_RADIUS);
     this.clampToWorldBoundary();
 
     // Vertical ground check & landing impact
@@ -771,15 +843,31 @@ export class ExplorerControls {
     this.camera.position.y += camOffsetY;
     this.lastCamOffsetY = camOffsetY;
 
-    // Dynamic FOV kick for speed, sprint, slide, and dash
+    // Dynamic FOV kick for speed, sprint, slide, dash, and dimensional portal shift
+    if (this.portalFovKick > 0.001) {
+      this.portalFovKick = Math.max(0, this.portalFovKick - dt * (this.portalFovKick * 9.5 + 1.5));
+    }
     const speedFactor = Math.max(0, Math.min(1, (horizSpeed - s.baseSpeed * 0.4) / (s.baseSpeed * 1.1)));
     const sprintFov = this.isSprinting ? s.fovSprintBoost : 0;
-    const targetFov = s.fovBase + speedFactor * s.fovSpeedBoost + sprintFov + (this.dashTimer > 0 ? s.fovDashBoost : 0);
+    const targetFov =
+      (this.userFov ?? s.fovBase) +
+      speedFactor * s.fovSpeedBoost +
+      sprintFov +
+      (this.dashTimer > 0 ? s.fovDashBoost : 0) +
+      this.portalFovKick;
     if (Math.abs(targetFov - this.currentFov) > 0.02) {
       this.currentFov += (targetFov - this.currentFov) * Math.min(1, dt * 11);
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  public triggerFovKick(degrees = 5.5): void {
+    this.portalFovKick = Math.max(this.portalFovKick, degrees);
+  }
+
+  public addShake(intensity: number): void {
+    this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
   }
 
   public kickCamera(basePitch = 0.022, baseYawJitter = 0.008): void {

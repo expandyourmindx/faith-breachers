@@ -306,6 +306,8 @@ export class ThroneAngelSystem {
   private alarmWaveRadius = 0;
   private alarmStareTimer = 0;
   private spawnAccum = 0;
+  private surgeRate = 0;
+  private surgeCap = 0;
   private patrolAudioAccum = 0;
 
   // Reusable zero-GC spatial hash grid for O(N) separation checks at 300 enemies
@@ -627,7 +629,69 @@ export class ThroneAngelSystem {
     };
   }
 
+  /** Spawns one wheel already hunting, 62-80m out from the player. */
+  private spawnHunter(playerPos: THREE.Vector3, sampler: WorldSampler, params: WorldParams): void {
+    // The update loop only visits the first MAX_ENEMIES slots, so recycle dead ones before they fill it
+    if (this.enemies.length >= MAX_ENEMIES) this.enemies = this.enemies.filter((e) => e.alive);
+    if (this.enemies.length >= MAX_ENEMIES) return;
+    const ang = Math.random() * Math.PI * 2;
+    const dist = 62 + Math.random() * 18;
+    const wx = playerPos.x + Math.cos(ang) * dist;
+    const wz = playerPos.z + Math.sin(ang) * dist;
+    const gy = Math.max(sampler.sample(wx, wz, params).height, params.waterLevel);
+    const spawned = this.createEnemy(wx, gy + HOVER_HEIGHT, wz, wx, wz, 20, Math.floor(Math.random() * 400), 'hunt', this.config.spinHunt);
+    const hDx = playerPos.x - wx;
+    const hDz = playerPos.z - wz;
+    const hLen = Math.max(0.001, Math.hypot(hDx, hDz));
+    spawned.headingX = hDx / hLen;
+    spawned.headingZ = hDz / hLen;
+    this.enemies.push(spawned);
+  }
+
+  /**
+   * Holdout surge: puts the whole horde on the hunt, drops an opening wave, and adds
+   * `ratePerSec` to the normal hunt spawn rate until `stopSurge()`.
+   */
+  public startSurge(
+    playerPos: THREE.Vector3,
+    sampler: WorldSampler,
+    params: WorldParams,
+    opts: { initialCount: number; ratePerSec: number; maxAlive: number }
+  ): void {
+    this.alarmActive = false;
+    this.hordeHunting = true;
+    this.surgeRate = opts.ratePerSec;
+    this.surgeCap = Math.min(MAX_ENEMIES, Math.round(opts.maxAlive));
+    let alive = 0;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      alive++;
+      if (e.state === 'patrol' || e.state === 'alarm') {
+        e.state = 'hunt';
+        const dx = playerPos.x - e.x;
+        const dz = playerPos.z - e.z;
+        const dLen = Math.max(0.001, Math.hypot(dx, dz));
+        e.headingX = dx / dLen;
+        e.headingZ = dz / dLen;
+      }
+    }
+    const wave = Math.min(opts.initialCount, this.surgeCap - alive);
+    for (let i = 0; i < wave; i++) this.spawnHunter(playerPos, sampler, params);
+    audioBus.emit('enemy:hunt_start', {
+      position: { x: playerPos.x, y: playerPos.y, z: playerPos.z },
+      count: alive + Math.max(0, wave),
+    });
+    this.notifyStats();
+  }
+
+  public stopSurge(): void {
+    this.surgeRate = 0;
+    this.surgeCap = 0;
+  }
+
   public clear(): void {
+    this.stopSurge();
+    this.spawnAccum = 0;
     this.enemies = [];
     this.fallingRings = [];
     this.alarmActive = false;
@@ -791,26 +855,17 @@ export class ThroneAngelSystem {
     let patrolSumX = 0;
     let patrolSumZ = 0;
 
-    // 1. Optional continuous horde spawning when hunting
-    if (this.hordeHunting && this.config.spawnRate > 0) {
+    // 1. Continuous horde spawning when hunting, plus the holdout surge when active
+    const spawnRate = this.hordeHunting ? this.config.spawnRate + this.surgeRate : 0;
+    if (spawnRate > 0) {
+      const spawnCap = Math.max(maxCap, this.surgeCap);
       let curAlive = 0;
       for (const e of this.enemies) if (e.alive) curAlive++;
-      if (curAlive < maxCap) {
-        this.spawnAccum += dt * this.config.spawnRate;
-        while (this.spawnAccum >= 1 && curAlive < maxCap) {
+      if (curAlive < spawnCap) {
+        this.spawnAccum += dt * spawnRate;
+        while (this.spawnAccum >= 1 && curAlive < spawnCap) {
           this.spawnAccum -= 1;
-          const ang = Math.random() * Math.PI * 2;
-          const dist = 62 + Math.random() * 18;
-          const wx = playerPos.x + Math.cos(ang) * dist;
-          const wz = playerPos.z + Math.sin(ang) * dist;
-          const gy = Math.max(sampler.sample(wx, wz, params).height, params.waterLevel);
-          const spawned = this.createEnemy(wx, gy + HOVER_HEIGHT, wz, wx, wz, 20, curAlive + Math.floor(Math.random() * 100), 'hunt', this.config.spinHunt);
-          const hDx = playerPos.x - wx;
-          const hDz = playerPos.z - wz;
-          const hLen = Math.max(0.001, Math.hypot(hDx, hDz));
-          spawned.headingX = hDx / hLen;
-          spawned.headingZ = hDz / hLen;
-          this.enemies.push(spawned);
+          this.spawnHunter(playerPos, sampler, params);
           curAlive++;
           this.notifyStats();
         }

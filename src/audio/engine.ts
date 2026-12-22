@@ -98,6 +98,8 @@ export class GameAudioEngine {
   private wheelVoices: WheelLoopVoice[] = [];
   private loopsStarted = false;
 
+  private readonly userVolumes = { master: 1, sfx: 1, music: 1 };
+
   // Ducking state
   private duckLevel = 1.0;
 
@@ -204,11 +206,22 @@ export class GameAudioEngine {
     }
   }
 
+  /** Player volume sliders (0..1), multiplied on top of the tuned bus mix from the Sound Studio. */
+  public setUserVolumes(master: number, sfx: number, music: number): void {
+    this.userVolumes.master = master;
+    this.userVolumes.sfx = sfx;
+    this.userVolumes.music = music;
+    this.applyBusVolumes();
+  }
+
   public applyBusVolumes(): void {
     if (!this.ctx || !this.masterGain) return;
     const anySolo = AUDIO_BUS_IDS.some((id) => id !== 'master' && this.config.buses[id].solo);
     const masterMuted = this.config.buses.master.muted;
-    this.masterGain.gain.setTargetAtTime(masterMuted ? 0 : this.config.buses.master.volume, this.ctx.currentTime, 0.015);
+    this.masterGain.gain.setTargetAtTime(masterMuted ? 0 : this.config.buses.master.volume * this.userVolumes.master, this.ctx.currentTime, 0.015);
+
+    // Reverb sends tap voices before their bus, so the wet path needs the SFX slider too
+    this.reverbBusIn?.gain.setTargetAtTime(this.userVolumes.sfx, this.ctx.currentTime, 0.015);
 
     for (const id of AUDIO_BUS_IDS) {
       if (id === 'master') continue;
@@ -216,7 +229,8 @@ export class GameAudioEngine {
       if (!node) continue;
       const b = this.config.buses[id];
       const audible = !b.muted && (!anySolo || b.solo);
-      node.gain.setTargetAtTime(audible ? b.volume : 0, this.ctx.currentTime, 0.015);
+      const user = id === 'music' || id === 'ambience' ? this.userVolumes.music : this.userVolumes.sfx;
+      node.gain.setTargetAtTime(audible ? b.volume * user : 0, this.ctx.currentTime, 0.015);
     }
   }
 

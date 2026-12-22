@@ -17,6 +17,7 @@ import { ChunkManager } from './world/chunkManager';
 import { DistantArtillerySystem } from './world/distantArtillery';
 import { GasBoundarySystem } from './world/gasBoundary';
 import { createSharedPropAssets } from './world/props';
+import { ReliquarySystem } from './world/reliquary';
 import { OBELISK_SCATTER_MULT, updateSharedFogUniforms } from './world/sharedFog';
 import { SetDressingSystem } from './world/setDressing';
 import { ValleyMistSystem } from './world/valleyMist';
@@ -36,6 +37,21 @@ import savedRenderOptsRaw from './world/savedRenderOpts.json';
 import savedWorldParamsRaw from './world/savedWorldParams.json';
 import savedMovementRaw from './player/savedMovement.json';
 import savedAudioRaw from './audio/savedAudio.json';
+import savedGameplayRaw from './game/savedGameplay.json';
+import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig } from './game/gameConfig';
+import { ObjectiveSystem } from './game/objectives';
+import { RunState } from './game/runState';
+import {
+  GameMode,
+  GameSettings,
+  GRASS_FRACTION,
+  resolutionToPixelRatio,
+  SettingsStore,
+  SHADOW_MAP_SIZE,
+} from './game/settings';
+import { DevPanel } from './ui/devPanel';
+import { applyModeClass, GameMenu } from './ui/menu';
+import { PlayerHud, PlayerHudFrame } from './ui/playerHud';
 
 const app = document.getElementById('app')!;
 
@@ -44,6 +60,7 @@ const PERF_STORAGE_KEY = 'fb-perf-saved-v1';
 const WORLD_STORAGE_KEY = 'fb-world-saved-v1';
 const MOVEMENT_STORAGE_KEY = 'fb-movement-saved-v1';
 const AUDIO_STORAGE_KEY = 'fb-audio-saved-v1';
+const GAMEPLAY_STORAGE_KEY = 'fb-gameplay-saved-v1';
 
 function loadMerged<T extends object>(defaults: T, diskRaw: unknown, storageKey: string): T {
   let out: T = { ...defaults };
@@ -96,6 +113,29 @@ const DEFAULT_WORLD_PARAMS: WorldParams = {
 
 const params: WorldParams = loadMerged(DEFAULT_WORLD_PARAMS, savedWorldParamsRaw, WORLD_STORAGE_KEY);
 
+// Player settings, gameplay tuning, and the run state machine
+const settings = new SettingsStore();
+const gameplay: GameplayConfig = loadMerged(DEFAULT_GAMEPLAY_CONFIG, savedGameplayRaw, GAMEPLAY_STORAGE_KEY);
+const run = new RunState();
+window.__FAITH_RUN__ = run;
+const isDevMode = (): boolean => settings.values.mode === 'dev';
+
+// Escape handling, plus one gate for every dev-only F-key panel. Capture phase, and registered before
+// any panel is constructed, so their listeners never see the key in Player Mode or while a menu is up.
+const DEV_PANEL_KEYS = new Set(['F1', 'F2', 'F3', 'F4', 'F5']);
+window.addEventListener(
+  'keydown',
+  (e: KeyboardEvent) => {
+    if (e.code === 'Escape') {
+      if (menu.screen === 'settings') menu.show('main');
+      else if (isPlaying()) openPause();
+    } else if (DEV_PANEL_KEYS.has(e.code) && !(isDevMode() && isPlaying())) {
+      e.stopImmediatePropagation();
+    }
+  },
+  true
+);
+
 // Scene, Camera, Renderer
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.2, 2100);
@@ -132,14 +172,16 @@ const AUTO_SCALE_COOLDOWN_MS = 2500;
 let lastAutoScaleChangeTime = 0;
 
 function getEffectivePixelRatio(): number {
-  const cap = renderOpts.dprCap15 ? 1.5 : 2.0;
-  return Math.min(window.devicePixelRatio, cap) * renderOpts.renderScale;
+  const base = resolutionToPixelRatio(settings.values.resolution);
+  // The F1 panel's cap & render scale are dev overrides; Player Mode uses the preset as-is
+  if (!isDevMode()) return base;
+  return Math.min(base, renderOpts.dprCap15 ? 1.5 : 2.0) * renderOpts.renderScale;
 }
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(getEffectivePixelRatio());
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = settings.values.shadows !== 'off';
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = !renderOpts.smartShadows;
 renderer.shadowMap.needsUpdate = true;
@@ -160,13 +202,15 @@ function getDrawingSize(): { w: number; h: number } {
 
 const initSize = getDrawingSize();
 const worldDepthTex = new THREE.DepthTexture(initSize.w, initSize.h);
-worldDepthTex.format = THREE.DepthFormat;
-worldDepthTex.type = THREE.UnsignedIntType;
+worldDepthTex.format = THREE.DepthStencilFormat;
+worldDepthTex.type = THREE.UnsignedInt248Type;
 
 const worldRT = new THREE.WebGLRenderTarget(initSize.w, initSize.h, {
   type: THREE.HalfFloatType,
   minFilter: THREE.LinearFilter,
   magFilter: THREE.LinearFilter,
+  depthBuffer: true,
+  stencilBuffer: true,
   depthTexture: worldDepthTex,
 });
 
@@ -247,11 +291,11 @@ const mistCompositePass = new ShaderPass({
       }
 
       vec4 w = texture2D(tWorld, vUv);
-      if (uMistEnabled < 0.5) {
+      if (uMistEnabled <= 0.001) {
         gl_FragColor = w;
         return;
       }
-      vec4 m = texture2D(tMist, vUv);
+      vec4 m = texture2D(tMist, vUv) * clamp(uMistEnabled, 0.0, 1.0);
       // Premultiplied over blend: avoids dark fringes/halos at soft edges
       gl_FragColor = vec4(w.rgb * (1.0 - m.a) + m.rgb, w.a);
     }
@@ -266,7 +310,14 @@ mistCompositePass.uniforms.tDepth.value = worldDepthTex;
 const worldRenderPass = new RenderPass(scene, camera);
 
 // Selective bloom so only the obelisk pillar, eclipse corona, embers, and water glints glow
-const composer = new EffectComposer(renderer);
+const composerRT = new THREE.WebGLRenderTarget(initSize.w, initSize.h, {
+  type: THREE.HalfFloatType,
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+  depthBuffer: true,
+  stencilBuffer: true,
+});
+const composer = new EffectComposer(renderer, composerRT);
 composer.addPass(worldRenderPass);
 composer.addPass(mistCompositePass);
 const bloomPass = new UnrealBloomPass(
@@ -353,10 +404,21 @@ const distantArtillery = new DistantArtillerySystem(scene);
 const propAssets = createSharedPropAssets();
 const chunkManager = new ChunkManager(scene, sampler, propAssets, atmosphere.waterMaterial);
 const setDressing = new SetDressingSystem(scene);
+const reliquary = new ReliquarySystem(scene, propAssets);
+chunkManager.setReliquaryExclusion((x, z) => reliquary.isInsideFootprint(x, z, 4, 10, 4));
+const objectives = new ObjectiveSystem(scene, propAssets, run, gameplay);
+const RELIQUARY_FOG_COLOR = new THREE.Color('#08121f');
+const RELIQUARY_FOG_DENSITY = 0.0085;
+const outdoorFogColor = new THREE.Color('#1c0808');
+let outdoorFogDensity = params.fogDensity;
+let reliquaryFogBlend = 1.0; // 1 = full cold blue interior, 0 = full outdoor orange palette
+let mistFadeAlpha = 0.0; // Smooth 0 -> 1 fade-in for valley mist when crossing out of the reliquary
+let lastActiveChunkCount = -1;
 
 // Controls, Viewmodel, Rig Studio & HUD
 const controls = new ExplorerControls(camera, renderer.domElement);
 controls.stats = loadMerged(DEFAULT_PLAYER_STATS, savedMovementRaw, MOVEMENT_STORAGE_KEY);
+controls.floorOverride = (x, z) => reliquary.getFloorY(x, z);
 const viewmodel = new ViewmodelSystem(window.innerWidth / window.innerHeight, params.atmosphere);
 const ballistics = new BallisticsSystem(scene);
 const initialEnemyCfg: ThroneAngelConfig = loadMerged(DEFAULT_THRONE_ANGEL_CONFIG, savedEnemyRaw, ENEMY_STORAGE_KEY);
@@ -388,7 +450,7 @@ function startDelayedSpawn(action: () => void, collapseAndLock = true): void {
   if (collapseAndLock) {
     hud.collapseControlsPanel();
     if (!controls.isPointerLocked && !rigStudio.active) {
-      controls.requestPointerLock();
+      void controls.requestPointerLock();
     }
   }
   pendingSpawnAction = action;
@@ -396,16 +458,32 @@ function startDelayedSpawn(action: () => void, collapseAndLock = true): void {
   hud.setCountdown('3');
 }
 
-function respawnPlayer(): void {
+/** Resets the player, enemies, and objectives, then starts a run inside the reliquary. */
+function startRun(): void {
+  if (run.phase !== 'menu') run.transition('menu');
+  pendingSpawnAction = null;
+  pendingSpawnTimer = 0;
+  hud.setCountdown(null);
+  throneAngels.clear();
+  ballistics.clearDecalsAndTracers();
   playerHp = PLAYER_MAX_HP;
   playerInvulnTimer = 0.5;
+  if (viewmodel.activeWeaponId !== gameplay.starterWeaponId) viewmodel.switchWeapon(gameplay.starterWeaponId);
   spawnPlayerWithObeliskSightline();
+  run.transition('reliquary');
+  // Seeded now (enemies stay frozen until the crossing) so the crossing frame itself allocates nothing
+  if (gameplay.exploreEnemyPatrols) throneAngels.spawnWorldPatrols(sampler, params);
   shadowDirty = true;
   hud.setPlayerHealthDisplay(playerHp, PLAYER_MAX_HP, godMode);
 }
 
+function setGodMode(on: boolean): void {
+  godMode = on && isDevMode();
+  hud.setPlayerHealthDisplay(playerHp, PLAYER_MAX_HP, godMode);
+}
+
 throneAngels.onPlayerHit = (damage) => {
-  if (playerInvulnTimer > 0 || params.flyMode || godMode) return;
+  if (!run.isLive || reliquary.inReliquary || playerInvulnTimer > 0 || params.flyMode || godMode) return;
   playerHp = Math.max(0, playerHp - damage);
   playerInvulnTimer = PLAYER_HIT_INVULN_SEC;
   controls.kickCamera();
@@ -421,7 +499,7 @@ throneAngels.onPlayerHit = (damage) => {
     audioBus.emit('player:death', {
       position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
     });
-    respawnPlayer();
+    run.transition('dead');
   }
 };
 const muzzleWorldTmp = new THREE.Vector3();
@@ -484,7 +562,7 @@ function applyAtmosphereConfig(cfg: AtmosphereConfig, immediateBake = false): vo
   viewmodel.applyAtmosphereConfig(cfg);
   OBELISK_SCATTER_MULT.value = cfg.obeliskHaze;
   valleyMist.setConfig(cfg.fogColor, cfg.beaconColor, cfg.mistOpacity, cfg.mistScatter, {
-    enabled: cfg.mistEnabled,
+    enabled: cfg.mistEnabled && settings.values.postFx,
     quality: cfg.mistQuality,
     sizeScale: cfg.mistSize,
     heightScale: cfg.mistHeight,
@@ -504,6 +582,8 @@ function applyAtmosphereConfig(cfg: AtmosphereConfig, immediateBake = false): vo
   cinematicPass.uniforms.uGrain.value = cfg.grain;
   cinematicPass.uniforms.uChroma.value = cfg.chromaticAberration;
   params.fogDensity = cfg.fogDensity;
+  outdoorFogColor.set(cfg.fogColor);
+  outdoorFogDensity = cfg.fogDensity;
   controls.recoilStrength = cfg.recoilStrength;
   controls.recoilRecovery = cfg.recoilRecovery;
   shadowDirty = true;
@@ -543,46 +623,59 @@ const rigStudio = new RigStudio(viewmodel, renderer.domElement, window.innerWidt
   if (hudEl) hudEl.classList.toggle('dev-hidden', active);
 });
 
-// Quick test keys for viewmodel action animations + FPS horde test hotkeys (ignored inside inputs or Rig Studio)
+// Interact, viewmodel actions, and Dev Mode test hotkeys (ignored inside inputs or Rig Studio)
 window.addEventListener('keydown', (e: KeyboardEvent) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-  if (rigStudio.active) return;
-
-  if (e.code === 'KeyK') {
-    respawnPlayer();
-    return;
-  }
-  if (e.code === 'Digit1') {
-    camera.getWorldDirection(shotDirTmp);
-    throneAngels.spawnTestSquad(camera.position, shotDirTmp, sampler, params, 5, true);
-    return;
-  }
-  if (e.code === 'Digit2') {
-    camera.getWorldDirection(shotDirTmp);
-    throneAngels.spawnTestSquad(camera.position, shotDirTmp, sampler, params, 20, true);
-    return;
-  }
-  if (e.code === 'Digit3') {
-    throneAngels.killAll(sampler, params);
-    return;
-  }
-  if (e.code === 'Digit4') {
-    playerHp = PLAYER_MAX_HP;
-    hud.setPlayerHealthDisplay(playerHp, PLAYER_MAX_HP, godMode);
-    return;
-  }
-  if (e.code === 'Digit5') {
-    godMode = !godMode;
-    hud.setPlayerHealthDisplay(playerHp, PLAYER_MAX_HP, godMode);
-    return;
-  }
+  if (rigStudio.active || !isPlaying()) return;
+  if (isDevMode() && handleDevHotkey(e.code)) return;
 
   if (params.flyMode) return;
-  if (e.code === 'KeyF') viewmodel.playMelee(camera);
+  if (e.code === 'KeyE') objectives.interact(camera.position);
+  else if (e.code === 'KeyF') viewmodel.playMelee(camera);
   else if (e.code === 'KeyR') viewmodel.playReload(camera);
 });
+
+/** Returns true if `code` was a dev hotkey. */
+function handleDevHotkey(code: string): boolean {
+  if (code === 'Backquote') {
+    devPanel.setOpen(!devPanel.open);
+    if (devPanel.open) document.exitPointerLock();
+    else void controls.requestPointerLock();
+    return true;
+  }
+  if (code === 'KeyK') {
+    startRun();
+    return true;
+  }
+  if (code === 'Digit1') {
+    camera.getWorldDirection(shotDirTmp);
+    throneAngels.spawnTestSquad(camera.position, shotDirTmp, sampler, params, 5, true);
+    return true;
+  }
+  if (code === 'Digit2') {
+    camera.getWorldDirection(shotDirTmp);
+    throneAngels.spawnTestSquad(camera.position, shotDirTmp, sampler, params, 20, true);
+    return true;
+  }
+  if (code === 'Digit3') {
+    throneAngels.killAll(sampler, params);
+    return true;
+  }
+  if (code === 'Digit4') {
+    playerHp = PLAYER_MAX_HP;
+    hud.setPlayerHealthDisplay(playerHp, PLAYER_MAX_HP, godMode);
+    return true;
+  }
+  if (code === 'Digit5') {
+    setGodMode(!godMode);
+    devPanel.refresh();
+    return true;
+  }
+  return false;
+}
 renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
   audioEngine.unlock();
+  if (!isPlaying()) return;
   if (e.button === 2 && !rigStudio.active) {
     // Right-click aiming cancels sprint immediately
     controls.cancelSprint();
@@ -591,7 +684,7 @@ renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
   if (e.button === 0 && !rigStudio.active) {
     // Clicking the game canvas always captures the mouse when unlocked
     if (!controls.isPointerLocked) {
-      controls.requestPointerLock();
+      void controls.requestPointerLock();
       return;
     }
     if (params.flyMode) return;
@@ -609,6 +702,8 @@ renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
       sampler,
       params
     );
+    // Enemies are dormant until the crossing: shots inside the reliquary must not wake or hit them
+    if (reliquary.inReliquary) return;
     throneAngels.notifyPlayerShot(camera.position);
     const enemyHit = throneAngels.raycastShot(
       camera.position,
@@ -618,7 +713,7 @@ renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
       params
     );
     if (enemyHit.hit && enemyHit.killed) {
-      console.info('[ThroneAngel] Grunt eliminated');
+      run.addKill();
     }
   }
 });
@@ -628,20 +723,67 @@ function spawnPlayerWithObeliskSightline(): void {
   const obSample = sampler.sample(ob.x, ob.z, params);
   const mega = sampler.megaStatues;
   if (mega) {
-    // Spawn inside the back of the Mega Statues canyon looking straight down between the colossal giants toward the Obelisk
-    const sx = mega.center.x - mega.forward.x * 16;
-    const sz = mega.center.z - mega.forward.z * 16;
-    const startY = mega.groundY + 2.15;
-    camera.position.set(sx, startY, sz);
-    controls.lookAt(ob.x, obSample.height + 68, ob.z);
-    return;
+    // Anchor the reliquary threshold at the back of the Mega Statues canyon looking straight toward the Obelisk
+    const tx = mega.center.x - mega.forward.x * 12;
+    const tz = mega.center.z - mega.forward.z * 12;
+    const dx = ob.x - tx;
+    const dz = ob.z - tz;
+    const dl = Math.hypot(dx, dz) || 1;
+    reliquary.place({
+      thresholdX: tx,
+      thresholdY: mega.groundY,
+      thresholdZ: tz,
+      forwardX: dx / dl,
+      forwardZ: dz / dl,
+    });
+  } else {
+    const sp = layout.spawnPos;
+    const spSample = sampler.sample(sp.x, sp.z, params);
+    const dx = ob.x - sp.x;
+    const dz = ob.z - sp.z;
+    const dl = Math.hypot(dx, dz) || 1;
+    reliquary.place({
+      thresholdX: sp.x,
+      thresholdY: Math.max(spSample.height, params.waterLevel),
+      thresholdZ: sp.z,
+      forwardX: dx / dl,
+      forwardZ: dz / dl,
+    });
   }
-  const sp = layout.spawnPos;
-  const spSample = sampler.sample(sp.x, sp.z, params);
-  const startY = Math.max(spSample.height, params.waterLevel) + 2.15;
-  camera.position.set(sp.x, startY, sp.z);
-  controls.lookAt(ob.x, obSample.height + 68, ob.z);
+  controls.resetMotion();
+  reliquary.enterReliquary();
+  reliquaryFogBlend = 1.0;
+  mistFadeAlpha = 0.0;
+  lastActiveChunkCount = -1;
+  const spWorld = reliquary.getSpawnWorldPos();
+  camera.position.copy(spWorld);
+  controls.lookAt(ob.x, obSample.height + 54, ob.z);
 }
+
+reliquary.onCrossPortal = () => {
+  controls.triggerFovKick(5.5);
+  hud.triggerPortalFlash(0.92);
+  shadowDirty = true;
+  run.transition('explore');
+};
+
+objectives.onLightning = () => {
+  controls.triggerFovKick(4);
+  controls.addShake(0.8);
+  hud.triggerPortalFlash(0.85);
+};
+
+run.on('phase:change', ({ from, to }) => {
+  if (to === 'holdout') {
+    throneAngels.startSurge(camera.position, sampler, params, {
+      initialCount: gameplay.surgeInitialCount,
+      ratePerSec: gameplay.surgeSpawnRate,
+      maxAlive: gameplay.surgeMaxAlive,
+    });
+  } else if (from === 'holdout') {
+    throneAngels.stopSurge();
+  }
+});
 
 spawnPlayerWithObeliskSightline();
 const hudRoot = document.createElement('div');
@@ -659,6 +801,7 @@ const hud = new WorldHud(hudRoot, params, {
       layout = sampler.initLayout(params);
       chunkManager.rebuildAll(camera.position, params);
       setDressing.rebuild(sampler, propAssets, params, chunkManager.collisions);
+      objectives.rebuild(sampler, params, chunkManager.collisions);
       valleyMist.populateBanks(sampler, params);
       resizeMistTarget();
       ballistics.clearDecalsAndTracers();
@@ -666,6 +809,7 @@ const hud = new WorldHud(hudRoot, params, {
     }
   },
   onSeedChange: (newSeed) => {
+    run.transition('menu');
     params.seed = newSeed;
     sampler = new WorldSampler(newSeed);
     layout = sampler.initLayout(params);
@@ -673,11 +817,13 @@ const hud = new WorldHud(hudRoot, params, {
     spawnPlayerWithObeliskSightline();
     chunkManager.rebuildAll(camera.position, params);
     setDressing.rebuild(sampler, propAssets, params);
+    objectives.rebuild(sampler, params, chunkManager.collisions);
     valleyMist.populateBanks(sampler, params);
     resizeMistTarget();
     ballistics.clearDecalsAndTracers();
     shadowDirty = true;
     audioBus.emit('world:seed', { seed: newSeed });
+    startRun();
   },
   onTeleportBiome: (biome) => {
     const loc = sampler.findBiomeLocation(biome, camera.position.x, camera.position.z);
@@ -687,8 +833,7 @@ const hud = new WorldHud(hudRoot, params, {
     shadowDirty = true;
   },
   onTeleportMegaStatues: () => {
-    spawnPlayerWithObeliskSightline();
-    shadowDirty = true;
+    startRun();
   },
   onTeleportRadarArray: () => {
     const poi = sampler.radarArray;
@@ -751,7 +896,7 @@ const hud = new WorldHud(hudRoot, params, {
     shadowDirty = true;
   },
   onTogglePointerLock: () => {
-    controls.requestPointerLock();
+    void controls.requestPointerLock();
   },
   onRenderOptChange: (next) => {
     const shadowsChanged = renderOpts.smartShadows !== next.smartShadows;
@@ -815,14 +960,221 @@ const hud = new WorldHud(hudRoot, params, {
     throneAngels.clear();
   },
   onPlayerRespawn: () => {
-    respawnPlayer();
+    startRun();
   },
 }, viewmodel, renderOpts, throneAngels.config, controls.stats);
 
 throneAngels.onStatsChange = (alive, total, hordeState) => hud.setEnemyStatsDisplay(alive, total, hordeState);
 hud.setPlayerHealthDisplay(playerHp, PLAYER_MAX_HP, godMode);
 
-controls.onLockChange = (locked) => hud.setPointerLocked(locked);
+// --- Menu, pause, settings & mode flow ---
+const playerHud = new PlayerHud();
+
+const devPanel = new DevPanel(gameplay, {
+  onSave: () => savePanelConfig('/__gameplay-save', GAMEPLAY_STORAGE_KEY, 'savedGameplay.json', gameplay),
+  onSkipToHoldout: devSkipToHoldout,
+  onInstantCapture: () => {
+    devSkipToHoldout();
+    if (run.phase === 'holdout') run.captureProgress = 1;
+  },
+  onRespawnBreach: () => {
+    devSkipToHoldout();
+    if (run.phase === 'holdout') run.transition('relic_dropped');
+    if (run.phase === 'relic_dropped') objectives.pickUpRelic();
+    else if (run.phase === 'extract') objectives.spawnBreach();
+  },
+  getGodMode: () => godMode,
+  setGodMode,
+});
+
+/** Teleports to the altar and starts the holdout. No-op once the holdout has begun. */
+function devSkipToHoldout(): void {
+  if (run.phase === 'reliquary') reliquary.exitReliquary();
+  if (run.phase !== 'explore') return;
+  const { position, outward } = objectives.altar;
+  controls.resetMotion();
+  camera.position.set(position.x + outward.x * 5, position.y + controls.stats.eyeHeight, position.z + outward.y * 5);
+  controls.lookAt(position.x, position.y + 3, position.z);
+  shadowDirty = true;
+  run.transition('holdout');
+}
+
+const menu = new GameMenu(settings, {
+  onEnter: () => void enterFromMenu(),
+  onResume: resumeGame,
+  onReturnToMenu: returnToMenu,
+});
+document.body.classList.add('in-menu');
+
+/** True while a run is live and no menu covers it. */
+function isPlaying(): boolean {
+  return run.isLive && menu.screen === 'none';
+}
+
+/** Chrome refuses to re-lock for about a second after ESC, so keep trying briefly. */
+async function lockPointer(): Promise<void> {
+  for (let i = 0; i < 5 && isPlaying() && !controls.isPointerLocked; i++) {
+    if (await controls.requestPointerLock()) return;
+    await new Promise((r) => window.setTimeout(r, 350));
+  }
+}
+
+async function enterFromMenu(): Promise<void> {
+  menu.setBusy(true);
+  // Both need the click's user activation, so they must run before anything is awaited
+  audioEngine.unlock();
+  const locked = controls.requestPointerLock();
+  await warmUpWorld();
+  await locked;
+  startRun();
+  menu.setBusy(false);
+  menu.show('none');
+  document.body.classList.remove('in-menu');
+  controls.setEnabled(true);
+  void lockPointer();
+}
+
+function openPause(): void {
+  menu.show('pause');
+  controls.setEnabled(false);
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+function resumeGame(): void {
+  menu.show('none');
+  controls.setEnabled(true);
+  void lockPointer();
+}
+
+function closeDevPanels(): void {
+  devPanel.setOpen(false);
+  atmosphereStudio.setOpen(false);
+  soundPanel.setOpen(false);
+  if (rigStudio.active) rigStudio.setActive(false);
+}
+
+function returnToMenu(): void {
+  run.transition('menu');
+  closeDevPanels();
+  controls.setEnabled(false);
+  throneAngels.clear();
+  pendingSpawnAction = null;
+  hud.setCountdown(null);
+  // Park the camera back in the reliquary as the menu backdrop
+  spawnPlayerWithObeliskSightline();
+  shadowDirty = true;
+  document.body.classList.add('in-menu');
+  menu.show('main');
+}
+
+run.on('run:end', (summary) => {
+  closeDevPanels();
+  controls.setEnabled(false);
+  document.body.classList.add('in-menu');
+  menu.showEnd(summary);
+  if (document.pointerLockElement) document.exitPointerLock();
+});
+
+controls.onLockChange = (locked) => {
+  hud.setPointerLocked(locked);
+  // Losing the lock means ESC or alt-tab, unless a dev panel released the cursor on purpose
+  const devCursor = devPanel.open || atmosphereStudio.open || soundPanel.open || rigStudio.active;
+  if (!locked && isPlaying() && !devCursor) openPause();
+};
+
+function applyMode(mode: GameMode): void {
+  applyModeClass(mode);
+  if (mode === 'dev') return;
+  // Strip every dev override so Player Mode always runs the real rules
+  closeDevPanels();
+  setGodMode(false);
+  params.flyMode = false;
+  hud.syncFlyButton(false);
+  viewmodel.slowMo = false;
+  currentDebugView = 'final';
+  mistCompositePass.uniforms.uDebugMode.value = 0;
+}
+
+function applyPostFx(): void {
+  const on = settings.values.postFx;
+  godRayPass.enabled = on;
+  bloomPass.enabled = on;
+  cinematicPass.enabled = on;
+  valleyMist.enabled = on && atmosphereStudio.getConfig(params.atmosphere).mistEnabled;
+  resizeMistTarget();
+}
+
+function applySettings(v: Readonly<GameSettings>, changed: ReadonlyArray<keyof GameSettings>): void {
+  const has = (k: keyof GameSettings): boolean => changed.includes(k);
+  if (has('mode')) applyMode(v.mode);
+  if (has('mode') || has('resolution')) applyRenderResolution();
+  if (has('shadows')) {
+    renderer.shadowMap.enabled = v.shadows !== 'off';
+    atmosphere.setShadowQuality(v.shadows === 'off' ? 0 : SHADOW_MAP_SIZE[v.shadows]);
+    shadowDirty = true;
+  }
+  if (has('postFx')) applyPostFx();
+  // Both need shader programs that may not exist yet: take that hit now, in the menu, not mid-run
+  if (warmedUp && (has('shadows') || has('postFx'))) renderWarmUpFrame();
+  if (has('grass')) chunkManager.setGrassDensity(GRASS_FRACTION[v.grass]);
+  if (has('fov')) controls.setBaseFov(v.fov);
+  if (has('masterVolume') || has('sfxVolume') || has('musicVolume')) {
+    audioEngine.setUserVolumes(v.masterVolume, v.sfxVolume, v.musicVolume);
+  }
+  if (has('mouseSensitivity')) controls.sensitivity = v.mouseSensitivity;
+}
+settings.onChange = applySettings;
+
+let warmedUp = false;
+
+/** One-time: wait for late-loading models, then compile and upload everything the run will need. */
+async function warmUpWorld(): Promise<void> {
+  if (warmedUp) return;
+  await throneAngels.load();
+  for (let i = 0; i < 80 && !(viewmodel.loaded && viewmodel.weaponLoaded); i++) {
+    await new Promise((r) => window.setTimeout(r, 50));
+  }
+  // Give the button's busy state a chance to paint before blocking
+  await new Promise((r) => window.setTimeout(r, 40));
+  renderWarmUpFrame();
+  warmedUp = true;
+}
+
+/**
+ * Draws every object once, hidden and off-screen ones included, into the real render targets.
+ * This compiles all programs (color + shadow) and uploads all geometry and textures up front.
+ */
+function renderWarmUpFrame(): void {
+  const t0 = performance.now();
+  const forced: Array<{ obj: THREE.Object3D; visible: boolean; culled: boolean }> = [];
+  for (const root of [scene, valleyMist.mistScene, viewmodel.scene]) {
+    root.traverse((obj) => {
+      // Never touch lights: a different light count would warm the wrong shader variants
+      if ((obj as THREE.Light).isLight) return;
+      forced.push({ obj, visible: obj.visible, culled: obj.frustumCulled });
+      obj.visible = true;
+      obj.frustumCulled = false;
+    });
+  }
+  const prevTarget = renderer.getRenderTarget();
+  renderer.shadowMap.needsUpdate = true;
+  renderer.setRenderTarget(worldRT);
+  renderer.clear(true, true, true);
+  renderer.render(scene, camera);
+  renderer.render(viewmodel.scene, viewmodel.camera);
+  renderer.setRenderTarget(mistRT);
+  renderer.render(valleyMist.mistScene, camera);
+  renderer.setRenderTarget(prevTarget);
+  for (const f of forced) {
+    f.obj.visible = f.visible;
+    f.obj.frustumCulled = f.culled;
+  }
+  // God rays are skipped indoors, so force them once to compile the pass before the crossing
+  godRayPass.uniforms.uStrength.value = 0.01;
+  composer.render();
+  shadowDirty = true;
+  console.info(`[Perf] World warm-up in ${(performance.now() - t0).toFixed(0)} ms`);
+}
 
 function applyPostProcessResolutions(sz: { w: number; h: number }): void {
   godRayPass.halfRes = renderOpts.halfResGodRays;
@@ -857,17 +1209,27 @@ window.addEventListener('resize', () => {
 chunkManager.update(camera.position, params);
 chunkManager.setPropCullingEnabled(renderOpts.cullSmallProps);
 setDressing.rebuild(sampler, propAssets, params);
+objectives.rebuild(sampler, params, chunkManager.collisions);
 valleyMist.populateBanks(sampler, params);
-applyRenderResolution();
+if (reliquary.inReliquary) reliquary.syncWorldStencils();
+applySettings(settings.values, Object.keys(settings.values) as Array<keyof GameSettings>);
 
 // Precompile all shaders upfront (including hidden muzzle flash, tracers, impacts, and decals)
 if (renderOpts.precompileShaders) {
   const tCompile0 = performance.now();
   ballistics.setPrecompileVisible(true);
   viewmodel.setPrecompileVisible(true);
+  // Programs are keyed by output color space & tone mapping, so compile against the target we draw into
+  const prevTarget = renderer.getRenderTarget();
+  renderer.setRenderTarget(worldRT);
   renderer.compile(scene, camera);
   renderer.compile(valleyMist.mistScene, camera);
   renderer.compile(viewmodel.scene, viewmodel.camera);
+  // Offscreen warm-up render of the mist pass so crossing the threshold never stalls on first upload
+  renderer.setRenderTarget(mistRT);
+  renderer.clear(true, true, false);
+  renderer.render(valleyMist.mistScene, camera);
+  renderer.setRenderTarget(prevTarget);
   ballistics.setPrecompileVisible(false);
   viewmodel.setPrecompileVisible(false);
   const compileMs = performance.now() - tCompile0;
@@ -918,13 +1280,24 @@ let lastBiome: BiomeId | null = null;
 let lastGasInside = false;
 let lastGasEmitIntensity = 0;
 
+const playerHudFrame: PlayerHudFrame = {
+  hp: PLAYER_MAX_HP,
+  maxHp: PLAYER_MAX_HP,
+  xpToNext: gameplay.baseXpToNextLevel,
+  prompt: null,
+  targetDistance: 0,
+  inZone: false,
+};
+
 const FIXED_DT = 1 / 60;
 let physicsAccum = 0;
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
   const rawFrameMs = now - lastTime;
-  const dt = Math.min(0.1, rawFrameMs / 1000);
+  const frameDt = Math.min(0.1, rawFrameMs / 1000);
+  // Pause and end screens freeze the simulation; the main menu keeps its backdrop animating
+  const dt = menu.screen === 'pause' || menu.screen === 'end' ? 0 : frameDt;
   lastTime = now;
   elapsed += dt;
 
@@ -948,7 +1321,7 @@ function animate(now: number): void {
     worstFrameMs = worst;
   }
 
-  fpsAccum += dt;
+  fpsAccum += frameDt;
   fpsFrames++;
   if (fpsAccum >= 0.4) {
     currentFps = fpsFrames / fpsAccum;
@@ -956,15 +1329,35 @@ function animate(now: number): void {
     fpsFrames = 0;
   }
 
-  if (!rigStudio.active) {
+  if (!rigStudio.active && isPlaying()) {
     physicsAccum = Math.min(0.15, physicsAccum + dt);
     while (physicsAccum >= FIXED_DT) {
-      controls.update(FIXED_DT, sampler, params, chunkManager.collisions);
+      const extraCols = reliquary.inReliquary ? reliquary.reliquaryColliders : null;
+      controls.update(FIXED_DT, sampler, params, chunkManager.collisions, extraCols);
       physicsAccum -= FIXED_DT;
     }
   }
+  reliquary.update(dt, elapsed, camera.position);
+  run.tick(dt);
+  objectives.update(dt, elapsed, camera.position);
+  if (reliquary.inReliquary) {
+    mistFadeAlpha = 0.0;
+  } else if (mistFadeAlpha < 1.0) {
+    mistFadeAlpha = Math.min(1.0, mistFadeAlpha + dt / 0.22);
+  }
+  if (scene.fog instanceof THREE.FogExp2) {
+    if (reliquary.inReliquary) {
+      reliquaryFogBlend = 1.0;
+      scene.fog.color.copy(RELIQUARY_FOG_COLOR);
+      scene.fog.density = RELIQUARY_FOG_DENSITY;
+    } else if (reliquaryFogBlend > 0.001) {
+      reliquaryFogBlend = Math.max(0, reliquaryFogBlend - dt / 0.16);
+      scene.fog.color.copy(outdoorFogColor).lerp(RELIQUARY_FOG_COLOR, reliquaryFogBlend);
+      scene.fog.density = outdoorFogDensity + (RELIQUARY_FOG_DENSITY - outdoorFogDensity) * reliquaryFogBlend;
+    }
+  }
   const movementState = controls.getState();
-  viewmodel.config.visible = rigStudio.active || !params.flyMode;
+  viewmodel.config.visible = rigStudio.active || (!params.flyMode && run.isLive);
   viewmodel.update(dt, movementState, camera);
 
   // Target a point on the beam ~45m above the Obelisk pyramidion tip (ground + 200m)
@@ -1027,7 +1420,7 @@ function animate(now: number): void {
     const onScreenFade = 1.0 - Math.max(0, Math.min(1, (edgeDist - 0.55) / 0.65));
     const faceFade = Math.max(0, Math.min(1, (facing - 0.15) / 0.45));
     godRayPass.uniforms.uLightPos.value.set(sx, sy);
-    godRayPass.uniforms.uStrength.value = godRayBaseStrength * onScreenFade * faceFade;
+    godRayPass.uniforms.uStrength.value = reliquary.inReliquary ? 0.0 : godRayBaseStrength * onScreenFade * faceFade;
   } else {
     godRayPass.uniforms.uStrength.value = 0.0;
   }
@@ -1047,12 +1440,14 @@ function animate(now: number): void {
       fn();
     }
   }
-  hud.updateDamageFlash(dt);
-  throneAngels.update(dt, camera.position, sampler, params, controls.stats.baseSpeed);
+  hud.updateDamageFlash(frameDt);
+  if (!reliquary.inReliquary && run.isLive) {
+    throneAngels.update(dt, camera.position, sampler, params, controls.stats.baseSpeed);
+  }
   hud.setEnemyCpuDisplay(throneAngels.lastCpuMs, throneAngels.settledRingsCount);
   obeliskAudioPos.set(layout.obeliskPos.x, obGroundY, layout.obeliskPos.z);
   spaceProbe.update(
-    dt,
+    frameDt,
     camera.position,
     chunkManager.collisions,
     sampler,
@@ -1061,13 +1456,13 @@ function animate(now: number): void {
     audioEngine.config.enclosureSensitivity
   );
   audioEngine.update(
-    dt,
+    frameDt,
     camera,
     obeliskAudioPos,
     throneAngels.getNearestAudioSources(camera.position, audioEngine.config.wheelHumMaxVoices),
     spaceProbe.state
   );
-  soundPanel.updateDebug(dt, spaceProbe.state);
+  soundPanel.updateDebug(frameDt, spaceProbe.state);
   gasBoundary.update(dt, elapsed);
   airships.update(dt, elapsed, camera.position);
   distantArtillery.update(dt, camera.position);
@@ -1080,6 +1475,10 @@ function animate(now: number): void {
   sampler.hangingTree?.update(elapsed);
   sampler.trainDepot?.update(elapsed);
   const activeChunks = chunkManager.update(camera.position, params);
+  if (reliquary.inReliquary && activeChunks !== lastActiveChunkCount) {
+    lastActiveChunkCount = activeChunks;
+    reliquary.syncWorldStencils();
+  }
 
   const distFromCenter = Math.hypot(camera.position.x, camera.position.z);
   const gasIntensity =
@@ -1115,6 +1514,14 @@ function animate(now: number): void {
     latestGpuMs
   );
 
+  playerHudFrame.hp = playerHp;
+  playerHudFrame.xpToNext = gameplay.baseXpToNextLevel;
+  playerHudFrame.prompt = objectives.prompt;
+  playerHudFrame.targetDistance = objectives.targetDistance;
+  playerHudFrame.inZone = objectives.inZone;
+  playerHud.update(run, playerHudFrame);
+  playerHud.setGasStatus(gasInside ? 'Mustard gas perimeter' : null, gasInside);
+
   if (rigStudio.active) {
     rigStudio.render(renderer, scene, camera);
   } else {
@@ -1122,6 +1529,7 @@ function animate(now: number): void {
 
     // Optional Auto Render Scale: adjusts in fixed steps based on GPU timer, max once per cooldown
     if (
+      isDevMode() &&
       renderOpts.autoRenderScale &&
       latestGpuMs !== null &&
       latestGpuMs > 0 &&
@@ -1161,14 +1569,15 @@ function animate(now: number): void {
       worldRenderPass.enabled = false;
       mistCompositePass.enabled = true;
 
-      // 1. Render world ONCE into worldRT (color + DepthTexture)
+      // 1. Render world ONCE into worldRT (color + DepthStencil)
       renderer.setRenderTarget(worldRT);
       renderer.setClearColor(scene.fog instanceof THREE.FogExp2 ? scene.fog.color : 0x000000, 1);
-      renderer.clear();
+      renderer.clear(true, true, true);
       renderer.render(scene, camera);
 
       // 2. Render mist (lowest plane + upright banks) in its own half/quarter-res pass
-      if (mistResScale > 0) {
+      // Skip completely while inside the reliquary so outdoor red mist cannot bleed over interior stone walls.
+      if (mistResScale > 0 && mistFadeAlpha > 0.001) {
         const prevAutoClear = renderer.autoClear;
         renderer.autoClear = true;
         renderer.setRenderTarget(mistRT);
@@ -1176,7 +1585,7 @@ function animate(now: number): void {
         renderer.clear(true, true, false);
         renderer.render(valleyMist.mistScene, camera);
         renderer.autoClear = prevAutoClear;
-        mistCompositePass.uniforms.uMistEnabled.value = 1.0;
+        mistCompositePass.uniforms.uMistEnabled.value = mistFadeAlpha;
       } else {
         mistCompositePass.uniforms.uMistEnabled.value = 0.0;
       }

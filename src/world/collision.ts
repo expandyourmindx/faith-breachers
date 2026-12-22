@@ -64,6 +64,23 @@ export class CollisionWorld {
     return this.colliders.length;
   }
 
+  /** True if no collider of any size comes within `radius` meters of (x, z). */
+  public isAreaClear(x: number, z: number, radius: number): boolean {
+    for (let i = 0; i < this.colliders.length; i++) {
+      const c = this.colliders[i];
+      if (c.kind === 'circle') {
+        if (Math.hypot(c.x - x, c.z - z) < c.radius + radius) return false;
+      } else {
+        const rx = x - c.cx;
+        const rz = z - c.cz;
+        const dx = Math.max(0, Math.abs(rx * c.cosY - rz * c.sinY) - c.halfW);
+        const dz = Math.max(0, Math.abs(rx * c.sinY + rz * c.cosY) - c.halfD);
+        if (Math.hypot(dx, dz) < radius) return false;
+      }
+    }
+    return true;
+  }
+
   /** Counts small circular colliders (trees/poles) within `radius` meters of (x, z). */
   public countSmallCirclesInRadius(x: number, z: number, radius: number, maxSmallRadius = 1.15): number {
     const rSq = radius * radius;

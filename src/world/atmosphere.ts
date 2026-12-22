@@ -650,6 +650,19 @@ export class AtmosphereSystem {
     this.particleMaterial.uniforms.uColor.value.set(cfg.beaconColor);
   }
 
+  /**
+   * `mapSize` 0 turns shadows off. Flipping `castShadow` changes the light state hash, so
+   * Three.js swaps every lit material to its (un)shadowed program on the next render.
+   */
+  public setShadowQuality(mapSize: number): void {
+    this.beaconLight.castShadow = mapSize > 0;
+    if (mapSize > 0 && this.beaconLight.shadow.mapSize.x !== mapSize) {
+      this.beaconLight.shadow.mapSize.set(mapSize, mapSize);
+      this.beaconLight.shadow.map?.dispose();
+      this.beaconLight.shadow.map = null;
+    }
+  }
+
   public setBeaconTarget(worldX: number, worldY: number, worldZ: number, cameraPos: THREE.Vector3): void {
     const dir = this.skyMaterial.uniforms.uBeaconDir.value as THREE.Vector3;
     dir.set(worldX - cameraPos.x, worldY - cameraPos.y, worldZ - cameraPos.z).normalize();
@@ -667,7 +680,7 @@ export class AtmosphereSystem {
 
     // Position the sole obelisk key-light shadow frustum pointing from the obelisk toward the player
     if (updateShadowLight) {
-      const texelSize = 220 / 2048;
+      const texelSize = 220 / this.beaconLight.shadow.mapSize.x;
       const snapX = Math.floor(cameraPos.x / texelSize) * texelSize;
       const snapZ = Math.floor(cameraPos.z / texelSize) * texelSize;
       let dx = this.beaconTargetPos.x - snapX;

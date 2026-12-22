@@ -79,10 +79,12 @@ export class WorldHud {
   private enemyCpuEl: HTMLElement | null = null;
   private playerHpEl: HTMLElement | null = null;
   private damageFlashEl: HTMLElement | null = null;
+  private portalFlashEl: HTMLElement | null = null;
   private countdownEl: HTMLElement | null = null;
   private godBadgeEl: HTMLElement | null = null;
   private collapseBtnEl: HTMLButtonElement | null = null;
   private damageFlashAlpha = 0;
+  private portalFlashAlpha = 0;
 
   constructor(
     container: HTMLElement,
@@ -113,6 +115,7 @@ export class WorldHud {
         </div>
         <div id="spawn-countdown" style="display:none;position:fixed;inset:0;align-items:center;justify-content:center;font:800 96px/1 sans-serif;color:#fff4df;text-shadow:0 6px 28px rgba(0,0,0,0.85);pointer-events:none;z-index:25;"></div>
         <div id="damage-flash" style="position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle,transparent 38%,rgba(190,22,12,0.72) 100%);opacity:0;z-index:20;"></div>
+        <div id="portal-flash" style="position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle,rgba(140,235,255,0.14) 15%,rgba(55,195,255,0.78) 100%);opacity:0;z-index:21;"></div>
 
         <div id="controls" class="panel">
           <div class="panel-header">
@@ -438,6 +441,7 @@ export class WorldHud {
           <span><span class="kbd">Space</span> Jump ×2</span>
           <span><span class="kbd">Shift</span> Dash</span>
           <span><span class="kbd">C/Ctrl</span> Slide/Slam</span>
+          <span><span class="kbd">\`</span> Run Tuning</span>
           <span><span class="kbd">F1</span> Panel</span>
           <span><span class="kbd">F2</span> HUD</span>
           <span><span class="kbd">F3</span> Rig Studio</span>
@@ -488,6 +492,7 @@ export class WorldHud {
     this.gasWarningEl = container.querySelector('#gas-warning')!;
     this.playerHpEl = container.querySelector('#hud-hp');
     this.damageFlashEl = container.querySelector('#damage-flash');
+    this.portalFlashEl = container.querySelector('#portal-flash');
     this.countdownEl = container.querySelector('#spawn-countdown');
     this.godBadgeEl = container.querySelector('#hud-god-badge');
 
@@ -973,6 +978,11 @@ export class WorldHud {
     });
   }
 
+  public syncFlyButton(flyMode: boolean): void {
+    const btn = this.hudRootEl.querySelector('#btn-fly');
+    if (btn) btn.textContent = flyMode ? 'Mode: Fly' : 'Mode: Walk';
+  }
+
   public toggleDevPanel(): void {
     this.hudRootEl.classList.toggle('dev-hidden');
   }
@@ -1045,13 +1055,26 @@ export class WorldHud {
   }
 
   public updateDamageFlash(dt: number): void {
-    if (!this.damageFlashEl) return;
-    if (this.damageFlashAlpha > 0.005) {
-      this.damageFlashAlpha = Math.max(0, this.damageFlashAlpha - dt * 2.8);
-      this.damageFlashEl.style.opacity = this.damageFlashAlpha.toFixed(3);
-    } else if (this.damageFlashEl.style.opacity !== '0') {
-      this.damageFlashEl.style.opacity = '0';
+    if (this.damageFlashEl) {
+      if (this.damageFlashAlpha > 0.005) {
+        this.damageFlashAlpha = Math.max(0, this.damageFlashAlpha - dt * 2.8);
+        this.damageFlashEl.style.opacity = this.damageFlashAlpha.toFixed(3);
+      } else if (this.damageFlashEl.style.opacity !== '0') {
+        this.damageFlashEl.style.opacity = '0';
+      }
     }
+    if (this.portalFlashEl) {
+      if (this.portalFlashAlpha > 0.005) {
+        this.portalFlashAlpha = Math.max(0, this.portalFlashAlpha - dt * 2.6);
+        this.portalFlashEl.style.opacity = this.portalFlashAlpha.toFixed(3);
+      } else if (this.portalFlashEl.style.opacity !== '0') {
+        this.portalFlashEl.style.opacity = '0';
+      }
+    }
+  }
+
+  public triggerPortalFlash(intensity = 0.92): void {
+    this.portalFlashAlpha = Math.min(1, Math.max(this.portalFlashAlpha, intensity));
   }
 
   private renderDashBars(maxCharges: number): void {
