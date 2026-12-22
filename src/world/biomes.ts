@@ -9,6 +9,8 @@ import { MegaStatuesPOI } from './pois/megaStatues';
 import { PoiAllocator } from './pois/poiAllocator';
 import { RadarArrayPOI } from './pois/radarArray';
 import { TrainDepotPOI } from './pois/trainDepot';
+import { RockWalls } from './rockWalls';
+import { TERRAIN } from './terrainConfig';
 
 export interface TerrainPad {
   x: number;
@@ -16,6 +18,14 @@ export interface TerrainPad {
   innerRadius: number;
   outerRadius: number;
   height: number;
+}
+
+/** Heights of the terrain mesh's own vertices, row by row along z. */
+export interface HeightGrid {
+  origin: number;
+  spacing: number;
+  size: number;
+  heights: Float32Array;
 }
 
 export class WorldSampler {
@@ -28,14 +38,15 @@ export class WorldSampler {
   public bombedTemple: BombedTemplePOI | null = null;
   public hangingTree: HangingTreePOI | null = null;
   public trainDepot: TrainDepotPOI | null = null;
+  public walls: RockWalls | null = null;
   private pads: TerrainPad[] = [];
+  private heightGrid: HeightGrid | null = null;
   private elevationNoise: Simplex2D;
   private detailNoise: Simplex2D;
   private biomeNoiseA: Simplex2D;
   private biomeNoiseB: Simplex2D;
   private riverNoise: Simplex2D;
   private warpNoise: Simplex2D;
-  private ridgeNoise: Simplex2D;
   private trenchNoise: Simplex2D;
 
   constructor(seed: string) {
@@ -46,7 +57,6 @@ export class WorldSampler {
     this.biomeNoiseB = new Simplex2D(this.seedNum + 404);
     this.riverNoise = new Simplex2D(this.seedNum + 505);
     this.warpNoise = new Simplex2D(this.seedNum + 606);
-    this.ridgeNoise = new Simplex2D(this.seedNum + 707);
     this.trenchNoise = new Simplex2D(this.seedNum + 808);
   }
 
@@ -100,6 +110,8 @@ export class WorldSampler {
 
   public initLayout(params: WorldParams): ObeliskPathLayout {
     this.clearPads();
+    this.walls = null;
+    this.heightGrid = null;
     this.layout = new ObeliskPathLayout((x, z, p) => this.sample(x, z, p, false), params);
 
     // Flatten a wide, elevated final-stand plateau around the colossal Obelisk
@@ -239,8 +251,82 @@ export class WorldSampler {
       height: this.trainDepot.groundY,
     });
 
+    this.walls = new RockWalls(this.seedNum, params.wallCoverage, params.wallHeight, this.buildKeepOpen(this.layout));
+
     this.layout.computeBridges((x, z, p) => this.sample(x, z, p, true).height, params);
     return this.layout;
+  }
+
+  /** Everything rock walls must leave open: road, spur trails, railway, POIs, spawn, Obelisk and the view to it. */
+  private buildKeepOpen(layout: ObeliskPathLayout): (x: number, z: number) => number {
+    const pois = [
+      this.megaStatues, this.radarArray, this.battleLine, this.crashedAirship,
+      this.bombedTemple, this.hangingTree, this.trainDepot,
+    ].filter((p) => p !== null);
+    const spurs = pois.flatMap((p) => ('roadLink' in p ? [{ from: p.center, to: p.roadLink }] : []));
+    if (this.battleLine && this.trainDepot) spurs.push({ from: this.battleLine.center, to: this.trainDepot.center });
+    const ob = layout.obeliskPos;
+    const sp = layout.spawnPos;
+    const dir = layout.sightlineDir;
+
+    return (x, z) => {
+      let open = Math.min(
+        Math.hypot(x - ob.x, z - ob.z) - TERRAIN.obeliskClear,
+        Math.hypot(x - sp.x, z - sp.z) - TERRAIN.spawnClear,
+        layout.getPathInfo(x, z).dist - TERRAIN.roadLane
+      );
+      const along = (x - sp.x) * dir.x + (z - sp.z) * dir.z;
+      if (along > 0 && along < layout.sightlineLen) {
+        const side = Math.abs((x - sp.x) * dir.z - (z - sp.z) * dir.x);
+        // Same taper as ObeliskPathLayout.isInSpawnSightline
+        open = Math.min(open, side - 8.5 - (along / layout.sightlineLen) * 11.5 - TERRAIN.sightlineMargin);
+      }
+      for (const p of pois) {
+        if (p.isInside(x, z, TERRAIN.poiMargin)) return -1;
+      }
+      for (const { from, to } of spurs) {
+        const vx = to.x - from.x;
+        const vz = to.z - from.z;
+        const t = Math.max(0, Math.min(1, ((x - from.x) * vx + (z - from.z) * vz) / (vx * vx + vz * vz || 1)));
+        open = Math.min(open, Math.hypot(x - from.x - vx * t, z - from.z - vz * t) - TERRAIN.spurLane);
+      }
+      if (this.trainDepot && this.trainDepot.getTrackFactor(x, z) > 0) return -1;
+      return open;
+    };
+  }
+
+  /** ChunkManager hands over the mesh heights once the terrain is built. */
+  public setHeightGrid(grid: HeightGrid): void {
+    this.heightGrid = grid;
+  }
+
+  /**
+   * Height of the ground exactly as drawn, read off the mesh triangles. Use this for anything that stands on,
+   * hits or moves over the terrain: `sample()` can differ by half a meter at sharp edges and costs far more.
+   */
+  public groundHeight(x: number, z: number, params: WorldParams): number {
+    const g = this.heightGrid;
+    if (g) {
+      const gx = (x - g.origin) / g.spacing;
+      const gz = (z - g.origin) / g.spacing;
+      const ix = Math.floor(gx);
+      const iz = Math.floor(gz);
+      if (ix >= 0 && iz >= 0 && ix < g.size - 1 && iz < g.size - 1) {
+        const fx = gx - ix;
+        const fz = gz - iz;
+        const i = iz * g.size + ix;
+        const h10 = g.heights[i + 1];
+        const h01 = g.heights[i + g.size];
+        // PlaneGeometry splits each cell along the (1,0)-(0,1) diagonal
+        if (fx + fz <= 1) {
+          const h00 = g.heights[i];
+          return h00 + (h10 - h00) * fx + (h01 - h00) * fz;
+        }
+        const h11 = g.heights[i + g.size + 1];
+        return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz);
+      }
+    }
+    return this.sample(x, z, params).height;
   }
 
   public sample(x: number, z: number, params: WorldParams, applyLayout = true): TerrainSample {
@@ -279,52 +365,41 @@ export class WorldSampler {
     const clearFactor = Math.max(pathFactor, arenaFactor, poiClear);
     const trenchClear = Math.max(arenaFactor, pathClearWide, poiClear);
 
-    // Macro rolling terrain
-    const macro = this.elevationNoise.fbm(x * 0.0045, z * 0.0045, 4);
-    const micro = this.detailNoise.fbm(x * 0.035, z * 0.035, 3);
+    // Calm, wide swells. The drama comes from the rock walls, not from bumps underfoot
+    const T = TERRAIN;
+    const swell = this.elevationNoise.fbm(x * T.swellFrequency, z * T.swellFrequency, 2) * T.swellHeight * params.groundRelief;
+    const detail = this.detailNoise.fbm(x * 0.035, z * 0.035, 2) * T.detailHeight;
+    const base = T.baseLift + 1.9 * biomes.tundra + 3.2 * biomes.burned + 4.2 * biomes.spikes + 2.3 * biomes.trenches;
+    let height = base + swell * (1 + biomes.spikes * 0.6) + detail;
 
-    // Biome-specific base elevations
-    const tundraH = 1.6 + macro * 4.5 + micro * 0.9;
-    const burnedH = 3.2 + macro * 6.5 + micro * 1.4;
-    const ridgeVal = this.ridgeNoise.ridged(x * 0.0085, z * 0.0085, 4);
-    const spikesH = 5.0 + ridgeVal * 22.0 * params.spikeIntensity + macro * 5.0 + micro * 1.8;
-    const trenchesH = 2.0 + macro * 2.2 + micro * 0.45;
-
-    let height =
-      tundraH * biomes.tundra +
-      burnedH * biomes.burned +
-      spikesH * biomes.spikes +
-      trenchesH * biomes.trenches;
-
-    // Winding creeks / rivers (strongest in tundra & lowlands)
+    // Winding creeks and shallows with banks gentle enough to run down
     const rWarpX = x + this.warpNoise.fbm(x * 0.006, z * 0.006, 2) * 32;
     const rWarpZ = z + this.warpNoise.fbm(x * 0.006 + 52.1, z * 0.006 + 11.4, 2) * 32;
     const rVal = Math.abs(this.riverNoise.fbm(rWarpX * 0.0042, rWarpZ * 0.0042, 3));
-    let riverMask = smoothstep(0.085, 0.012, rVal) * (1.0 - biomes.spikes * 0.85);
-    if (riverMask > 0.001) {
-      const targetBed = params.waterLevel - 2.3;
-      height = lerp(height, Math.min(height, targetBed), riverMask * 0.92);
-    }
+    const riverStrength = 1.0 - biomes.spikes * 0.85;
+    let riverMask = smoothstep(0.1, 0.02, rVal) * riverStrength;
+    const bank = smoothstep(T.riverBankOuter, T.riverBankInner, rVal) * riverStrength;
+    if (bank > 0.001) height = lerp(height, Math.min(height, params.waterLevel - T.riverDepth), bank);
 
-    // Trench cuts in trenches & burned biomes (zigzagging ditches)
+    // Trenches and craters stay together on real battlefields instead of scarring the whole map
+    const battlefield = smoothstep(T.battlefieldFrom, T.battlefieldTo, biomes.trenches);
     let trenchFactor = 0;
-    const trenchBiomeWeight = biomes.trenches + biomes.burned * 0.25;
-    if (trenchBiomeWeight > 0.05 && params.warScars > 0.01) {
+    const trenchWeight = battlefield * params.warScars * (1.0 - trenchClear);
+    if (trenchWeight > 0.05) {
       // Quantized / jagged warp for WWI-style fire-bay zigzags
       const tx = x + Math.sin(z * 0.09) * 3.5 + this.trenchNoise.noise(x * 0.02, z * 0.02) * 6.0;
       const tz = z + Math.cos(x * 0.09) * 3.5;
-      const tVal = Math.abs(this.trenchNoise.noise(tx * 0.022, tz * 0.022));
-      const cut = smoothstep(0.055, 0.015, tVal);
-      const lip = smoothstep(0.11, 0.06, tVal) * (1.0 - cut);
-      trenchFactor = cut * trenchBiomeWeight * params.warScars * (1.0 - trenchClear);
-      height -= trenchFactor * 2.4;
-      height += lip * 0.55 * trenchBiomeWeight * params.warScars * (1.0 - trenchClear);
+      const tVal = Math.abs(this.trenchNoise.noise(tx * T.trenchSpacing, tz * T.trenchSpacing));
+      const cut = smoothstep(T.trenchOuter, T.trenchInner, tVal);
+      const lip = smoothstep(T.trenchOuter * 2, T.trenchOuter, tVal) * (1.0 - cut);
+      trenchFactor = cut * trenchWeight;
+      height += (lip * 0.35 - cut * T.trenchDepth) * trenchWeight;
     }
 
     // Shell craters (grid-jittered deterministic craters, suppressed on walkable path, shoulders & obelisk arena)
     let craterFactor = 0;
     const craterWeight =
-      (biomes.burned * 0.9 + biomes.trenches * 1.0 + biomes.tundra * 0.25) *
+      Math.min(1, battlefield + smoothstep(0.7, 0.95, biomes.burned) * 0.6) *
       params.warScars *
       (1.0 - Math.max(clearFactor, pathClearWide * 0.9));
     if (craterWeight > 0.05) {
@@ -336,25 +411,20 @@ export class WorldSampler {
           const gx = cx + ox;
           const gz = cz + oz;
           const h1 = hash2D(gx, gz, this.seedNum + 911);
-          if (h1 > 0.58) {
+          if (h1 < T.craterChance) {
+            const size = h1 / T.craterChance;
             const h2 = hash2D(gx + 17, gz - 31, this.seedNum + 912);
             const h3 = hash2D(gx - 43, gz + 29, this.seedNum + 913);
-            const centerX = (gx + 0.2 + h2 * 0.6) * cellSize;
-            const centerZ = (gz + 0.2 + h3 * 0.6) * cellSize;
-            const radius = 2.4 + h1 * 4.2;
-            const dx = x - centerX;
-            const dz = z - centerZ;
-            const dist = Math.sqrt(dx * dx + dz * dz);
-            if (dist < radius * 1.35) {
-              const t = dist / radius;
-              if (t < 1.0) {
-                const bowl = (1.0 - t * t) * (1.3 + h1 * 1.2);
-                height -= bowl * craterWeight;
-                craterFactor = Math.max(craterFactor, (1.0 - t) * craterWeight);
-              } else {
-                const rim = Math.sin(((t - 1.0) / 0.35) * Math.PI) * 0.35;
-                height += rim * craterWeight;
-              }
+            const radius = T.craterMinRadius + size * T.craterRadiusRange;
+            const dx = x - (gx + 0.2 + h2 * 0.6) * cellSize;
+            const dz = z - (gz + 0.2 + h3 * 0.6) * cellSize;
+            const t = Math.sqrt(dx * dx + dz * dz) / radius;
+            if (t < 1.0) {
+              const bowl = (1.0 - t * t) * (1.0 - t * t);
+              height -= bowl * (T.craterMinDepth + size * T.craterDepthRange) * craterWeight;
+              craterFactor = Math.max(craterFactor, (1.0 - t) * craterWeight);
+            } else if (t < 1.35) {
+              height += Math.sin(((t - 1.0) / 0.35) * Math.PI) * 0.2 * craterWeight;
             }
           }
         }
@@ -387,12 +457,22 @@ export class WorldSampler {
       }
     }
 
+    let wallDistance = 60;
+    if (applyLayout && this.walls) {
+      wallDistance = this.walls.distance(x, z);
+      if (wallDistance < TERRAIN.wallTalusWidth) {
+        height += this.walls.height(x, z, wallDistance);
+        riverMask *= smoothstep(-2, 4, wallDistance);
+      }
+    }
+
     return {
       height,
       riverFactor: riverMask,
       craterFactor: Math.min(1, craterFactor),
       trenchFactor: Math.min(1, trenchFactor),
       pathFactor,
+      wallDistance,
       biomes,
     };
   }
@@ -407,6 +487,7 @@ export class WorldSampler {
         const ang = (i / steps) * Math.PI * 2;
         const x = Math.cos(ang) * r;
         const z = Math.sin(ang) * r;
+        if (this.walls && this.walls.distance(x, z) < 8) continue;
         const b = this.getBiomes(x, z);
         if (b[target] > 0.62) {
           return { x, z };

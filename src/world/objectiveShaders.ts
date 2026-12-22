@@ -8,7 +8,7 @@ const RING_VERTEX = /* glsl */ `
   void main() {
     // Unit disc scaled to the live radius (+margin) so line widths stay constant in meters
     vP = position.xy * (uRadius + 0.5);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(vP, 0.0, 1.0);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(vP, position.z, 1.0);
   }
 `;
 
@@ -53,14 +53,30 @@ export function createRingMaterial(color: string, radius: number): THREE.ShaderM
   });
 }
 
-/** Flat ground ring. Geometry is a unit disc; the shader scales it, so culling must stay off. */
+/** Ground ring. Geometry is a unit disc; the shader scales it, so culling must stay off. */
 export function createRingMesh(mat: THREE.ShaderMaterial): THREE.Mesh {
-  const geo = new THREE.CircleGeometry(1, 72);
+  const geo = new THREE.RingGeometry(0, 1, 160, 16);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.rotation.x = -Math.PI / 2;
   mesh.frustumCulled = false;
   mesh.renderOrder = 20;
   return mesh;
+}
+
+/** Drapes a ring over the terrain. `yaw` is its parent's rotation.y, `y` its parent's height. */
+export function drapeRing(
+  mesh: THREE.Mesh, x: number, y: number, z: number, yaw: number, radius: number, heightAt: (x: number, z: number) => number
+): void {
+  const pos = mesh.geometry.attributes.position;
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  for (let i = 0; i < pos.count; i++) {
+    // The mesh lies on its back: local x/y become the ground plane, local z points up
+    const lx = pos.getX(i) * (radius + 0.5);
+    const lz = -pos.getY(i) * (radius + 0.5);
+    pos.setZ(i, heightAt(x + lx * c + lz * s, z - lx * s + lz * c) - y);
+  }
+  pos.needsUpdate = true;
 }
 
 const COLUMN_VERTEX = /* glsl */ `

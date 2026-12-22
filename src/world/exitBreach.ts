@@ -52,7 +52,7 @@ export function findExitBreachSpot(
       if (!collisions.isAreaClear(x, z, cfg.exitBreachClearance * pass.clearanceMult)) continue;
       if (sampler.layout && sampler.layout.getBridgeDeckHeight(x, z) !== null) continue;
       const s = sampler.sample(x, z, params);
-      if (s.height < minDrySurface || s.riverFactor > 0.2) continue;
+      if (s.height < minDrySurface || s.riverFactor > 0.2 || s.wallDistance < cfg.exitBreachRadius + 4) continue;
       if (Math.max(s.trenchFactor, s.craterFactor) > pass.maxDig) continue;
       let ok = true;
       for (let k = 0; k < 8 && ok; k++) {
@@ -75,7 +75,8 @@ export function findExitBreachSpot(
     const x = ob.x + Math.cos((i / 48) * Math.PI * 2) * d;
     const z = ob.z + Math.sin((i / 48) * Math.PI * 2) * d;
     if (Math.hypot(x, z) > maxR) continue;
-    const h = sampler.sample(x, z, params).height;
+    const s = sampler.sample(x, z, params);
+    const h = s.wallDistance < cfg.exitBreachRadius ? -Infinity : s.height;
     if (h > bestH) {
       bestH = h;
       best = { x, z };

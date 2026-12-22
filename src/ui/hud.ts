@@ -111,7 +111,7 @@ export class WorldHud {
           <div id="gas-warning">⚠ MUSTARD GAS PERIMETER</div>
         </div>
         <div id="hud-hotkeys" style="position:fixed;left:16px;bottom:14px;padding:6px 10px;background:rgba(12,10,10,0.68);border:1px solid rgba(255,255,255,0.12);border-radius:6px;font:11px/1.4 monospace;color:rgba(240,235,228,0.86);pointer-events:none;z-index:12;letter-spacing:0.03em;">
-          <b>[1]</b> +5 &nbsp; <b>[2]</b> +20 &nbsp; <b>[3]</b> Kill All &nbsp; <b>[4]</b> Full HP &nbsp; <b>[5]</b> God Mode &nbsp; <b>[K]</b> Respawn
+          <b>[1]</b> +5 Wheels &nbsp; <b>[2]</b> +100 Hosts &nbsp; <b>[3]</b> Kill All &nbsp; <b>[4]</b> Full HP &nbsp; <b>[5]</b> God Mode &nbsp; <b>[K]</b> Respawn
         </div>
         <div id="spawn-countdown" style="display:none;position:fixed;inset:0;align-items:center;justify-content:center;font:800 96px/1 sans-serif;color:#fff4df;text-shadow:0 6px 28px rgba(0,0,0,0.85);pointer-events:none;z-index:25;"></div>
         <div id="damage-flash" style="position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle,transparent 38%,rgba(190,22,12,0.72) 100%);opacity:0;z-index:20;"></div>
@@ -157,6 +157,12 @@ export class WorldHud {
                 <input id="rng-mv-sfov" type="range" min="0" max="16" step="0.5" value="${movementStats.fovSprintBoost}" />
                 <div class="control-label"><span>Sprint Cam Bob</span><span id="val-mv-sbob" class="val">${movementStats.sprintBobAmp.toFixed(3)}</span></div>
                 <input id="rng-mv-sbob" type="range" min="0" max="0.08" step="0.002" value="${movementStats.sprintBobAmp}" />
+                <div class="control-label"><span>Air Control</span><span id="val-mv-air" class="val">${Math.round(movementStats.airAccel)}</span></div>
+                <input id="rng-mv-air" type="range" min="0" max="60" step="1" value="${movementStats.airAccel}" />
+                <div class="control-label"><span>Steepest Walkable Slope</span><span id="val-mv-slope" class="val">${Math.round(movementStats.maxSlopeAngleDeg)}°</span></div>
+                <input id="rng-mv-slope" type="range" min="35" max="65" step="1" value="${movementStats.maxSlopeAngleDeg}" />
+                <div class="control-label"><span>Slide Off Steep Rock</span><span id="val-mv-slide" class="val">${Math.round(movementStats.slopeSlideSpeed)} m/s</span></div>
+                <input id="rng-mv-slide" type="range" min="2" max="30" step="1" value="${movementStats.slopeSlideSpeed}" />
                 <div class="btn-grid" style="margin-top:6px;">
                   <button id="btn-mv-save" class="btn" type="button">Save</button>
                   <button id="btn-mv-reset" class="btn btn-subtle" type="button">Reset Defaults</button>
@@ -204,6 +210,22 @@ export class WorldHud {
                 <input id="rng-en-turn" type="range" min="0.4" max="8.0" step="0.1" value="${enemyCfg.turnRate}" />
                 <div class="control-label"><span>Spacing</span><span id="val-en-space" class="val">${enemyCfg.spacing.toFixed(1)}m</span></div>
                 <input id="rng-en-space" type="range" min="1.5" max="12" step="0.2" value="${enemyCfg.spacing}" />
+                <div class="control-label"><span>Waiting Circle</span><span id="val-en-stand" class="val">${enemyCfg.standoff.toFixed(1)}m</span></div>
+                <input id="rng-en-stand" type="range" min="5" max="30" step="0.5" value="${enemyCfg.standoff}" />
+                <div class="control-label"><span>Ram Range</span><span id="val-en-rrange" class="val">${enemyCfg.ramRange.toFixed(0)}m</span></div>
+                <input id="rng-en-rrange" type="range" min="6" max="40" step="1" value="${enemyCfg.ramRange}" />
+                <div class="control-label"><span>Ram Wind-up</span><span id="val-en-rwind" class="val">${enemyCfg.windupTime.toFixed(2)}s</span></div>
+                <input id="rng-en-rwind" type="range" min="0.1" max="2" step="0.05" value="${enemyCfg.windupTime}" />
+                <div class="control-label"><span>Ram Aim Lock</span><span id="val-en-rlock" class="val">${enemyCfg.ramLock.toFixed(2)}s</span></div>
+                <input id="rng-en-rlock" type="range" min="0" max="1" step="0.02" value="${enemyCfg.ramLock}" />
+                <div class="control-label"><span>Ram Speed</span><span id="val-en-rspd" class="val">${enemyCfg.ramSpeed.toFixed(0)} m/s</span></div>
+                <input id="rng-en-rspd" type="range" min="10" max="70" step="1" value="${enemyCfg.ramSpeed}" />
+                <div class="control-label"><span>Ram Aim Ahead</span><span id="val-en-rlead" class="val">${enemyCfg.ramLead.toFixed(2)}×</span></div>
+                <input id="rng-en-rlead" type="range" min="0" max="1.2" step="0.05" value="${enemyCfg.ramLead}" />
+                <div class="control-label"><span>Ram Overshoot</span><span id="val-en-rover" class="val">${enemyCfg.ramOvershoot.toFixed(1)}m</span></div>
+                <input id="rng-en-rover" type="range" min="0" max="25" step="0.5" value="${enemyCfg.ramOvershoot}" />
+                <div class="control-label"><span>Ram Stun</span><span id="val-en-rstun" class="val">${enemyCfg.stunTime.toFixed(2)}s</span></div>
+                <input id="rng-en-rstun" type="range" min="0.1" max="4" step="0.05" value="${enemyCfg.stunTime}" />
                 <div class="control-label"><span>Enemy Damage</span><span id="val-en-edmg" class="val">${enemyCfg.damage}</span></div>
                 <input id="rng-en-edmg" type="range" min="1" max="50" step="1" value="${enemyCfg.damage}" />
                 <div class="control-label"><span>Grunt Health</span><span id="val-enemy-hp" class="val">${enemyCfg.maxHealth}</span></div>
@@ -385,6 +407,21 @@ export class WorldHud {
                 <div class="control-group">
                   <div class="control-label"><span>Water / Creek Level</span><span id="val-water" class="val">${params.waterLevel.toFixed(1)}m</span></div>
                   <input id="rng-water" type="range" min="-4" max="4" step="0.2" value="${params.waterLevel}" />
+                </div>
+
+                <div class="control-group">
+                  <div class="control-label"><span>Rock Wall Coverage</span><span id="val-walls" class="val">${params.wallCoverage.toFixed(2)}</span></div>
+                  <input id="rng-walls" type="range" min="0" max="0.2" step="0.01" value="${params.wallCoverage}" />
+                </div>
+
+                <div class="control-group">
+                  <div class="control-label"><span>Rock Wall Height</span><span id="val-wallh" class="val">${params.wallHeight.toFixed(2)}</span></div>
+                  <input id="rng-wallh" type="range" min="0.3" max="2" step="0.05" value="${params.wallHeight}" />
+                </div>
+
+                <div class="control-group">
+                  <div class="control-label"><span>Rolling Hills</span><span id="val-relief" class="val">${params.groundRelief.toFixed(2)}</span></div>
+                  <input id="rng-relief" type="range" min="0" max="2.5" step="0.05" value="${params.groundRelief}" />
                 </div>
 
                 <div class="control-group">
@@ -601,6 +638,9 @@ export class WorldHud {
         { sel: '#rng-mv-raise', valSel: '#val-mv-raise', get: () => movementStats.gunRaiseTime, fmt: (v) => `${v.toFixed(2)}s`, set: (v) => { movementStats.gunRaiseTime = v; } },
         { sel: '#rng-mv-sfov', valSel: '#val-mv-sfov', get: () => movementStats.fovSprintBoost, fmt: (v) => `+${v.toFixed(1)}°`, set: (v) => { movementStats.fovSprintBoost = v; } },
         { sel: '#rng-mv-sbob', valSel: '#val-mv-sbob', get: () => movementStats.sprintBobAmp, fmt: (v) => v.toFixed(3), set: (v) => { movementStats.sprintBobAmp = v; } },
+        { sel: '#rng-mv-air', valSel: '#val-mv-air', get: () => movementStats.airAccel, fmt: (v) => `${Math.round(v)}`, set: (v) => { movementStats.airAccel = v; } },
+        { sel: '#rng-mv-slope', valSel: '#val-mv-slope', get: () => movementStats.maxSlopeAngleDeg, fmt: (v) => `${Math.round(v)}°`, set: (v) => { movementStats.maxSlopeAngleDeg = v; } },
+        { sel: '#rng-mv-slide', valSel: '#val-mv-slide', get: () => movementStats.slopeSlideSpeed, fmt: (v) => `${Math.round(v)} m/s`, set: (v) => { movementStats.slopeSlideSpeed = v; } },
       ];
       for (const b of mvBinders) {
         const rng = container.querySelector(b.sel) as HTMLInputElement;
@@ -665,6 +705,14 @@ export class WorldHud {
         { sel: '#rng-en-hmax', valSel: '#val-en-hmax', get: () => enemyCfg.huntMultMax, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { enemyCfg.huntMultMax = v; } },
         { sel: '#rng-en-turn', valSel: '#val-en-turn', get: () => enemyCfg.turnRate, fmt: (v) => `${v.toFixed(1)} rad/s`, set: (v) => { enemyCfg.turnRate = v; } },
         { sel: '#rng-en-space', valSel: '#val-en-space', get: () => enemyCfg.spacing, fmt: (v) => `${v.toFixed(1)}m`, set: (v) => { enemyCfg.spacing = v; } },
+        { sel: '#rng-en-stand', valSel: '#val-en-stand', get: () => enemyCfg.standoff, fmt: (v) => `${v.toFixed(1)}m`, set: (v) => { enemyCfg.standoff = v; } },
+        { sel: '#rng-en-rrange', valSel: '#val-en-rrange', get: () => enemyCfg.ramRange, fmt: (v) => `${v.toFixed(0)}m`, set: (v) => { enemyCfg.ramRange = v; } },
+        { sel: '#rng-en-rwind', valSel: '#val-en-rwind', get: () => enemyCfg.windupTime, fmt: (v) => `${v.toFixed(2)}s`, set: (v) => { enemyCfg.windupTime = v; } },
+        { sel: '#rng-en-rlock', valSel: '#val-en-rlock', get: () => enemyCfg.ramLock, fmt: (v) => `${v.toFixed(2)}s`, set: (v) => { enemyCfg.ramLock = v; } },
+        { sel: '#rng-en-rspd', valSel: '#val-en-rspd', get: () => enemyCfg.ramSpeed, fmt: (v) => `${v.toFixed(0)} m/s`, set: (v) => { enemyCfg.ramSpeed = v; } },
+        { sel: '#rng-en-rlead', valSel: '#val-en-rlead', get: () => enemyCfg.ramLead, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { enemyCfg.ramLead = v; } },
+        { sel: '#rng-en-rover', valSel: '#val-en-rover', get: () => enemyCfg.ramOvershoot, fmt: (v) => `${v.toFixed(1)}m`, set: (v) => { enemyCfg.ramOvershoot = v; } },
+        { sel: '#rng-en-rstun', valSel: '#val-en-rstun', get: () => enemyCfg.stunTime, fmt: (v) => `${v.toFixed(2)}s`, set: (v) => { enemyCfg.stunTime = v; } },
         { sel: '#rng-en-edmg', valSel: '#val-en-edmg', get: () => enemyCfg.damage, fmt: (v) => `${Math.round(v)}`, set: (v) => { enemyCfg.damage = v; } },
         { sel: '#rng-enemy-hp', valSel: '#val-enemy-hp', get: () => enemyCfg.maxHealth, fmt: (v) => `${Math.round(v)}`, set: (v) => { enemyCfg.maxHealth = v; } },
         { sel: '#rng-en-spidle', valSel: '#val-en-spidle', get: () => enemyCfg.spinIdle, fmt: (v) => `${v.toFixed(2)}×`, set: (v) => { enemyCfg.spinIdle = v; } },
@@ -765,6 +813,21 @@ export class WorldHud {
     this.bindRebuildSlider(container, '#rng-water', '#val-water', (v) => {
       params.waterLevel = v;
       return `${v.toFixed(1)}m`;
+    }, callbacks);
+
+    this.bindRebuildSlider(container, '#rng-walls', '#val-walls', (v) => {
+      params.wallCoverage = v;
+      return v.toFixed(2);
+    }, callbacks);
+
+    this.bindRebuildSlider(container, '#rng-wallh', '#val-wallh', (v) => {
+      params.wallHeight = v;
+      return v.toFixed(2);
+    }, callbacks);
+
+    this.bindRebuildSlider(container, '#rng-relief', '#val-relief', (v) => {
+      params.groundRelief = v;
+      return v.toFixed(2);
     }, callbacks);
 
     this.bindRebuildSlider(container, '#rng-spikes', '#val-spikes', (v) => {
@@ -1010,9 +1073,9 @@ export class WorldHud {
     }
   }
 
-  public setEnemyCpuDisplay(cpuMs: number, ringsCount: number): void {
+  public setEnemyCpuDisplay(cpuMs: number, ringsCount: number, hosts: number): void {
     if (this.enemyCpuEl) {
-      this.enemyCpuEl.textContent = `${cpuMs.toFixed(2)} ms · ${ringsCount} rings`;
+      this.enemyCpuEl.textContent = `${cpuMs.toFixed(2)} ms · ${hosts} hosts · ${ringsCount} rings`;
     }
   }
 

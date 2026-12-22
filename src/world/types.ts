@@ -13,6 +13,11 @@ export interface WorldParams {
   spikeIntensity: number;
   warScars: number;
   foliageDensity: number;
+  /** Most of the map rock walls may cover, 0-0.2. Open lanes come first, so about 0.15 is what fits. */
+  wallCoverage: number;
+  wallHeight: number;
+  /** Multiplies the rolling hills between the walls. */
+  groundRelief: number;
   flyMode: boolean;
 }
 
@@ -30,5 +35,6 @@ export interface TerrainSample {
   craterFactor: number; // 0..1
   trenchFactor: number; // 0..1
   pathFactor: number; // 0..1, walkable path to obelisk
+  wallDistance: number; // meters to the nearest rock wall, negative inside, capped at 60
   biomes: BiomeWeights;
 }

@@ -18,6 +18,10 @@ const CHUNK_SEGMENTS = 48;
 const CHUNK_MIN = -6; // -528m..+528m (1056m x 1056m total, 12x12 = 144 chunks)
 const CHUNK_MAX = 5;
 const LANDMARK_CELL = 290;
+const LANDMARK_WALL_GAP = 26;
+const GRID_SIZE = (CHUNK_MAX - CHUNK_MIN + 1) * CHUNK_SEGMENTS + 1;
+/** Slice of a rock spike the player's body can touch. */
+const BODY_HEIGHT = 2.3;
 const CHUNK_HALF_DIAG = CHUNK_SIZE * 0.7072; // ~62.2m
 const GRASS_CULL_START = 105;
 const GRASS_CULL_END = 145;
@@ -33,6 +37,8 @@ const COLOR_ASH_CHAR = new THREE.Color('#232120');
 const COLOR_PATH = new THREE.Color('#9c8977');
 const COLOR_RIDGE_HIGHLIGHT = new THREE.Color('#c2b6aa');
 const COLOR_CLIFF_ROCK = new THREE.Color('#36383e');
+/** Paler than small cliffs: most wall faces see only ambient light, and dark rock turns into a black hole. */
+const COLOR_WALL_ROCK = new THREE.Color(1.5, 1.36, 1.3);
 
 interface ChunkData {
   key: string;
@@ -70,6 +76,7 @@ export class ChunkManager {
   private hangingTreeGroup: THREE.Group | null = null;
   private trainDepotGroup: THREE.Group | null = null;
   private built = false;
+  private readonly groundHeights = new Float32Array(GRID_SIZE * GRID_SIZE);
   private propCullingEnabled = true;
   private grassFraction = 1.0;
 
@@ -192,7 +199,12 @@ export class ChunkManager {
           vec3 cSpikes = sampleAntiTile(uTexSpikes, wp) * vec3(0.88, 0.95, 1.10);
           vec3 cTrench = sampleAntiTile(uTexTrenches, wp) * vec3(1.10, 0.90, 0.74);
           vec3 cPath   = sampleAntiTile(uTexPath, wp) * vec3(1.48, 1.34, 1.16);
-          vec3 cCliff  = sampleAntiTile(uTexCliff, wp) * vec3(0.95, 0.98, 1.06);
+          // Rock faces take their texture from the side, or it would smear down the cliffs
+          vec3 cliffW = pow(abs(vWorldNormSplat), vec3(3.0));
+          cliffW /= cliffW.x + cliffW.y + cliffW.z;
+          vec3 cCliff  = (sampleAntiTile(uTexCliff, wp) * cliffW.y
+            + sampleAntiTile(uTexCliff, vWorldPosSplat.zy) * cliffW.x
+            + sampleAntiTile(uTexCliff, vWorldPosSplat.xy) * cliffW.z) * vec3(0.95, 0.98, 1.06);
           vec3 cSnow   = sampleAntiTile(uTexSnow, wp) * vec3(1.22, 1.20, 1.24);
 
           vec4 bw = max(vBiome, vec4(0.0));
@@ -225,7 +237,7 @@ export class ChunkManager {
           roughnessFactor = mix(roughnessFactor, 0.28, clamp(vFeat.y, 0.0, 1.0) * 0.78);`
         );
     };
-    mat.customProgramCacheKey = () => 'fb-terrain-splat-v4';
+    mat.customProgramCacheKey = () => 'fb-terrain-splat-v5';
     mat.needsUpdate = true;
   }
 
@@ -345,6 +357,13 @@ export class ChunkManager {
       }
     }
 
+    this.sampler.setHeightGrid({
+      origin: CHUNK_MIN * CHUNK_SIZE,
+      spacing: CHUNK_SIZE / CHUNK_SEGMENTS,
+      size: GRID_SIZE,
+      heights: this.groundHeights,
+    });
+
     this.updateLandmarks(params);
 
     if (this.sampler.layout) {
@@ -443,6 +462,7 @@ export class ChunkManager {
     const biomesAttr = new Float32Array(pos.count * 4);
     const featAttr = new Float32Array(pos.count * 3);
     const tmpColor = new THREE.Color();
+    const onWall = new Uint8Array(pos.count);
     let hasWater = false;
 
     for (let i = 0; i < pos.count; i++) {
@@ -453,6 +473,10 @@ export class ChunkManager {
 
       const s = this.sampler.sample(wx, wz, params);
       pos.setY(i, s.height);
+      if (s.wallDistance < 2) onWall[i] = 1;
+      const col = i % (CHUNK_SEGMENTS + 1);
+      const row = (i - col) / (CHUNK_SEGMENTS + 1);
+      this.groundHeights[((cz - CHUNK_MIN) * CHUNK_SEGMENTS + row) * GRID_SIZE + (cx - CHUNK_MIN) * CHUNK_SEGMENTS + col] = s.height;
 
       biomesAttr[i * 4] = s.biomes.tundra;
       biomesAttr[i * 4 + 1] = s.biomes.burned;
@@ -523,9 +547,10 @@ export class ChunkManager {
       const ny = normAttr.getY(i);
       if (ny < 0.88) {
         const slope = Math.min(1, (0.88 - ny) / 0.38);
-        const r = colAttr.getX(i) * (1 - slope * 0.72) + COLOR_CLIFF_ROCK.r * (slope * 0.72);
-        const g = colAttr.getY(i) * (1 - slope * 0.72) + COLOR_CLIFF_ROCK.g * (slope * 0.72);
-        const b = colAttr.getZ(i) * (1 - slope * 0.72) + COLOR_CLIFF_ROCK.b * (slope * 0.72);
+        const rock = onWall[i] ? COLOR_WALL_ROCK : COLOR_CLIFF_ROCK;
+        const r = colAttr.getX(i) * (1 - slope * 0.72) + rock.r * (slope * 0.72);
+        const g = colAttr.getY(i) * (1 - slope * 0.72) + rock.g * (slope * 0.72);
+        const b = colAttr.getZ(i) * (1 - slope * 0.72) + rock.b * (slope * 0.72);
         colAttr.setXYZ(i, r, g, b);
       }
     }
@@ -587,7 +612,7 @@ export class ChunkManager {
       const wx = worldX + rx * CHUNK_SIZE;
       const wz = worldZ + rz * CHUNK_SIZE;
       const s = this.sampler.sample(wx, wz, params);
-      if (s.pathFactor > 0.15 || this.reliquaryExclusion?.(wx, wz)) continue;
+      if (s.pathFactor > 0.15 || s.wallDistance < 1 || this.reliquaryExclusion?.(wx, wz)) continue;
       if (s.height > params.waterLevel + 0.15 && s.biomes.tundra > 0.35 && s.riverFactor < 0.25) {
         dummy.position.set(wx, s.height - 0.05, wz);
         dummy.rotation.set(0, rx * Math.PI * 2, 0);
@@ -608,7 +633,7 @@ export class ChunkManager {
       const wx = worldX + rx * CHUNK_SIZE;
       const wz = worldZ + rz * CHUNK_SIZE;
       const s = this.sampler.sample(wx, wz, params);
-      if (s.pathFactor > 0.08 || s.height < params.waterLevel + 0.2 || s.riverFactor > 0.2 || s.trenchFactor > 0.2) continue;
+      if (s.pathFactor > 0.08 || s.height < params.waterLevel + 0.2 || s.riverFactor > 0.2 || s.trenchFactor > 0.2 || s.wallDistance < 3) continue;
       if (this.isNearObeliskOrSpawn(wx, wz)) continue;
 
       if (s.biomes.burned > 0.38 || (s.biomes.tundra > 0.4 && rx > 0.65)) {
@@ -643,7 +668,10 @@ export class ChunkManager {
       const wz = worldZ + rz * CHUNK_SIZE;
       const s = this.sampler.sample(wx, wz, params);
       if (s.pathFactor > 0.08 || this.isNearObeliskOrSpawn(wx, wz)) continue;
-      if (s.biomes.spikes > 0.32) {
+      // Shards crowd the foot of the rock walls and thin out fast, so the open ground stays open
+      const nearWall = s.wallDistance > -5 && s.wallDistance < 9;
+      const stray = s.biomes.spikes > 0.6 && s.wallDistance >= 9 && hash2D(cx * 211 + i, cz * 307 - i, seed + 33) < 0.12;
+      if (nearWall || stray) {
         dummy.position.set(wx, s.height - 0.8, wz);
         // Dramatic tilted shattered basalt shards
         dummy.rotation.set((rx - 0.5) * 0.65, rz * Math.PI * 2, (rz - 0.5) * 0.65);
@@ -652,7 +680,7 @@ export class ChunkManager {
         dummy.scale.set(sx, sy, sx);
         dummy.updateMatrix();
         spikeMatrices.push(dummy.matrix.clone());
-        this.collisions.addCircle(wx, wz, 1.85 * sx, s.height + 8.8 * sy);
+        this.addSpikeCollider(dummy, s.height, s.height + 8.8 * sy);
       }
     }
 
@@ -664,7 +692,7 @@ export class ChunkManager {
       const wx = worldX + rx * CHUNK_SIZE;
       const wz = worldZ + rz * CHUNK_SIZE;
       const s = this.sampler.sample(wx, wz, params);
-      if (s.pathFactor > 0.1 || this.isNearObeliskOrSpawn(wx, wz)) continue;
+      if (s.pathFactor > 0.1 || s.wallDistance < 2 || this.isNearObeliskOrSpawn(wx, wz)) continue;
       if (s.height > params.waterLevel && (s.biomes.trenches > 0.4 || s.craterFactor > 0.2)) {
         dummy.position.set(wx, s.height + 0.45, wz);
         dummy.rotation.set((rx - 0.5) * 0.5, rz * Math.PI * 2, (rz - 0.5) * 0.5);
@@ -680,6 +708,54 @@ export class ChunkManager {
     this.addInstanced(group, this.assets.pineTreeGeo, this.assets.pineTreeMat, pineMatrices, true);
     this.addInstanced(group, this.assets.spikeGeo, this.assets.spikeMat, spikeMatrices, true);
     chunk.stakeInst = this.addInstanced(group, this.assets.stakeGeo, this.assets.stakeMat, stakeMatrices, true);
+  }
+
+  /** Boxes in the part of a leaning rock at body height. A plain circle leaves invisible walls on its thin sides. */
+  private addSpikeCollider(rock: THREE.Object3D, groundY: number, topY: number): void {
+    const pos = this.assets.spikeGeo.attributes.position;
+    const index = this.assets.spikeGeo.index;
+    const yaw = rock.rotation.y;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    let minU = Infinity;
+    let maxU = -Infinity;
+    let minV = Infinity;
+    let maxV = -Infinity;
+    const add = (x: number, z: number): void => {
+      const u = (x - rock.position.x) * c - (z - rock.position.z) * s;
+      const v = (x - rock.position.x) * s + (z - rock.position.z) * c;
+      minU = Math.min(minU, u);
+      maxU = Math.max(maxU, u);
+      minV = Math.min(minV, v);
+      maxV = Math.max(maxV, v);
+    };
+    const corners = index ? index.count : pos.count;
+    const [a, b] = [new THREE.Vector3(), new THREE.Vector3()];
+    for (let i = 0; i < corners; i++) {
+      const next = i % 3 === 2 ? i - 2 : i + 1;
+      a.fromBufferAttribute(pos, index ? index.getX(i) : i).applyMatrix4(rock.matrix);
+      b.fromBufferAttribute(pos, index ? index.getX(next) : next).applyMatrix4(rock.matrix);
+      // Clip the edge to the body-height band
+      for (const y of [groundY, groundY + BODY_HEIGHT]) {
+        if ((a.y - y) * (b.y - y) < 0) {
+          const t = (y - a.y) / (b.y - a.y);
+          add(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
+        }
+      }
+      if (a.y >= groundY && a.y <= groundY + BODY_HEIGHT) add(a.x, a.z);
+    }
+    if (minU > maxU) return;
+    const midU = (minU + maxU) * 0.5;
+    const midV = (minV + maxV) * 0.5;
+    // The rock's outline is a rough polygon, so a box pulled in a little fits better than one touching every tip
+    this.collisions.addBox(
+      rock.position.x + midU * c + midV * s,
+      rock.position.z - midU * s + midV * c,
+      (maxU - minU) * 0.86,
+      (maxV - minV) * 0.86,
+      yaw,
+      topY
+    );
   }
 
   private isNearObeliskOrSpawn(x: number, z: number): boolean {
@@ -731,6 +807,7 @@ export class ChunkManager {
         const wx = (gx + 0.2 + rx * 0.6) * LANDMARK_CELL;
         const wz = (gz + 0.2 + rz * 0.6) * LANDMARK_CELL;
         if (this.reliquaryExclusion?.(wx, wz)) continue;
+        if (this.sampler.walls && this.sampler.walls.distance(wx, wz) < LANDMARK_WALL_GAP) continue;
         if (this.sampler.megaStatues?.isInside(wx, wz, 20)) continue;
         if (this.sampler.radarArray?.isInside(wx, wz, 22)) continue;
         if (this.sampler.battleLine?.isInside(wx, wz, 24)) continue;
@@ -782,6 +859,7 @@ export class ChunkManager {
     const wz = (gz + 0.2 + rz * 0.6) * LANDMARK_CELL;
     // Do not spawn secondary ruins inside the reliquary, obelisk arena, walkable path, sightline, or Hero POIs
     if (this.reliquaryExclusion?.(wx, wz)) return null;
+    if (this.sampler.walls && this.sampler.walls.distance(wx, wz) < LANDMARK_WALL_GAP) return null;
     if (this.sampler.megaStatues?.isInside(wx, wz, 20)) return null;
     if (this.sampler.radarArray?.isInside(wx, wz, 22)) return null;
     if (this.sampler.battleLine?.isInside(wx, wz, 24)) return null;

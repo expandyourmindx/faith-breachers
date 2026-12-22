@@ -102,6 +102,7 @@ export class GameAudioEngine {
 
   // Ducking state
   private duckLevel = 1.0;
+  private wasInGas = false;
 
   // Debug & perf telemetry
   public readonly eventLog: DebugEventLogEntry[] = [];
@@ -264,27 +265,24 @@ export class GameAudioEngine {
     const nextBuffers = new Map<string, AudioBuffer[]>();
     let clipTotal = 0;
 
-    for (const [folder, urls] of Object.entries(this.manifest)) {
-      const list: AudioBuffer[] = [];
-      for (const url of urls) {
-        try {
-          const resp = await fetch(`${encodeURI(url)}?t=${Date.now()}`);
-          if (!resp.ok) {
-            console.warn(`[Audio] HTTP ${resp.status} loading ${url}`);
-            continue;
-          }
-          const ab = await resp.arrayBuffer();
-          const buf = await this.ctx.decodeAudioData(ab);
-          list.push(buf);
-          clipTotal++;
-        } catch (err) {
-          console.warn(`[Audio] Failed to decode ${url}:`, err);
-        }
+    const ctx = this.ctx;
+    const loadClip = async (url: string): Promise<AudioBuffer | null> => {
+      try {
+        const resp = await fetch(`${encodeURI(url)}?t=${Date.now()}`);
+        if (resp.ok) return await ctx.decodeAudioData(await resp.arrayBuffer());
+        console.warn(`[Audio] HTTP ${resp.status} loading ${url}`);
+      } catch (err) {
+        console.warn(`[Audio] Failed to decode ${url}:`, err);
       }
-      if (list.length > 0) {
-        nextBuffers.set(folder, list);
-      }
-    }
+      return null;
+    };
+    await Promise.all(
+      Object.entries(this.manifest).map(async ([folder, urls]) => {
+        const list = (await Promise.all(urls.map(loadClip))).filter((b): b is AudioBuffer => b !== null);
+        clipTotal += list.length;
+        if (list.length > 0) nextBuffers.set(folder, list);
+      })
+    );
 
     this.buffers = nextBuffers;
     this.loadedFolderCount = nextBuffers.size;
@@ -428,14 +426,24 @@ export class GameAudioEngine {
   private bindEvents(): void {
     for (const ev of ALL_AUDIO_EVENTS) {
       const unsub = audioBus.on(ev, (payload) => {
-        const p = payload as { position?: Vec3Like; origin?: Vec3Like };
+        const p = payload as { position?: Vec3Like; origin?: Vec3Like; pitch?: number; weapon?: string; phase?: string; slam?: boolean; active?: boolean; inside?: boolean };
         const pos = p?.position ?? p?.origin;
         if (ev === 'player:fire') {
           this.triggerWeaponDuck();
-          this.playLayeredShot(pos, 0);
+          this.playLayeredShot(pos, 0, p.weapon);
           return;
         }
-        this.playEvent(ev, pos);
+        if (ev === 'player:gas') {
+          // Fired on every small change: only stepping into the gas makes a sound
+          if (p.inside && !this.wasInGas) this.playEvent(ev, pos);
+          this.wasInGas = p.inside === true;
+          return;
+        }
+        if (ev === 'player:slide' && !p.active) return;
+        let id: string = ev;
+        if (ev === 'player:reload' && p.phase === 'end') id = 'player:reload_end';
+        else if (ev === 'player:land' && p.slam) id = 'player:slam';
+        this.playEvent(id, pos, p?.pitch);
       });
       this.unsubs.push(unsub);
     }
@@ -446,8 +454,10 @@ export class GameAudioEngine {
    * `shot_report` (distant body, heavy reverb send + reused for slapback echoes).
    * For distant/enemy/other-player shots (`distance > 0`), balance shifts from close -> report.
    */
-  public playLayeredShot(pos: Vec3Like | undefined, distance = 0): void {
+  public playLayeredShot(pos: Vec3Like | undefined, distance = 0, weapon = ''): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
+    // A gun with its own folder, `player_fire_<weapon id>`, uses that. The rest share `player_fire`
+    const own = `player_fire_${weapon}`;
     const distT = Math.max(0, Math.min(1, distance / 85));
     const closeScale = (1 - distT) * (1 - distT);
     const reportScale = 0.55 + distT * 0.45;
@@ -456,7 +466,7 @@ export class GameAudioEngine {
     if (closeScale > 0.02) {
       this.playLayerWithSend(
         'shot:close',
-        ['shot_close', 'player_fire'],
+        [own, 'shot_close', 'player_fire'],
         pos,
         closeScale,
         this.config.closeDry,
@@ -468,7 +478,7 @@ export class GameAudioEngine {
     // 2. Report layer (independent dry level & heavy reverb send -> convolved with Tight/Wide IRs)
     this.playLayerWithSend(
       'shot:report',
-      ['shot_report', 'shot_close', 'player_fire'],
+      [own, 'shot_report', 'shot_close', 'player_fire'],
       pos,
       reportScale,
       this.config.reportDry,
@@ -665,7 +675,7 @@ export class GameAudioEngine {
   }
 
   /** Plays a one-shot event folder (missing folders fail silently). */
-  public playEvent(eventId: string, pos?: Vec3Like): void {
+  public playEvent(eventId: string, pos?: Vec3Like, pitch = 1): void {
     const cfg: EventSoundConfig | undefined = this.config.events[eventId];
     if (!cfg) return;
 
@@ -713,7 +723,7 @@ export class GameAudioEngine {
     const src = this.ctx.createBufferSource();
     src.buffer = clips[idx];
     const pitchJitter = cfg.pitchRand > 0 ? (Math.random() * 2 - 1) * cfg.pitchRand : 0;
-    src.playbackRate.value = Math.max(0.25, 1 + pitchJitter);
+    src.playbackRate.value = Math.max(0.25, pitch * (1 + pitchJitter));
 
     const gain = this.ctx.createGain();
     const volJitter = cfg.volRand > 0 ? (Math.random() * 2 - 1) * cfg.volRand : 0;

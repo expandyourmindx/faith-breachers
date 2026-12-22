@@ -1,0 +1,642 @@
+import * as THREE from 'three';
+import { audioBus } from '../audio/events';
+import { contactDamage, HOST_TYPES, HostTypeId, hostTypeIndex } from '../game/enemyTypes';
+import { GameplayConfig } from '../game/gameConfig';
+import { WorldSampler } from '../world/biomes';
+import { CollisionWorld } from '../world/collision';
+import { WorldParams } from '../world/types';
+import { HOST_HEIGHT, HostMesh } from './hostModel';
+import { ShotTargets } from './shotTargets';
+
+/** Technical limits, not balance: the most Hosts that can walk, and the most cloth left lying around. */
+export const MAX_HOSTS = 500;
+const MAX_CLOTH = 120;
+const CAPACITY = MAX_HOSTS + MAX_CLOTH;
+
+const RISE_SEC = 1.1; // new Hosts stand up out of their own cloth
+const FALL_SEC = 0.5;
+const CLOTH_SEC = 9;
+const SINK_SEC = 1.5;
+const STAGGER_SEC = 0.28;
+const PLAYER_RADIUS = 1;
+const TOUCH_REACH = 0.3;
+const TOUCH_HEIGHT = 3;
+const WALL_GAP = 2.2;
+const WALL_FOLLOW_GAP = 5;
+const WALL_CHECK_FRAMES = 30;
+const SPAWN_TRIES = 10;
+const SIDESTEP_SEC = 0.7;
+/** Checked this often for progress. Stuck far from the player: it drifts through props until it is free. */
+const STUCK_SEC = 2.5;
+const STUCK_DIST = 1.2;
+const UNSTUCK_SEC = 2;
+const QUEUE_STRENGTH = 4;
+const QUEUE_RANGE = 22;
+const MOAN_SEC = 2.6;
+const MOAN_DIST = 40;
+const GRID_SIZE = 1024;
+const GRID_MASK = GRID_SIZE - 1;
+const MAX_RADIUS = Math.max(...HOST_TYPES.map((t) => t.radius));
+
+interface Host {
+  type: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  phase: number;
+  /** Small differences in pace and build, so nobody marches in step. */
+  pace: number;
+  size: number;
+  hp: number;
+  alive: boolean;
+  /** Collapse: 1 is a heap of cloth, 0 is standing. New Hosts start at 1. */
+  fall: number;
+  stagger: number;
+  clothTime: number;
+  sideX: number;
+  sideZ: number;
+  sideTime: number;
+  /** Which way round it goes, and how often it has bumped lately: each bump makes it commit for longer. */
+  sideSign: number;
+  bumps: number;
+  bumpAge: number;
+  markX: number;
+  markZ: number;
+  markTime: number;
+  drift: number;
+  /** Squared distance to the nearest player. */
+  distSq: number;
+  wall: number;
+  /** The last wall it went around, so a glimpse through a gap does not turn it back. */
+  lastWall: number;
+  wallSide: number;
+  shot: number;
+}
+
+const hash = (cx: number, cz: number): number => ((cx * 73856093) ^ (cz * 19349663)) & GRID_MASK;
+
+/**
+ * The horde: robed walkers that go straight for the nearest player and hurt by touch.
+ * All of them share one draw call and one behaviour. What differs is in `HOST_TYPES`.
+ */
+export class HostSystem implements ShotTargets {
+  public readonly model = new HostMesh(CAPACITY);
+  public lastCpuMs = 0;
+  public alive = 0;
+  public damageMult = 1;
+  public onKilled?: (x: number, y: number, z: number, type: HostTypeId) => void;
+  /** Contact with a player, at most once per `contactInterval`. */
+  public onContact?: (player: number, damage: number) => void;
+
+  private hosts: Host[] = [];
+  /** Heaps waiting for reuse, so a run stops allocating once it has seen its largest crowd. */
+  private readonly spare: Host[] = [];
+  private cloth = 0;
+  private frame = 0;
+  private moanTimer = 0;
+  private spawnBudget = 0;
+  private nextGroup = 0;
+  private nextType = 0;
+  private traced: Host | null = null;
+  private readonly cfg: GameplayConfig;
+  private readonly contactTimers: number[] = [];
+  private readonly lastX: number[] = [];
+  private readonly lastZ: number[] = [];
+  private readonly headX: number[] = [];
+  private readonly headZ: number[] = [];
+  private readonly gridHead = new Int32Array(GRID_SIZE);
+  private readonly gridNext = new Int32Array(CAPACITY);
+  private readonly spot = { x: 0, z: 0 };
+  private readonly returnSpot = { x: 0, z: 0, uses: 0, age: 0 };
+  private readonly pushed = { x: 0, z: 0, nx: 0, nz: 0 };
+  private readonly tint = new THREE.Color();
+
+  constructor(scene: THREE.Scene, cfg: GameplayConfig) {
+    this.cfg = cfg;
+    scene.add(this.model.mesh);
+    this.rollGroup(0);
+  }
+
+  public clear(): void {
+    for (const h of this.hosts) this.spare.push(h);
+    this.hosts.length = 0;
+    this.alive = 0;
+    this.cloth = 0;
+    this.spawnBudget = 0;
+    this.returnSpot.uses = 0;
+    this.contactTimers.length = 0;
+    this.lastX.length = 0;
+    this.model.commit(0, 0);
+  }
+
+  public killAll(): void {
+    for (const h of this.hosts) if (h.alive) this.kill(h);
+  }
+
+  // --- Spawning ---
+
+  /** Picks what the next group is made of. `progress` 0-1 brings in the variants. */
+  private rollGroup(progress: number): void {
+    const c = this.cfg;
+    const r = Math.random();
+    const quick = c.quickShare * progress;
+    const tough = c.toughShare * progress;
+    this.nextType = hostTypeIndex(r < quick ? 'quick' : r < quick + tough ? 'tough' : 'host');
+    const lo = Math.min(c.hostClusterMin, c.hostClusterMax);
+    const hi = Math.max(c.hostClusterMin, c.hostClusterMax);
+    const size = lo + Math.random() * (hi - lo);
+    // A Tough is worth several Hosts, so they come in ones and twos
+    this.nextGroup = Math.max(1, Math.round(HOST_TYPES[this.nextType].id === 'tough' ? size / 4 : size));
+  }
+
+  /** Steady stream of groups at `rate` Hosts per second while fewer than `cap` are up. */
+  public stream(dt: number, rate: number, cap: number, progress: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
+    if (rate <= 0 || this.alive >= Math.min(cap, MAX_HOSTS)) return;
+    this.spawnBudget += dt * rate;
+    if (this.spawnBudget < this.nextGroup) return;
+    this.spawnBudget -= this.nextGroup;
+    this.spawnGroup(this.nextType, this.nextGroup, players, sampler, params);
+    this.rollGroup(progress);
+  }
+
+  /** `count` Hosts at once, in groups from different directions. */
+  public spawnWave(count: number, progress: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
+    while (count > 0) {
+      this.rollGroup(progress);
+      const n = Math.min(count, this.nextGroup);
+      this.spawnGroup(this.nextType, n, players, sampler, params);
+      count -= n;
+    }
+  }
+
+  /** Dev Mode: a crowd standing in front of the player. `type` null mixes all of them. */
+  public spawnCrowd(count: number, type: HostTypeId | null, from: THREE.Vector3, dir: THREE.Vector3, sampler: WorldSampler, params: WorldParams): void {
+    const base = Math.atan2(dir.x, dir.z);
+    for (let i = 0; i < count; i++) {
+      const r = Math.random();
+      const t = type ?? (r < 0.72 ? 'host' : r < 0.88 ? 'quick' : 'tough');
+      const a = base + (Math.random() - 0.5) * 1.5;
+      const d = 16 + Math.sqrt(Math.random()) * 42;
+      this.add(hostTypeIndex(t), from.x + Math.sin(a) * d, from.z + Math.cos(a) * d, sampler, params);
+    }
+  }
+
+  private spawnGroup(type: number, count: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
+    const p = players[Math.floor(Math.random() * players.length)];
+    const spot = this.pickSpot(p, Math.random() * Math.PI * 2, Math.PI, sampler);
+    const spread = HOST_TYPES[type].radius * this.cfg.hostSpacing * 1.6 * Math.sqrt(count);
+    const { x, z } = spot;
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = Math.sqrt(Math.random()) * spread;
+      this.add(type, x + Math.cos(a) * d, z + Math.sin(a) * d, sampler, params);
+    }
+  }
+
+  /** Open ground on the spawn ring, within `spread` radians of `angle`. The returned object is reused. */
+  private pickSpot(p: THREE.Vector3, angle: number, spread: number, sampler: WorldSampler): { x: number; z: number } {
+    const { hostSpawnMin, hostSpawnMax } = this.cfg;
+    for (let i = 0; i < SPAWN_TRIES; i++) {
+      // Widens with every failed try, or a wall straight ahead would leave no choice
+      const a = angle + (Math.random() * 2 - 1) * Math.min(Math.PI, spread * (1 + i * 0.35));
+      const d = hostSpawnMin + Math.random() * (hostSpawnMax - hostSpawnMin);
+      this.spot.x = p.x + Math.cos(a) * d;
+      this.spot.z = p.z + Math.sin(a) * d;
+      if (!sampler.walls || sampler.walls.distance(this.spot.x, this.spot.z) > WALL_GAP * 2) break;
+    }
+    return this.spot;
+  }
+
+  private add(type: number, x: number, z: number, sampler: WorldSampler, params: WorldParams): void {
+    if (this.alive >= MAX_HOSTS || this.hosts.length >= CAPACITY) return;
+    if (sampler.walls && sampler.walls.distance(x, z) < WALL_GAP) return;
+    const h = this.spare.pop() ?? ({} as Host);
+    h.type = type;
+    h.x = x;
+    h.z = z;
+    h.y = Math.max(sampler.groundHeight(x, z, params), params.waterLevel);
+    h.yaw = Math.random() * Math.PI * 2;
+    h.phase = Math.random() * 100;
+    h.pace = 0.88 + Math.random() * 0.24;
+    h.size = 0.93 + Math.random() * 0.14;
+    h.hp = this.cfg[HOST_TYPES[type].health];
+    h.alive = true;
+    h.fall = 1;
+    h.stagger = 0;
+    h.clothTime = 0;
+    h.sideX = 0;
+    h.sideZ = 0;
+    h.sideTime = 0;
+    h.sideSign = 1;
+    h.bumps = 0;
+    h.bumpAge = 0;
+    h.markX = x;
+    h.markZ = z;
+    h.markTime = Math.random() * STUCK_SEC;
+    h.drift = 0;
+    h.distSq = 0;
+    h.wall = -1;
+    h.lastWall = -1;
+    h.wallSide = 1;
+    h.shot = 0;
+    this.hosts.push(h);
+    this.alive++;
+  }
+
+  // --- Being shot ---
+
+  public trace(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number, shot: number): number {
+    this.traced = null;
+    const flat = dir.x * dir.x + dir.z * dir.z;
+    if (flat < 1e-6) return Infinity;
+    let best = maxDist;
+    for (const h of this.hosts) {
+      if (!h.alive || h.shot === shot) continue;
+      const def = HOST_TYPES[h.type];
+      const rx = origin.x - h.x;
+      const rz = origin.z - h.z;
+      const b = rx * dir.x + rz * dir.z;
+      const r = def.radius * 1.1;
+      const disc = b * b - flat * (rx * rx + rz * rz - r * r);
+      if (disc < 0) continue;
+      const root = Math.sqrt(disc);
+      const out = (-b + root) / flat;
+      if (out < 0) continue;
+      const t = Math.max(0, (-b - root) / flat);
+      if (t >= best) continue;
+      const y0 = origin.y + dir.y * t - h.y;
+      const y1 = origin.y + dir.y * out - h.y;
+      const top = HOST_HEIGHT * def.height * h.size * (1 - h.fall * 0.85);
+      if (Math.max(y0, y1) < 0 || Math.min(y0, y1) > top) continue;
+      best = t;
+      this.traced = h;
+    }
+    return this.traced ? best : Infinity;
+  }
+
+  public strike(damage: number, shot: number): boolean {
+    const h = this.traced;
+    if (!h) return false;
+    h.shot = shot;
+    h.hp -= damage;
+    h.stagger = 1;
+    if (h.hp > 0) {
+      audioBus.emit('enemy:hit', { position: { x: h.x, y: h.y + 1.5, z: h.z } });
+      return false;
+    }
+    this.kill(h);
+    return true;
+  }
+
+  private kill(h: Host): void {
+    h.alive = false;
+    h.clothTime = 0;
+    this.alive--;
+    this.cloth++;
+    this.onKilled?.(h.x, h.y, h.z, HOST_TYPES[h.type].id);
+  }
+
+  // --- Every frame ---
+
+  public update(dt: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld): void {
+    const t0 = performance.now();
+    this.frame++;
+    this.trackPlayers(dt, players);
+    this.buildGrid();
+    this.returnSpot.age += dt;
+    const touching = this.walk(dt, players, sampler, params, collisions);
+    if (touching) this.touch(players);
+    this.moan(dt, players);
+    this.draw(dt);
+    this.lastCpuMs = performance.now() - t0;
+  }
+
+  private trackPlayers(dt: number, players: readonly THREE.Vector3[]): void {
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
+      if (this.lastX.length <= i) {
+        this.lastX[i] = p.x;
+        this.lastZ[i] = p.z;
+        this.headX[i] = 0;
+        this.headZ[i] = 0;
+        this.contactTimers[i] = 0;
+      }
+      this.contactTimers[i] -= dt;
+      const k = 1 - Math.exp(-2 * dt);
+      const inv = dt > 0 ? 1 / dt : 0;
+      this.headX[i] += ((p.x - this.lastX[i]) * inv - this.headX[i]) * k;
+      this.headZ[i] += ((p.z - this.lastZ[i]) * inv - this.headZ[i]) * k;
+      this.lastX[i] = p.x;
+      this.lastZ[i] = p.z;
+    }
+  }
+
+  private cellSize(): number {
+    return Math.max(1, MAX_RADIUS * 2 * this.cfg.hostSpacing);
+  }
+
+  private buildGrid(): void {
+    const inv = 1 / this.cellSize();
+    this.gridHead.fill(-1);
+    for (let i = 0; i < this.hosts.length; i++) {
+      const h = this.hosts[i];
+      if (!h.alive) continue;
+      const cell = hash(Math.floor(h.x * inv), Math.floor(h.z * inv));
+      this.gridNext[i] = this.gridHead[cell];
+      this.gridHead[cell] = i;
+    }
+  }
+
+  private nearestPlayer(h: Host, players: readonly THREE.Vector3[]): number {
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < players.length; i++) {
+      const d = (players[i].x - h.x) ** 2 + (players[i].z - h.z) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  /** Too far behind to matter: comes back ahead of where the player is going, a group at a time. */
+  private recycle(h: Host, player: number, p: THREE.Vector3, sampler: WorldSampler): void {
+    const r = this.returnSpot;
+    if (r.uses <= 0 || r.age > 2) {
+      const moving = Math.hypot(this.headX[player], this.headZ[player]) > 2;
+      const s = this.pickSpot(p, moving ? Math.atan2(this.headZ[player], this.headX[player]) : 0, moving ? 1.1 : Math.PI, sampler);
+      r.x = s.x;
+      r.z = s.z;
+      r.uses = this.cfg.hostClusterMax;
+      r.age = 0;
+    }
+    r.uses--;
+    h.x = r.x + (Math.random() - 0.5) * 7;
+    h.z = r.z + (Math.random() - 0.5) * 7;
+    h.fall = 1;
+    h.wall = -1;
+    h.lastWall = -1;
+    h.sideTime = 0;
+    h.bumps = 0;
+  }
+
+  /** Moves everyone. Returns true if anyone is close enough to a player to matter for contact. */
+  private walk(dt: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld): boolean {
+    const { cfg, hosts, pushed } = this;
+    const inv = 1 / this.cellSize();
+    const leashSq = cfg.hostRecycleDistance ** 2;
+    const turn = 1 - Math.exp(-5 * dt);
+    const settle = 1 - Math.exp(-14 * dt);
+    let close = false;
+
+    for (let i = 0; i < hosts.length; i++) {
+      const h = hosts[i];
+      if (h.stagger > 0) h.stagger = Math.max(0, h.stagger - dt / STAGGER_SEC);
+      if (!h.alive) {
+        h.fall = Math.min(1, h.fall + dt / FALL_SEC);
+        // Too much cloth about: it all sinks sooner
+        h.clothTime += this.cloth > MAX_CLOTH ? dt * 8 : dt;
+        const near = players[this.nearestPlayer(h, players)];
+        h.distSq = (near.x - h.x) ** 2 + (near.z - h.z) ** 2;
+        continue;
+      }
+      if (h.fall > 0) h.fall = Math.max(0, h.fall - dt / RISE_SEC);
+
+      const def = HOST_TYPES[h.type];
+      const pi = this.nearestPlayer(h, players);
+      const p = players[pi];
+      let dx = p.x - h.x;
+      let dz = p.z - h.z;
+      if (dx * dx + dz * dz > leashSq) {
+        this.recycle(h, pi, p, sampler);
+        dx = p.x - h.x;
+        dz = p.z - h.z;
+      }
+      const dist = Math.hypot(dx, dz) || 1e-3;
+      h.distSq = dist * dist;
+      let dirX = dx / dist;
+      let dirZ = dz / dist;
+
+      // Around rock walls, keeping to one side until the way is clear
+      if (sampler.walls) {
+        if ((this.frame + i) % WALL_CHECK_FRAMES === 0) {
+          const wall = sampler.walls.blocker(h.x, h.z, p.x, p.z, WALL_GAP);
+          h.wall = wall;
+          if (wall >= 0 && wall !== h.lastWall) {
+            h.lastWall = wall;
+            h.wallSide = sampler.walls.shorterSide(wall, h.x, h.z, p.x, p.z);
+          }
+        }
+        const along = h.wall >= 0 ? sampler.walls.alongWall(h.wall, h.wallSide, h.x, h.z, WALL_FOLLOW_GAP) : null;
+        if (along) {
+          const l = Math.hypot(along.x, along.z) || 1;
+          dirX = along.x / l;
+          dirZ = along.z / l;
+        }
+      }
+      // Around a building or tree it just walked into
+      h.bumpAge += dt;
+      if (h.bumpAge > 5) h.bumps = 0;
+      if (h.sideTime > 0) {
+        h.sideTime -= dt;
+        dirX = h.sideX;
+        dirZ = h.sideZ;
+      }
+
+      // Elbow room: this is what makes a crowd of figures instead of one pale lump.
+      // Whoever has someone right in front waits, so the ones behind queue up rather than squeeze in
+      let sepX = 0;
+      let sepZ = 0;
+      let blocked = 0;
+      const cx = Math.floor(h.x * inv);
+      const cz = Math.floor(h.z * inv);
+      for (let oz = -1; oz <= 1; oz++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          for (let j = this.gridHead[hash(cx + ox, cz + oz)]; j !== -1; j = this.gridNext[j]) {
+            if (j === i) continue;
+            const o = hosts[j];
+            const ex = h.x - o.x + (h.phase - o.phase) * 1e-4;
+            const ez = h.z - o.z;
+            const room = (def.radius + HOST_TYPES[o.type].radius) * cfg.hostSpacing;
+            const dSq = ex * ex + ez * ez;
+            if (dSq >= room * room || dSq < 1e-12) continue;
+            const d = Math.sqrt(dSq);
+            const squeeze = 1 - d / room;
+            sepX += (ex / d) * squeeze;
+            sepZ += (ez / d) * squeeze;
+            if (-(ex * dirX + ez * dirZ) > d * 0.35) blocked = Math.max(blocked, squeeze);
+          }
+        }
+      }
+
+      const speed = cfg[def.speed] * h.pace * (h.fall > 0.5 ? 0 : 1 - h.fall) * (1 - h.stagger * 0.8);
+      // Far from the player they always keep shuffling, so one that is stuck never holds up a whole group
+      const queue = Math.min(dist < QUEUE_RANGE ? 1 : 0.5, blocked * QUEUE_STRENGTH);
+      const step = speed * (1 - queue) * dt;
+      h.x += dirX * step;
+      h.z += dirZ * step;
+      const sepLen = Math.hypot(sepX, sepZ);
+      if (sepLen > 1e-4) {
+        const move = (Math.min(1, sepLen * 2) * cfg[def.speed] * dt) / sepLen;
+        h.x += sepX * move;
+        h.z += sepZ * move;
+      }
+
+      h.markTime += dt;
+      if (h.markTime > STUCK_SEC) {
+        if (dist > 10 && Math.hypot(h.x - h.markX, h.z - h.markZ) < STUCK_DIST) h.drift = UNSTUCK_SEC;
+        h.markX = h.x;
+        h.markZ = h.z;
+        h.markTime = 0;
+      }
+      if (h.drift > 0) {
+        h.drift -= dt;
+        h.sideTime = 0;
+      } else if (collisions.pushOut(h.x, h.z, def.radius, h.y + 0.6, pushed)) {
+        h.x = pushed.x;
+        h.z = pushed.z;
+        const into = -(dirX * pushed.nx + dirZ * pushed.nz);
+        if (into > 0.55) {
+          // Along the face, first on the side already leaning towards the player, then sticking to that side
+          if (h.bumps === 0) h.sideSign = dirX * -pushed.nz + dirZ * pushed.nx >= 0 ? 1 : -1;
+          h.sideX = -pushed.nz * h.sideSign;
+          h.sideZ = pushed.nx * h.sideSign;
+          h.bumps++;
+          h.bumpAge = 0;
+          h.sideTime = SIDESTEP_SEC * Math.min(5, h.bumps);
+        }
+      }
+      if (sampler.walls) {
+        const d = sampler.walls.distance(h.x, h.z);
+        if (d < WALL_GAP * 0.6) {
+          const n = sampler.walls.away(h.x, h.z);
+          h.x += n.x * (WALL_GAP * 0.6 - d);
+          h.z += n.z * (WALL_GAP * 0.6 - d);
+          // Wedged in a gully: out to open ground first
+          const open = sampler.walls.toOpenGround(h.x, h.z);
+          h.sideX = open.x;
+          h.sideZ = open.z;
+          h.sideTime = SIDESTEP_SEC;
+        }
+      }
+
+      // Never inside the player's body, or the view fills with cloth
+      dx = p.x - h.x;
+      dz = p.z - h.z;
+      const now = Math.hypot(dx, dz) || 1e-3;
+      const min = def.radius + PLAYER_RADIUS;
+      if (now < min && Math.abs(p.y - 1.5 - h.y) < TOUCH_HEIGHT) {
+        h.x -= (dx / now) * (min - now);
+        h.z -= (dz / now) * (min - now);
+      }
+      if (now < min + TOUCH_REACH) close = true;
+
+      const ground = Math.max(sampler.groundHeight(h.x, h.z, params), params.waterLevel);
+      h.y += (ground - h.y) * (Math.abs(ground - h.y) > 3 ? 1 : settle);
+      const want = Math.atan2(dirX, dirZ);
+      h.yaw += Math.atan2(Math.sin(want - h.yaw), Math.cos(want - h.yaw)) * turn;
+    }
+    return close;
+  }
+
+  /** Now and then one of those nearby is heard, more often the more there are. */
+  private moan(dt: number, players: readonly THREE.Vector3[]): void {
+    this.moanTimer -= dt;
+    if (this.moanTimer > 0 || this.hosts.length === 0) return;
+    this.moanTimer = MOAN_SEC * (0.5 + Math.random()) / (1 + this.alive / 60);
+    // The list is sorted nearest first
+    const h = this.hosts[Math.floor(Math.random() * Math.min(12, this.hosts.length))];
+    if (!h.alive || h.distSq > MOAN_DIST * MOAN_DIST || players.length === 0) return;
+    audioBus.emit('enemy:moan', { position: { x: h.x, y: h.y + 2, z: h.z } });
+  }
+
+  private touch(players: readonly THREE.Vector3[]): void {
+    for (let i = 0; i < players.length; i++) {
+      if (this.contactTimers[i] > 0) continue;
+      const p = players[i];
+      let count = 0;
+      let strongest = 0;
+      for (const h of this.hosts) {
+        if (!h.alive || h.fall > 0.5) continue;
+        const def = HOST_TYPES[h.type];
+        const reach = def.radius + PLAYER_RADIUS + TOUCH_REACH;
+        const dx = p.x - h.x;
+        const dz = p.z - h.z;
+        if (dx * dx + dz * dz > reach * reach || Math.abs(p.y - 1.5 - h.y) > TOUCH_HEIGHT) continue;
+        count++;
+        strongest = Math.max(strongest, this.cfg[def.damage]);
+      }
+      if (count === 0) continue;
+      this.contactTimers[i] = this.cfg.contactInterval;
+      this.onContact?.(i, contactDamage(this.cfg, strongest * this.damageMult, count));
+    }
+  }
+
+  /** Nearest first, so the robes in front hide the ones behind instead of being painted over them. Barely changes per frame. */
+  private sortByDistance(): void {
+    const { hosts } = this;
+    for (let i = 1; i < hosts.length; i++) {
+      const h = hosts[i];
+      let j = i - 1;
+      while (j >= 0 && hosts[j].distSq > h.distSq) {
+        hosts[j + 1] = hosts[j];
+        j--;
+      }
+      hosts[j + 1] = h;
+    }
+  }
+
+  private draw(dt: number): void {
+    this.sortByDistance();
+    const { hosts, model } = this;
+    const m = model.mesh.instanceMatrix.array as Float32Array;
+    const motion = model.motion.array as Float32Array;
+    const color = model.mesh.instanceColor!.array as Float32Array;
+    let n = 0;
+    for (let i = 0; i < hosts.length; i++) {
+      const h = hosts[i];
+      // Old cloth sinks into the mud
+      if (!h.alive && h.clothTime > CLOTH_SEC + SINK_SEC) {
+        this.cloth--;
+        this.spare.push(h);
+        continue;
+      }
+      hosts[n] = h;
+      const def = HOST_TYPES[h.type];
+      const sw = def.width * h.size;
+      const sh = def.height * h.size;
+      const sin = Math.sin(h.yaw);
+      const cos = Math.cos(h.yaw);
+      const sink = h.alive ? 0 : Math.max(0, (h.clothTime - CLOTH_SEC) / SINK_SEC) * 0.4 * sh;
+      const o = n * 16;
+      m[o] = cos * sw;
+      m[o + 1] = 0;
+      m[o + 2] = -sin * sw;
+      m[o + 3] = 0;
+      m[o + 4] = 0;
+      m[o + 5] = sh;
+      m[o + 6] = 0;
+      m[o + 7] = 0;
+      m[o + 8] = sin * sw;
+      m[o + 9] = 0;
+      m[o + 10] = cos * sw;
+      m[o + 11] = 0;
+      m[o + 12] = h.x;
+      m[o + 13] = h.y - sink;
+      m[o + 14] = h.z;
+      m[o + 15] = 1;
+      const a = n * 4;
+      motion[a] = h.phase;
+      motion[a + 1] = h.fall;
+      motion[a + 2] = h.stagger;
+      motion[a + 3] = 1;
+      const shade = 0.82 + (h.phase % 1) * 0.36;
+      this.tint.setRGB(def.tint[0] * shade, def.tint[1] * shade, def.tint[2] * shade).toArray(color, n * 3);
+      n++;
+    }
+    hosts.length = n;
+    model.commit(n, dt);
+  }
+}

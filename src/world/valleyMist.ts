@@ -294,6 +294,7 @@ export class ValleyMistSystem {
       if (tooClose) continue;
 
       const s = sampler.sample(x, z, params);
+      if (s.wallDistance < 4) continue;
       const valleyBias = s.height < params.waterLevel + 7.5 || s.riverFactor > 0.15;
       if (!valleyBias && attempt < 180) continue;
 

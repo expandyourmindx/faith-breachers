@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { audioBus } from '../audio/events';
+import { ShotTargets } from './shotTargets';
 import { WorldSampler } from '../world/biomes';
 import { patchMaterialWithSharedFog } from '../world/sharedFog';
 import { WorldParams } from '../world/types';
+import { RamFlares } from './ramFlare';
 
-export type EnemyState = 'patrol' | 'alarm' | 'hunt' | 'attack' | 'recover';
+export type EnemyState = 'patrol' | 'alarm' | 'hunt' | 'windup' | 'attack' | 'recover';
 
 export interface ThroneAngelConfig {
   // Health & Combat
@@ -21,6 +23,15 @@ export interface ThroneAngelConfig {
   huntMultMax: number; // Fastest wheel multiplier (default 1.25x)
   turnRate: number; // Max steering turn rate in rad/s (momentum / wide corners)
   spacing: number;
+  // Ram: wind up, lunge in a straight line, sit stunned
+  standoff: number; // wheels waiting for their turn circle the player at this distance
+  ramRange: number;
+  windupTime: number;
+  ramLock: number; // the last part of the wind-up: aim is fixed, so dodging now makes it miss
+  ramSpeed: number; // m/s
+  ramLead: number; // 0 aims at the player, 1 exactly where they are heading
+  ramOvershoot: number; // meters past the target
+  stunTime: number;
   // Ring spin multipliers & blending
   spinIdle: number;
   spinHunt: number;
@@ -30,16 +41,24 @@ export interface ThroneAngelConfig {
 
 export const DEFAULT_THRONE_ANGEL_CONFIG: ThroneAngelConfig = {
   maxHealth: 25,
-  damage: 14,
+  damage: 10,
   patrolSpeed: 2.2,
   noticeRange: 38,
   alarmSpreadSpeed: 42,
   stareTime: 1.5,
-  huntSpeedMult: 1.12,
-  huntMultMin: 1.05,
-  huntMultMax: 1.25,
+  huntSpeedMult: 1.2,
+  huntMultMin: 1.1,
+  huntMultMax: 1.3,
   turnRate: 2.1,
   spacing: 2.8,
+  standoff: 12,
+  ramRange: 17,
+  windupTime: 0.8,
+  ramLock: 0.38,
+  ramSpeed: 34,
+  ramLead: 0.95,
+  ramOvershoot: 7,
+  stunTime: 1.1,
   spinIdle: 0.65,
   spinHunt: 1.85,
   spinAttack: 3.1,
@@ -55,6 +74,19 @@ const MODEL_SCALE = 0.11;
 const HOVER_HEIGHT = 2.6;
 const HIT_RADIUS = 1.45;
 const RAM_HIT_RADIUS = 2.15;
+/** A lunge never lasts longer than this, however far ahead it has to aim. */
+const RAM_MAX_SEC = 1;
+/** Turn rate while winding up, in rad/s: the wheel keeps facing the player until it goes. */
+const WINDUP_TURN = 7;
+/** Seconds a wheel waits after being stunned before it may ram again. */
+const RAM_REST_SEC = 0.8;
+/** Wheels the player cannot see only ram when none in view is up to this many meters further away. */
+const BEHIND_PENALTY = 12;
+/** Player speeds above this are teleports, not something to aim at. */
+const MAX_TRACKED_SPEED = 60;
+/** Sharpest circle it can read, in rad/s. */
+const MAX_TRACKED_TURN = 2.5;
+const FORWARD = new THREE.Vector3(0, 0, 1);
 const RING_CTRL_NAMES = ['Ctrl_1', 'Ctrl_2', 'Ctrl_3', 'Ctrl_4'] as const;
 
 interface QuatTrack {
@@ -107,6 +139,21 @@ interface EnemyInstance {
   ramTimer: number;
   recoverTimer: number;
   ramDidHit: boolean;
+  ramLocked: boolean;
+  ramDuration: number;
+  ramRest: number;
+  /** 1 or -1: which way it circles while waiting for its turn. */
+  orbitDir: number;
+  /** Rock wall it is going around (-1 for none), and which way: 1 or -1. */
+  wall: number;
+  wallSide: number;
+  /** The last bullet that hit it, so one bullet never hits twice. */
+  shot: number;
+  wallBlocked: boolean;
+  wallClearChecks: number;
+  /** Seconds spent rubbing against rock, then the time left backing off from it. */
+  wallContact: number;
+  wallBackOff: number;
   // Last composed ring orientations (used when detaching rings on death)
   lastRingQuats: THREE.Quaternion[];
 }
@@ -273,6 +320,16 @@ function patchAntiSparkleMetalBand(mat: THREE.MeshStandardMaterial): void {
   mat.needsUpdate = true;
 }
 
+/** How close a wheel's center gets to a rock wall, and where it starts to steer along one. */
+const WALL_BODY_GAP = 2.2;
+const WALL_FOLLOW_GAP = 9;
+const SPAWN_TRIES = 10;
+/** Each wheel looks for a clear line to the player once per this many frames. */
+const WALL_CHECK_FRAMES = 12;
+const WALL_FORGET_CHECKS = 10;
+const WALL_WEDGED_TIME = 0.5;
+const WALL_BACK_OFF_TIME = 0.9;
+
 /**
  * Instanced Throne Angel Horde System:
  * - Zero skeletons, zero AnimationMixers, 8 draw calls total (rings + eyes + fallen ring debris)
@@ -280,7 +337,7 @@ function patchAntiSparkleMetalBand(mat: THREE.MeshStandardMaterial): void {
  * - Patrol around POIs/Obelisk -> Alarm (stare + outward wave) -> Permanent Horde Hunt -> Ram & Roll-Through
  * - Death detaches all 4 rings so they tumble, bounce, and settle on the ground
  */
-export class ThroneAngelSystem {
+export class ThroneAngelSystem implements ShotTargets {
   public readonly group = new THREE.Group();
   public readonly config: ThroneAngelConfig;
 
@@ -309,6 +366,9 @@ export class ThroneAngelSystem {
   public settledRingsCount = 0;
 
   // Scratch math (zero per-frame allocations)
+  private readonly flares = new RamFlares();
+  private frame = 0;
+  private readonly spot = { x: 0, z: 0 };
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpParentQuat = new THREE.Quaternion();
@@ -324,6 +384,8 @@ export class ThroneAngelSystem {
   private readonly eyeDimCol = new THREE.Color(0.42, 0.4, 0.36);
   private readonly eyeAlarmCol = new THREE.Color(2.0, 1.75, 1.2);
   private readonly eyeHuntCol = new THREE.Color(1.3, 1.18, 0.96);
+  private readonly eyeRamCol = new THREE.Color(9, 6.5, 3.2);
+  private readonly ringRamCol = new THREE.Color(3.4, 2.1, 1.1);
   private readonly hitFlashCol = new THREE.Color(2.4, 0.42, 0.22);
 
   private pendingSpawn?: { center: THREE.Vector3; forward: THREE.Vector3; sampler: WorldSampler; params: WorldParams; count: number; forceHunt: boolean };
@@ -335,7 +397,21 @@ export class ThroneAngelSystem {
   public spawnRate = 0; // per second, while hunting
   public maxActive = 0; // patrols don't count
   public leashDistance = Infinity;
-  private readonly shotResult = { hits: 0, kills: 0 };
+  /** How many wheels may ram at once, and the least time between two of them starting. */
+  public ramSlots = 2;
+  public ramInterval = 1.5;
+  /** Where the player looks, flat and unit length. Set every frame. */
+  public readonly playerFacing = { x: 0, z: -1 };
+  /** Called for each wheel the player's shots kill. */
+  public onKilled?: (x: number, y: number, z: number) => void;
+  private ramCooldown = 0;
+  private playerVX = 0;
+  private playerVZ = 0;
+  /** rad/s: how the player's path curves. */
+  private playerTurn = 0;
+  private lastPX = 0;
+  private lastPZ = 0;
+  private traced: EnemyInstance | null = null;
 
   public get hunting(): boolean {
     return this.hordeHunting;
@@ -346,6 +422,7 @@ export class ThroneAngelSystem {
   constructor(scene: THREE.Scene, config: Partial<ThroneAngelConfig> = {}) {
     this.config = { ...DEFAULT_THRONE_ANGEL_CONFIG, ...config };
     scene.add(this.group);
+    this.group.add(this.flares.mesh);
   }
 
   public load(): Promise<void> {
@@ -527,7 +604,7 @@ export class ThroneAngelSystem {
       const wz = forceHunt
         ? playerPos.z + Math.sin(angle) * dist
         : playerPos.z + nz * dist + rz * Math.sin(angle) * dist * 0.45;
-      const groundY = Math.max(sampler.sample(wx, wz, params).height, params.waterLevel);
+      const groundY = Math.max(sampler.groundHeight(wx, wz, params), params.waterLevel);
 
       const e = this.createEnemy(wx, groundY + HOVER_HEIGHT, wz, wx, wz, 14, i, startState, startMult);
       const hDx = playerPos.x - wx;
@@ -567,7 +644,7 @@ export class ThroneAngelSystem {
         const rad = ctr.radius + (g % 2) * 5;
         const wx = ctr.x + Math.cos(ang) * rad;
         const wz = ctr.z + Math.sin(ang) * rad;
-        const groundY = Math.max(sampler.sample(wx, wz, params).height, params.waterLevel);
+        const groundY = Math.max(sampler.groundHeight(wx, wz, params), params.waterLevel);
         const e = this.createEnemy(wx, groundY + HOVER_HEIGHT, wz, ctr.x, ctr.z, rad, idx, 'patrol', this.config.spinIdle);
         e.patrolAngle = ang;
         e.patrolDir = c % 2 === 0 ? 1 : -1;
@@ -623,6 +700,17 @@ export class ThroneAngelSystem {
       ramTimer: 0,
       recoverTimer: 0,
       ramDidHit: false,
+      ramLocked: false,
+      ramDuration: 0,
+      ramRest: 0,
+      orbitDir: Math.random() < 0.5 ? 1 : -1,
+      wall: -1,
+      wallSide: 1,
+      shot: 0,
+      wallBlocked: false,
+      wallClearChecks: 0,
+      wallContact: 0,
+      wallBackOff: 0,
       lastRingQuats: [
         new THREE.Quaternion(),
         new THREE.Quaternion(),
@@ -632,16 +720,64 @@ export class ThroneAngelSystem {
     };
   }
 
+  /** A random point 62-80m from the player that is not inside a rock wall. The returned object is reused. */
+  private pickSpawnSpot(playerPos: THREE.Vector3, sampler: WorldSampler): { x: number; z: number } {
+    for (let i = 0; i < SPAWN_TRIES; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 62 + Math.random() * 18;
+      this.spot.x = playerPos.x + Math.cos(ang) * dist;
+      this.spot.z = playerPos.z + Math.sin(ang) * dist;
+      if (!sampler.walls || sampler.walls.distance(this.spot.x, this.spot.z) > WALL_BODY_GAP) break;
+    }
+    return this.spot;
+  }
+
+  /** Never lets a wheel roll into solid rock, whatever state it is in. True while it is touching. */
+  private keepOutOfWalls(e: EnemyInstance, sampler: WorldSampler): boolean {
+    if (!sampler.walls) return false;
+    const d = sampler.walls.distance(e.x, e.z);
+    if (d >= WALL_BODY_GAP) return false;
+    const n = sampler.walls.away(e.x, e.z);
+    e.x += n.x * (WALL_BODY_GAP - d);
+    e.z += n.z * (WALL_BODY_GAP - d);
+    return true;
+  }
+
+  /**
+   * Fixes the direction and length of the lunge, aimed at where the player is heading, curve included.
+   * Running straight or in circles gets hit; changing course after the lock does not.
+   */
+  private lockRam(e: EnemyInstance, toPX: number, toPZ: number): void {
+    const { ramSpeed, ramLead, ramOvershoot } = this.config;
+    let aimX = toPX;
+    let aimZ = toPZ;
+    for (let i = 0; i < 3; i++) {
+      const t = (e.ramTimer + Math.min(RAM_MAX_SEC, Math.hypot(aimX, aimZ) / ramSpeed)) * ramLead;
+      const bend = this.playerTurn * t * 0.5;
+      const c = Math.cos(bend);
+      const s = Math.sin(bend);
+      aimX = toPX + (this.playerVX * c - this.playerVZ * s) * t;
+      aimZ = toPZ + (this.playerVX * s + this.playerVZ * c) * t;
+    }
+    const len = Math.max(0.001, Math.hypot(aimX, aimZ));
+    e.ramLocked = true;
+    e.ramDirX = aimX / len;
+    e.ramDirZ = aimZ / len;
+    e.ramDuration = Math.min(RAM_MAX_SEC, (len + ramOvershoot) / ramSpeed);
+  }
+
+  private stun(e: EnemyInstance): void {
+    e.state = 'recover';
+    e.recoverTimer = this.config.stunTime;
+  }
+
   /** Spawns one wheel already hunting, 62-80m out from the player. */
   private spawnHunter(playerPos: THREE.Vector3, sampler: WorldSampler, params: WorldParams): void {
     // The update loop only visits the first MAX_ENEMIES slots, so recycle dead ones before they fill it
     if (this.enemies.length >= MAX_ENEMIES) this.enemies = this.enemies.filter((e) => e.alive);
     if (this.enemies.length >= MAX_ENEMIES) return;
-    const ang = Math.random() * Math.PI * 2;
-    const dist = 62 + Math.random() * 18;
-    const wx = playerPos.x + Math.cos(ang) * dist;
-    const wz = playerPos.z + Math.sin(ang) * dist;
-    const gy = Math.max(sampler.sample(wx, wz, params).height, params.waterLevel);
+    const { x: wx, z: wz } = this.pickSpawnSpot(playerPos, sampler);
+    const gy = Math.max(sampler.groundHeight(wx, wz, params), params.waterLevel);
     const spawned = this.createEnemy(wx, gy + HOVER_HEIGHT, wz, wx, wz, 20, Math.floor(Math.random() * 400), 'hunt', this.config.spinHunt);
     const hDx = playerPos.x - wx;
     const hDz = playerPos.z - wz;
@@ -659,7 +795,7 @@ export class ThroneAngelSystem {
     this.alarmActive = false;
     this.hordeHunting = true;
     for (const e of this.enemies) {
-      if (!e.alive || e.state === 'hunt' || e.state === 'attack' || e.state === 'recover') continue;
+      if (!e.alive || e.state === 'hunt' || e.state === 'windup' || e.state === 'attack' || e.state === 'recover') continue;
       if (Math.hypot(playerPos.x - e.x, playerPos.z - e.z) <= this.leashDistance) this.sendHunting(e, playerPos);
       else e.state = 'patrol';
     }
@@ -751,58 +887,46 @@ export class ThroneAngelSystem {
    * Damages the enemies along a shot, nearest first. Each one after the first needs a point of
    * `pierce` and takes `falloff` times the damage of the one before. The result object is reused.
    */
-  public shoot(
-    origin: THREE.Vector3,
-    direction: THREE.Vector3,
-    maxDist: number,
-    damage: number,
-    pierce: number,
-    falloff: number,
-    sampler: WorldSampler,
-    params: WorldParams
-  ): Readonly<{ hits: number; kills: number }> {
-    const result = this.shotResult;
-    result.hits = 0;
-    result.kills = 0;
-    let minT = 0.05;
-    for (let shot = 0; shot <= pierce; shot++) {
-      let bestT = maxDist;
-      let best: EnemyInstance | null = null;
-      for (let i = 0; i < this.enemies.length; i++) {
-        const e = this.enemies[i];
-        if (!e.alive) continue;
-        this.tmpHitVec.set(e.x - origin.x, e.y - origin.y, e.z - origin.z);
-        const proj = this.tmpHitVec.dot(direction);
-        if (proj < 0) continue;
-        const distSq = this.tmpHitVec.lengthSq() - proj * proj;
-        if (distSq > HIT_RADIUS * HIT_RADIUS) continue;
-        const t = proj - Math.sqrt(HIT_RADIUS * HIT_RADIUS - distSq);
-        if (t > minT && t < bestT) {
-          bestT = t;
-          best = e;
-        }
-      }
-      if (!best) break;
-      minT = bestT;
-      result.hits++;
-      best.hp -= damage;
-      best.hitFlashTimer = 0.14;
-      damage *= falloff;
-      if (best.hp <= 0) {
-        best.alive = false;
-        result.kills++;
-        this.spawnDeathRings(best, sampler, params);
-        this.notifyStats();
-      } else if (!this.hordeHunting && !this.alarmActive) {
-        this.triggerAlarm(best, 'sight', bestT);
+  public trace(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number, shot: number): number {
+    this.traced = null;
+    let best = maxDist;
+    for (const e of this.enemies) {
+      if (!e.alive || e.shot === shot) continue;
+      this.tmpHitVec.set(e.x - origin.x, e.y - origin.y, e.z - origin.z);
+      const proj = this.tmpHitVec.dot(dir);
+      if (proj < 0) continue;
+      const distSq = this.tmpHitVec.lengthSq() - proj * proj;
+      if (distSq > HIT_RADIUS * HIT_RADIUS) continue;
+      const t = Math.max(0, proj - Math.sqrt(HIT_RADIUS * HIT_RADIUS - distSq));
+      if (t < best) {
+        best = t;
+        this.traced = e;
       }
     }
-    return result;
+    return this.traced ? best : Infinity;
+  }
+
+  public strike(damage: number, shot: number, sampler: WorldSampler, params: WorldParams): boolean {
+    const e = this.traced;
+    if (!e) return false;
+    e.shot = shot;
+    e.hp -= damage;
+    e.hitFlashTimer = 0.14;
+    if (e.hp > 0) {
+      audioBus.emit('enemy:hit', { position: { x: e.x, y: e.y, z: e.z } });
+      if (!this.hordeHunting && !this.alarmActive) this.triggerAlarm(e, 'sight', 0);
+      return false;
+    }
+    e.alive = false;
+    this.onKilled?.(e.x, e.y, e.z);
+    this.spawnDeathRings(e, sampler, params);
+    this.notifyStats();
+    return true;
   }
 
   private spawnDeathRings(e: EnemyInstance, sampler: WorldSampler, params: WorldParams): void {
     const maxFalling = MAX_DEAD_RING_SETS * 4;
-    const groundY = Math.max(sampler.sample(e.x, e.z, params).height, params.waterLevel);
+    const groundY = Math.max(sampler.groundHeight(e.x, e.z, params), params.waterLevel);
 
     for (let r = 0; r < 4; r++) {
       if (this.fallingRings.length >= maxFalling) {
@@ -838,10 +962,10 @@ export class ThroneAngelSystem {
     if (!this.loaded || this.ringPairs.length === 0) return;
 
     const tCpuStart = performance.now();
+    this.frame++;
     const blendAlpha = 1 - Math.exp(-Math.max(0.1, this.config.transitionSpeed) * dt);
     const minM = Math.min(this.config.huntMultMin, this.config.huntMultMax);
     const maxM = Math.max(this.config.huntMultMin, this.config.huntMultMax);
-    const baseHuntSpeed = playerWalkSpeed * this.config.huntSpeedMult;
     let aliveCount = 0;
     let patrolCount = 0;
     let patrolSumX = 0;
@@ -943,6 +1067,30 @@ export class ThroneAngelSystem {
       this.gridHead[h] = i;
     }
 
+    // Track how the player moves, so lunges can aim ahead
+    if (dt > 0) {
+      let vx = (playerPos.x - this.lastPX) / dt;
+      let vz = (playerPos.z - this.lastPZ) / dt;
+      if (Math.hypot(vx, vz) > MAX_TRACKED_SPEED) vx = vz = 0;
+      const k = 1 - Math.exp(-14 * dt);
+      const oldVX = this.playerVX;
+      const oldVZ = this.playerVZ;
+      this.playerVX += (vx - oldVX) * k;
+      this.playerVZ += (vz - oldVZ) * k;
+      const speedSq = this.playerVX * this.playerVX + this.playerVZ * this.playerVZ;
+      const turn = speedSq > 9 ? (oldVX * this.playerVZ - oldVZ * this.playerVX) / (speedSq * dt) : 0;
+      this.playerTurn += (Math.max(-MAX_TRACKED_TURN, Math.min(MAX_TRACKED_TURN, turn)) - this.playerTurn) * (1 - Math.exp(-7 * dt));
+      this.lastPX = playerPos.x;
+      this.lastPZ = playerPos.z;
+    }
+    this.ramCooldown -= dt;
+    let ramming = 0;
+    for (const e of this.enemies) if (e.alive && (e.state === 'windup' || e.state === 'attack')) ramming++;
+    const mayRam = dt > 0 && ramming < this.ramSlots && this.ramCooldown <= 0;
+    let nextRam: EnemyInstance | null = null;
+    let nextRamScore = Infinity;
+    this.flares.begin();
+
     // 5. Update alive enemies & write instanced matrices
     for (let i = 0; i < eCount; i++) {
       const e = this.enemies[i];
@@ -950,11 +1098,12 @@ export class ThroneAngelSystem {
 
       // Left far behind: rejoin on the spawn ring, so outrunning the horde never empties the map
       if (e.state === 'hunt' && Math.hypot(playerPos.x - e.x, playerPos.z - e.z) > this.leashDistance) {
-        const ang = Math.random() * Math.PI * 2;
-        const dist = 62 + Math.random() * 18;
-        e.x = playerPos.x + Math.cos(ang) * dist;
-        e.z = playerPos.z + Math.sin(ang) * dist;
-        e.baseHover = Math.max(sampler.sample(e.x, e.z, params).height, params.waterLevel) + HOVER_HEIGHT;
+        const spot = this.pickSpawnSpot(playerPos, sampler);
+        e.x = spot.x;
+        e.z = spot.z;
+        e.wall = -1;
+        e.wallBlocked = false;
+        e.baseHover = Math.max(sampler.groundHeight(e.x, e.z, params), params.waterLevel) + HOVER_HEIGHT;
         this.sendHunting(e, playerPos);
       }
 
@@ -989,9 +1138,17 @@ export class ThroneAngelSystem {
         e.yaw = Math.atan2(toPX, toPZ);
       } else if (e.state === 'hunt') {
         targetMult = this.config.spinHunt * clampedMult;
-        // Zombies-style train: steer straight at player (no flank/surround offset)
+        // Straight at the player from afar. Up close it circles, waiting for its turn to ram
         let steerX = toPX / distP;
         let steerZ = toPZ / distP;
+        if (distP < this.config.standoff * 1.5) {
+          const pull = Math.max(-1.4, Math.min(1.4, (distP - this.config.standoff) / (this.config.standoff * 0.35)));
+          const ox = steerX * pull - steerZ * e.orbitDir;
+          const oz = steerZ * pull + steerX * e.orbitDir;
+          const oLen = Math.hypot(ox, oz) || 1;
+          steerX = ox / oLen;
+          steerZ = oz / oLen;
+        }
 
         // Light anti-overlap separation only, so they form a tight readable train
         let sepX = 0;
@@ -1022,8 +1179,39 @@ export class ThroneAngelSystem {
         steerX += sepX * 0.9;
         steerZ += sepZ * 0.9;
         const sLen = Math.max(0.001, Math.hypot(steerX, steerZ));
-        const desiredX = steerX / sLen;
-        const desiredZ = steerZ / sLen;
+        let desiredX = steerX / sLen;
+        let desiredZ = steerZ / sLen;
+
+        // A rock wall between it and the player: follow the face around, keeping to one side until the way is clear
+        if (sampler.walls) {
+          const walls = sampler.walls;
+          if ((this.frame + i) % WALL_CHECK_FRAMES === 0) {
+            const wall = walls.blocker(e.x, e.z, playerPos.x, playerPos.z, WALL_BODY_GAP - 0.4);
+            if (wall < 0) {
+              e.wallBlocked = false;
+              // A glimpse through a gap is not a reason to change direction
+              if (e.wall >= 0 && ++e.wallClearChecks > WALL_FORGET_CHECKS) e.wall = -1;
+            } else {
+              e.wallBlocked = true;
+              e.wallClearChecks = 0;
+              if (wall !== e.wall) {
+                e.wall = wall;
+                e.wallSide = walls.shorterSide(wall, e.x, e.z, playerPos.x, playerPos.z);
+              }
+            }
+          }
+          const along = e.wallBlocked ? walls.alongWall(e.wall, e.wallSide, e.x, e.z, WALL_FOLLOW_GAP) : null;
+          if (e.wallBackOff > 0) {
+            // Wedged in a gully: out to open ground first, then back to the chase
+            e.wallBackOff -= dt;
+            const open = walls.toOpenGround(e.x, e.z);
+            desiredX = open.x + desiredX * 0.3;
+            desiredZ = open.z + desiredZ * 0.3;
+          } else if (along) {
+            desiredX = along.x;
+            desiredZ = along.z;
+          }
+        }
 
         // Momentum & wide turning circle: cap heading rotation to turnRate * dt
         const curAng = Math.atan2(e.headingX, e.headingZ);
@@ -1042,19 +1230,41 @@ export class ThroneAngelSystem {
         e.z += e.vz * dt;
         e.yaw = nextAng;
 
-        // Initiate ram & roll-through when close
-        if (distP < 9.5) {
+        e.ramRest -= dt;
+        if (mayRam && e.ramRest <= 0 && !e.wallBlocked && distP < this.config.ramRange) {
+          const seen = -(toPX * this.playerFacing.x + toPZ * this.playerFacing.z) / distP > 0.4;
+          const score = distP + (seen ? 0 : BEHIND_PENALTY);
+          if (score < nextRamScore) {
+            nextRamScore = score;
+            nextRam = e;
+          }
+        }
+      } else if (e.state === 'windup') {
+        targetMult = this.config.spinAttack * 1.6;
+        e.ramTimer -= dt;
+        if (!e.ramLocked && e.ramTimer <= this.config.ramLock) this.lockRam(e, toPX, toPZ);
+        let dAng = (e.ramLocked ? Math.atan2(e.ramDirX, e.ramDirZ) : Math.atan2(toPX, toPZ)) - e.yaw;
+        dAng = Math.atan2(Math.sin(dAng), Math.cos(dAng));
+        e.yaw += Math.max(-WINDUP_TURN * dt, Math.min(WINDUP_TURN * dt, dAng));
+        e.headingX = Math.sin(e.yaw);
+        e.headingZ = Math.cos(e.yaw);
+        // Slows to a crawl, but does not let a runner walk out of reach
+        if (!e.ramLocked && distP > this.config.standoff * 0.6) {
+          e.x += e.headingX * enemyHuntSpeed * 0.4 * dt;
+          e.z += e.headingZ * enemyHuntSpeed * 0.4 * dt;
+        }
+        if (e.ramTimer <= 0) {
           e.state = 'attack';
-          e.ramDirX = e.headingX;
-          e.ramDirZ = e.headingZ;
-          e.ramTimer = 0.72;
+          e.ramTimer = e.ramDuration;
           e.ramDidHit = false;
+          e.headingX = e.ramDirX;
+          e.headingZ = e.ramDirZ;
+          audioBus.emit('enemy:lunge', { position: { x: e.x, y: e.y, z: e.z } });
         }
       } else if (e.state === 'attack') {
-        targetMult = this.config.spinAttack * clampedMult;
-        const ramSpeed = enemyHuntSpeed * 1.18;
-        e.x += e.ramDirX * ramSpeed * dt;
-        e.z += e.ramDirZ * ramSpeed * dt;
+        targetMult = this.config.spinAttack * 1.6;
+        e.x += e.ramDirX * this.config.ramSpeed * dt;
+        e.z += e.ramDirZ * this.config.ramSpeed * dt;
         e.yaw = Math.atan2(e.ramDirX, e.ramDirZ);
         e.ramTimer -= dt;
 
@@ -1063,27 +1273,34 @@ export class ThroneAngelSystem {
           e.ramDidHit = true;
           this.onPlayerHit?.(this.config.damage * this.damageMult, e.ramDirX, e.ramDirZ);
         }
-
-        if (e.ramTimer <= 0) {
-          e.state = 'recover';
-          e.recoverTimer = 0.45;
-          e.headingX = e.ramDirX;
-          e.headingZ = e.ramDirZ;
-        }
+        if (e.ramTimer <= 0) this.stun(e);
       } else if (e.state === 'recover') {
-        targetMult = this.config.spinIdle;
-        // Carry momentum forward before swinging back into the train
-        e.x += e.headingX * baseHuntSpeed * 0.5 * dt;
-        e.z += e.headingZ * baseHuntSpeed * 0.5 * dt;
-        e.yaw = Math.atan2(e.headingX, e.headingZ);
+        // Spent: skids to a stop and wobbles, wide open
+        targetMult = this.config.spinIdle * 0.3;
+        const left = Math.max(0, e.recoverTimer / Math.max(0.01, this.config.stunTime));
+        e.x += e.headingX * this.config.ramSpeed * 0.3 * left * left * left * dt;
+        e.z += e.headingZ * this.config.ramSpeed * 0.3 * left * left * left * dt;
         e.recoverTimer -= dt;
         if (e.recoverTimer <= 0) {
           e.state = 'hunt';
+          e.ramRest = RAM_REST_SEC;
         }
       }
 
+      if (this.keepOutOfWalls(e, sampler)) {
+        // Baited into a wall: the lunge ends right there
+        if (e.state === 'attack') this.stun(e);
+        e.wallContact += dt;
+        if (e.wallContact > WALL_WEDGED_TIME) {
+          e.wallContact = 0;
+          e.wallBackOff = WALL_BACK_OFF_TIME;
+        }
+      } else {
+        e.wallContact = Math.max(0, e.wallContact - dt);
+      }
+
       // Ground-following hover height
-      const gY = Math.max(sampler.sample(e.x, e.z, params).height, params.waterLevel);
+      const gY = Math.max(sampler.groundHeight(e.x, e.z, params), params.waterLevel);
       e.baseHover += (gY + HOVER_HEIGHT - e.baseHover) * Math.min(1, dt * 4.5);
 
       if (e.state !== 'alarm') {
@@ -1093,11 +1310,28 @@ export class ThroneAngelSystem {
       }
 
       const bobY = sampleBobY(this.bobTrack, e.phase) * MODEL_SCALE;
-      e.y = e.baseHover + bobY;
+      // 0..0.5 while winding up, then a jump to 1 the moment the aim locks; and how stunned
+      const charge =
+        e.state === 'attack' || (e.state === 'windup' && e.ramLocked)
+          ? 1
+          : e.state === 'windup'
+            ? 0.5 * (1 - Math.max(0, e.ramTimer) / Math.max(0.01, this.config.windupTime))
+            : 0;
+      const stunned = e.state === 'recover' ? Math.min(1, e.recoverTimer * 4) : 0;
+      e.y = e.baseHover + bobY - stunned * 0.7;
 
       if (e.hitFlashTimer > 0) e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
 
       this.tmpParentQuat.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, e.yaw);
+      if (e.state === 'windup' || e.state === 'attack') {
+        const locked = e.state === 'attack' || e.ramLocked;
+        const lock = e.state === 'windup' && locked ? Math.max(0, e.ramTimer / Math.max(0.01, this.config.ramLock)) : 0;
+        this.flares.add(e.x, e.y, e.z, charge * 2, locked, lock * lock);
+      }
+      if (stunned > 0) {
+        this.tmpDeltaQuat.setFromAxisAngle(FORWARD, Math.sin(e.recoverTimer * 11) * 0.45 * stunned);
+        this.tmpParentQuat.multiply(this.tmpDeltaQuat);
+      }
       this.tmpPos.set(e.x, e.y, e.z);
       const isAlarm = e.state === 'alarm';
 
@@ -1107,7 +1341,11 @@ export class ThroneAngelSystem {
       } else if (isAlarm) {
         this.tmpRingColor.copy(this.ringNormalCol);
         this.tmpEyeColor.copy(this.eyeAlarmCol);
-      } else if (e.state === 'patrol') {
+      } else if (charge > 0) {
+        // Glows while aiming, flashes white-hot when the aim locks: the cue to dodge
+        this.tmpRingColor.copy(this.ringNormalCol).lerp(this.ringRamCol, charge);
+        this.tmpEyeColor.copy(this.eyeHuntCol).lerp(this.eyeRamCol, Math.min(1, charge * 1.6));
+      } else if (e.state === 'patrol' || stunned > 0) {
         this.tmpRingColor.copy(this.ringNormalCol);
         this.tmpEyeColor.copy(this.eyeDimCol);
       } else {
@@ -1123,7 +1361,7 @@ export class ThroneAngelSystem {
         this.tmpQuat.premultiply(this.tmpParentQuat);
         e.lastRingQuats[r].copy(this.tmpQuat);
 
-        this.tmpScale.setScalar(MODEL_SCALE);
+        this.tmpScale.setScalar(MODEL_SCALE * (1 + charge * 0.16));
         this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
         pair.ringInst.setMatrixAt(aliveCount, this.tmpMat);
         pair.ringInst.setColorAt(aliveCount, this.tmpRingColor);
@@ -1139,6 +1377,15 @@ export class ThroneAngelSystem {
         }
       }
       aliveCount++;
+    }
+    this.flares.end();
+    if (nextRam) {
+      const e = nextRam as EnemyInstance;
+      e.state = 'windup';
+      e.ramTimer = this.config.windupTime;
+      e.ramLocked = false;
+      this.ramCooldown = this.ramInterval;
+      audioBus.emit('enemy:windup', { position: { x: e.x, y: e.y, z: e.z } });
     }
 
     // Periodic patrol audio event

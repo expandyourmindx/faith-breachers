@@ -5,7 +5,7 @@ import { ExitBreach, findExitBreachSpot } from '../world/exitBreach';
 import { ObeliskAltar } from '../world/obeliskAltar';
 import { SharedPropAssets } from '../world/props';
 import { WorldParams } from '../world/types';
-import { GameplayConfig } from './gameConfig';
+import { GameplayConfig, scaleByLevel } from './gameConfig';
 import { RunState } from './runState';
 
 const RELIC_LIGHT = new THREE.Color('#ffb15c');
@@ -52,7 +52,7 @@ export class ObjectiveSystem {
   }
 
   private groundY = (x: number, z: number): number =>
-    Math.max(this.sampler.sample(x, z, this.params).height, this.params.waterLevel);
+    Math.max(this.sampler.groundHeight(x, z, this.params), this.params.waterLevel);
 
   /** Call after every terrain rebuild: rebuilding clears `collisions`, so the altar must re-register. */
   public rebuild(sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld): void {
@@ -63,10 +63,18 @@ export class ObjectiveSystem {
     if (!layout) return;
     // The bastion leaves its entrance side open, which faces back along the end of the path
     const end = layout.samplePathAt(1);
-    this.altar.place(layout.obeliskPos.x, layout.obeliskPos.z, -end.dirX, -end.dirZ, this.groundY);
+    this.altar.place(layout.obeliskPos.x, layout.obeliskPos.z, -end.dirX, -end.dirZ, this.cfg.captureRing, this.groundY);
     const p = this.altar.position;
     collisions.addCircle(p.x, p.z, ObeliskAltar.COLLIDER_RADIUS, p.y + ObeliskAltar.COLLIDER_HEIGHT);
     if (this.run.phase === 'extract') this.spawnBreach();
+  }
+
+  /** A kill while standing in the ring charges the capture. */
+  public addKill(): void {
+    const { run, cfg } = this;
+    if (run.phase !== 'holdout' || !this.inZone) return;
+    run.captureProgress = Math.min(1, run.captureProgress + 1 / scaleByLevel(cfg, run.level, cfg.captureKillsMin, cfg.captureKillsMax));
+    this.altar.flashRing();
   }
 
   /** Handles the interact key. Returns true if it was used here. */
@@ -116,9 +124,8 @@ export class ObjectiveSystem {
         break;
       case 'holdout': {
         this.targetDistance = altarDist;
-        this.inZone = altarDist <= cfg.captureRingRadius;
-        const rate = this.inZone ? 1 : -cfg.captureDecayMultiplier;
-        run.captureProgress = Math.max(0, Math.min(1, run.captureProgress + (dt * rate) / cfg.captureDuration));
+        this.inZone = altarDist <= cfg.captureRing;
+        if (this.inZone) run.captureProgress = Math.min(1, run.captureProgress + dt / cfg.captureIdleSec);
         if (run.captureProgress >= 1 && run.transition('relic_dropped')) {
           this.relicTimer = cfg.relicPickupDelay;
           altar.strikeLightning();
@@ -151,7 +158,7 @@ export class ObjectiveSystem {
 
     const holdout = run.phase === 'holdout';
     const spent = run.phase === 'extract' || run.phase === 'victory';
-    altar.update(dt, elapsed, cfg.captureRingRadius, run.captureProgress, spent ? 0.15 : holdout ? 1.25 : 0.8, holdout);
+    altar.update(dt, elapsed, cfg.captureRing, run.captureProgress, spent ? 0.15 : holdout ? 1.25 : 0.8, holdout);
     this.breach.update(elapsed, cfg.exitBreachRadius, run.extractProgress);
     this.updateLight(elapsed);
   }

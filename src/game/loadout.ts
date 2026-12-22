@@ -122,7 +122,10 @@ export class Loadout {
     return 1 + this.stacks.speed * this.cfg.upSpeed;
   }
   public get healPerKill(): number {
-    return this.stacks.leech * this.cfg.upLeech;
+    return (this.cfg.killHealOn ? this.cfg.killHeal : 0) + this.stacks.leech * this.cfg.upLeech;
+  }
+  public get pickupRadius(): number {
+    return this.cfg.shardPickupRadius * (1 + this.stacks.pickup * this.cfg.upPickup);
   }
   public get bonusDashes(): number {
     return this.stacks.dash;

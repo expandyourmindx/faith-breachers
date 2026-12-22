@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createColumnMaterial, createRingMaterial, createRingMesh } from './objectiveShaders';
+import { createColumnMaterial, createRingMaterial, createRingMesh, drapeRing } from './objectiveShaders';
 import { SharedPropAssets } from './props';
 import { patchMaterialWithSharedFog } from './sharedFog';
 
@@ -7,6 +7,7 @@ import { patchMaterialWithSharedFog } from './sharedFog';
 const ALTAR_OFFSET = 27;
 /** The bastion apron's top face sits this far above the plateau. */
 const APRON_TOP = 0.35;
+const APRON_RADIUS = 5.5;
 const RELIC_HEIGHT = 3.7;
 const BOLT_HEIGHT = 280;
 const BOLT_DURATION = 1.1;
@@ -21,6 +22,7 @@ export class ObeliskAltar {
   public static readonly COLLIDER_RADIUS = 1.7;
   public static readonly COLLIDER_HEIGHT = 2.6;
 
+  private readonly ring: THREE.Mesh;
   private readonly ringMat = createRingMaterial('#ff8a45', 13);
   private readonly curtainMat = createColumnMaterial('#ff7a35', 0, { bottomFade: 0, topFade: 2.2, edgePow: 0 });
   private readonly curtain: THREE.Mesh;
@@ -62,11 +64,11 @@ export class ObeliskAltar {
     add(new THREE.TorusGeometry(1.22, 0.07, 4, 8).rotateX(Math.PI / 2), brass, 2.43);
 
     // --- Capture ring ---
-    const ring = createRingMesh(this.ringMat);
-    ring.position.y = APRON_TOP + 0.07;
-    this.group.add(ring);
-    this.curtain = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 2.4, 72, 1, true), this.curtainMat);
-    this.curtain.position.y = APRON_TOP + 1.2;
+    this.ring = createRingMesh(this.ringMat);
+    this.ring.position.y = 0.2;
+    this.group.add(this.ring);
+    this.curtain = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 2.4, 160, 1, true), this.curtainMat);
+    this.curtain.frustumCulled = false;
     this.curtain.renderOrder = 21;
     this.group.add(this.curtain);
 
@@ -120,13 +122,29 @@ export class ObeliskAltar {
   }
 
   /** Seat the altar on the open side of the bastion at the foot of the Obelisk. */
-  public place(obeliskX: number, obeliskZ: number, outX: number, outZ: number, getY: (x: number, z: number) => number): void {
+  public place(obeliskX: number, obeliskZ: number, outX: number, outZ: number, ringRadius: number, getY: (x: number, z: number) => number): void {
     const l = Math.hypot(outX, outZ) || 1;
     this.outward.set(outX / l, outZ / l);
     const x = obeliskX + this.outward.x * ALTAR_OFFSET;
     const z = obeliskZ + this.outward.y * ALTAR_OFFSET;
     this.position.set(x, getY(x, z), z);
     this.group.position.copy(this.position);
+    const y = this.position.y;
+    // Under the altar's own apron the ring would be hidden, so it never dips below that
+    drapeRing(this.ring, x, y, z, 0, ringRadius, (px, pz) =>
+      Math.max(getY(px, pz), Math.hypot(px - x, pz - z) < APRON_RADIUS ? y + APRON_TOP : -Infinity)
+    );
+    const curtain = this.curtain.geometry.attributes.position;
+    for (let i = 0; i < curtain.count; i++) {
+      const top = i < curtain.count / 2;
+      curtain.setY(i, getY(x + curtain.getX(i) * ringRadius, z + curtain.getZ(i) * ringRadius) - y + (top ? 2.4 : 0));
+    }
+    curtain.needsUpdate = true;
+  }
+
+  /** Lights the ring up for a moment: that kill counted. */
+  public flashRing(): void {
+    this.ringMat.uniforms.uIntensity.value = 3;
   }
 
   public setRelicVisible(on: boolean): void {

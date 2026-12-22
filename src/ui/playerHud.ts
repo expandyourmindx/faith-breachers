@@ -6,7 +6,7 @@ const OBJECTIVE_TEXT: Record<RunState['phase'], string> = {
   menu: '',
   reliquary: 'Cross the breach',
   explore: 'Reach the Obelisk',
-  holdout: 'Hold the ring',
+  holdout: 'Kill inside the ring',
   relic_dropped: 'Take the Relic',
   extract: 'Reach the exit breach',
   victory: '',

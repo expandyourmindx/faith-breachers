@@ -2,12 +2,12 @@
  * Headless balance check: `npm run sim`.
  *
  * Plays whole runs with the real loadout, upgrade, XP and wave code. Only the player is a model:
- * a fixed accuracy, and a chance per second that each nearby enemy lands a ram. Use it to compare
- * builds with each other, not to predict exact survival.
+ * a fixed accuracy, and Hosts that get to touch it once it cannot keep up. Use it to compare
+ * builds with each other, not to predict exact survival. Wheels are too rare to be modelled.
  */
 import savedGameplay from '../src/game/savedGameplay.json';
-import savedEnemy from '../src/enemies/savedEnemy.json';
 import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, scaleByLevel } from '../src/game/gameConfig';
+import { contactDamage, HOST_TYPES, hostTypeIndex } from '../src/game/enemyTypes';
 import { Loadout } from '../src/game/loadout';
 import { RunState } from '../src/game/runState';
 import { rollDraft, UpgradeDef, UpgradeId } from '../src/game/upgrades';
@@ -17,13 +17,15 @@ import { RARITIES, rollWeapon, WEAPONS, WeaponDrop } from '../src/game/weapons';
 const cfg: GameplayConfig = { ...DEFAULT_GAMEPLAY_CONFIG, ...savedGameplay };
 
 const ACCURACY = 0.7;
-const ARRIVAL_SEC = 4.5; // 62-80 m spawn ring at hunting speed
-const ENGAGED_MAX = 12; // enemies close enough to ram at the same time
-const RAM_PER_ENEMY_SEC = 0.012; // landed rams, after dodging
-const HIT_COOLDOWN = 0.5;
+const ENGAGE_DIST = 35; // meters at which the player starts shooting them
+const KITE_SEC = 20; // how long the player keeps one from touching once it is in range
+const TOUCH_SHARE = 0.002; // share of the time those past that get to touch
+const SHARD_SHARE = 0.65; // of the shards get collected, plus a bit for each pickup range upgrade
+const SHARD_SHARE_UP = 0.07;
+const SHARD_DELAY = 5;
 const POI_TIMES = [60, 165, 270];
-const HOLDOUT_START = 400;
-const RUN_END = HOLDOUT_START + cfg.captureDuration + 40;
+const HOLDOUT_START = 540;
+const EXTRACT_SEC = 40;
 const DT = 1 / 60;
 const RUNS = 200;
 
@@ -56,8 +58,8 @@ const BUILDS: Array<{ name: string; pick: Policy; crate: () => WeaponDrop | null
 ];
 
 interface Result {
-  kills: number; level: number; dps: number; ttk: number; killTimeRatio: number;
-  capShare: number; damageTaken: number; healed: number; maxTime: number;
+  poiSec: number; holdoutSec: number; endSec: number; kills: number; level: number; dps: number; killTimeRatio: number;
+  capShare: number; damageTaken: number; healed: number; maxTime: number; level2: number; level10: number;
 }
 
 function simulate(pick: Policy, crate: () => WeaponDrop | null): Result {
@@ -66,33 +68,72 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null): Result {
   run.transition('explore');
   const gun = new Loadout(cfg);
   const director = new WaveDirector(cfg);
-  const enemies: Array<{ hp: number; dmg: number; at: number }> = [];
+  const enemies: Array<{ hp: number; dmg: number; at: number; xp: number }> = [];
+  const { hostSpawnMin, hostSpawnMax } = cfg;
+  const shards: Array<{ at: number; xp: number }> = [];
   let healed = 0;
   let taken = 0;
   let spawnAcc = 0;
-  let hitCd = 0;
+  let contactCd = 0;
+  let poiLeft = 0;
+  let poiSec = 0;
+  let holdout = false;
+  let holdoutLeft = 1;
+  let holdoutSec = 0;
+  let runEnd = Infinity;
   let capTime = 0;
-  let maxTime = RUN_END;
+  let maxTime = Infinity;
+  let level2 = 0;
+  let level10 = 0;
   let poi = 0;
+  let captured = 0;
   let holdoutWave = false;
   run.on('player:levelup', ({ level }) => {
     healed += cfg.levelUpHeal;
     if (level === cfg.maxLevel) maxTime = t;
+    if (level === 2) level2 = t;
+    if (level === 10) level10 = t;
     const u = pick(rollDraft(cfg, gun.stacks, rng));
     if (u) gun.addUpgrade(u.id);
   });
   const spawn = (n: number): void => {
     for (let i = 0; i < n; i++) {
-      enemies.push({ hp: savedEnemy.maxHealth * director.hpMult, dmg: savedEnemy.damage * director.damageMult, at: t + ARRIVAL_SEC });
+      const p = scaleByLevel(cfg, run.level, 0, 1);
+      const r = rng();
+      // Tough groups are a quarter of the size
+      const type = HOST_TYPES[hostTypeIndex(r < cfg.quickShare * p ? 'quick' : r < (cfg.quickShare + cfg.toughShare / 4) * p ? 'tough' : 'host')];
+      const walk = (hostSpawnMin + rng() * (hostSpawnMax - hostSpawnMin) - ENGAGE_DIST) / cfg[type.speed];
+      enemies.push({ hp: cfg[type.health], dmg: cfg[type.damage] * director.damageMult, at: t + walk, xp: cfg[type.xp] });
     }
   };
   let t = 0;
-  for (; t < RUN_END; t += DT) {
-    const holdout = t >= HOLDOUT_START && t < HOLDOUT_START + cfg.captureDuration;
-    director.update(DT, run.level, holdout, t > 15);
-    if (poi < POI_TIMES.length && t >= POI_TIMES[poi]) {
+  const charge = (kills: number): void => {
+    if (holdout) holdoutLeft -= kills / scaleByLevel(cfg, run.level, cfg.captureKillsMin, cfg.captureKillsMax);
+    else if (poiLeft > 0) poiLeft -= kills / scaleByLevel(cfg, run.level, cfg.poiKillsMin, cfg.poiKillsMax);
+  };
+  for (; t < runEnd; t += DT) {
+    while (shards.length > 0 && shards[0].at <= t) run.addXp(shards.shift()!.xp, cfg);
+    if (t >= HOLDOUT_START && holdoutLeft > 0 && poiLeft <= 0) holdout = true;
+    director.update(DT, run.level, holdout, t > cfg.hordeStartDelay, poiLeft > 0);
+    if (holdout) {
+      holdoutSec += DT;
+      holdoutLeft -= DT / cfg.captureIdleSec;
+      if (holdoutLeft <= 0) {
+        holdout = false;
+        runEnd = t + EXTRACT_SEC;
+      }
+    }
+    if (poi < POI_TIMES.length && t >= POI_TIMES[poi] && poiLeft <= 0) {
       poi++;
-      spawn(Math.round(scaleByLevel(cfg, run.level, cfg.poiWaveMin, cfg.poiWaveMax)));
+      poiLeft = 1;
+      spawn(Math.round(scaleByLevel(cfg, run.level, cfg.poiWaveMin, cfg.poiWaveMax) * cfg.hostWaveMult));
+    }
+    if (poiLeft > 0) {
+      poiSec += DT;
+      poiLeft -= DT / cfg.poiIdleSec;
+    }
+    if (poi > captured && poiLeft <= 0) {
+      captured++;
       const drop = crate();
       if (drop) {
         healed += cfg.poiHeal;
@@ -104,16 +145,17 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null): Result {
     }
     if (holdout && !holdoutWave) {
       holdoutWave = true;
-      spawn(Math.round(scaleByLevel(cfg, run.level, cfg.holdoutWaveMin, cfg.holdoutWaveMax)));
+      spawn(Math.round(scaleByLevel(cfg, run.level, cfg.holdoutWaveMin, cfg.holdoutWaveMax) * cfg.hostWaveMult));
     }
-    if (t > 15 && enemies.length < director.maxActive) {
-      spawnAcc += DT * director.spawnRate;
+    const cap = director.maxActive * cfg.hostCapMult;
+    if (t > cfg.hordeStartDelay && enemies.length < cap) {
+      spawnAcc += DT * director.spawnRate * cfg.hostSpawnMult;
       while (spawnAcc >= 1) {
         spawnAcc--;
         spawn(1);
       }
     }
-    if (enemies.length >= director.maxActive * 0.95) capTime += DT;
+    if (enemies.length >= cap * 0.95) capTime += DT;
 
     gun.tick(DT);
     let near = 0;
@@ -131,31 +173,37 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null): Result {
           dmg *= cfg.pierceFalloff;
           shots--;
           if (enemies[i].hp <= 0) {
-            enemies.splice(i--, 1);
+            const { xp } = enemies.splice(i--, 1)[0];
             healed += gun.healPerKill;
             run.addKill();
-            run.addXp(1, cfg);
+            // Picked up some seconds later, as the player gets round to it
+            if (rng() < Math.min(1, SHARD_SHARE + gun.stacks.pickup * SHARD_SHARE_UP)) shards.push({ at: t + SHARD_DELAY, xp });
+            charge(1);
           }
         }
       }
     }
-    hitCd -= DT;
-    if (hitCd <= 0 && rng() < Math.min(near, ENGAGED_MAX) * RAM_PER_ENEMY_SEC * DT) {
-      hitCd = HIT_COOLDOWN;
-      taken += savedEnemy.damage * director.damageMult * gun.damageTakenMult;
+    contactCd -= DT;
+    if (contactCd <= 0) {
+      contactCd = cfg.contactInterval;
+      let touching = 0;
+      let hardest = 0;
+      for (const e of enemies) {
+        if (e.at + KITE_SEC > t || rng() >= TOUCH_SHARE) continue;
+        touching++;
+        hardest = Math.max(hardest, e.dmg);
+      }
+      if (touching > 0) taken += contactDamage(cfg, hardest, touching) * gun.damageTakenMult;
     }
   }
-  const hp = savedEnemy.maxHealth * director.hpMult;
-  const ttk = hp / (gun.stats.sustainedDps * ACCURACY);
   const base = new Loadout(cfg);
-  const baseTtk = savedEnemy.maxHealth / (base.stats.sustainedDps * ACCURACY);
   return {
-    kills: run.kills, level: run.level, dps: gun.stats.sustainedDps, ttk, killTimeRatio: baseTtk / ttk,
-    capShare: capTime / RUN_END, damageTaken: taken, healed: healed + gun.bonusMaxHp, maxTime,
+    poiSec: poiSec / POI_TIMES.length, holdoutSec, endSec: t, kills: run.kills, level: run.level, dps: gun.stats.sustainedDps, killTimeRatio: gun.stats.sustainedDps / base.stats.sustainedDps,
+    capShare: capTime / t, damageTaken: taken, healed: healed + gun.bonusMaxHp, maxTime: Math.min(maxTime, t), level2, level10,
   };
 }
 
-console.log(`${RUNS} runs per build, ${Math.round(RUN_END / 60 * 10) / 10} minutes each\n`);
+console.log(`${RUNS} runs per build\n`);
 const rows = BUILDS.map((b) => {
   const all = Array.from({ length: RUNS }, () => simulate(b.pick, b.crate));
   const avg = (k: keyof Result): number => all.reduce((s, r) => s + r[k], 0) / all.length;
@@ -163,9 +211,14 @@ const rows = BUILDS.map((b) => {
     build: b.name,
     kills: Math.round(avg('kills')),
     level: Number(avg('level').toFixed(1)),
+    'level 2 at (s)': Math.round(avg('level2')),
+    'level 10 at (s)': Math.round(avg('level10')),
     'max level at (s)': Math.round(avg('maxTime')),
+    'run (s)': Math.round(avg('endSec')),
+    'POI (s)': Math.round(avg('poiSec')),
+    'holdout (s)': Math.round(avg('holdoutSec')),
     'end DPS': Math.round(avg('dps')),
-    'kill speed vs start': `${avg('killTimeRatio').toFixed(2)}x`,
+    'DPS vs start': `${avg('killTimeRatio').toFixed(2)}x`,
     'time swarmed': `${Math.round(avg('capShare') * 100)}%`,
     'HP lost': Math.round(avg('damageTaken')),
     'HP gained': Math.round(avg('healed')),

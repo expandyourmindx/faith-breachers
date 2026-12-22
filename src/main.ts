@@ -27,6 +27,11 @@ import { RenderOptSettings, WorldHud } from './ui/hud';
 import { RigStudio } from './player/rigStudio';
 import { ViewmodelSystem } from './player/viewmodel';
 import { BallisticsSystem, projectMuzzleToWorld } from './player/ballistics';
+import { HostSystem } from './enemies/hostSystem';
+import { shootThrough, ShotTargets } from './enemies/shotTargets';
+import { HOST_TYPES, hostTypeIndex, HostTypeId } from './game/enemyTypes';
+import { XpShards } from './world/xpShards';
+import { bindRunSounds } from './audio/runSounds';
 import { DEFAULT_THRONE_ANGEL_CONFIG, ThroneAngelConfig, ThroneAngelSystem } from './enemies/throneAngel';
 import { AtmosphereStudio, MistDebugView } from './ui/atmosphereStudio';
 import { AtmosphereConfig, SavedAtmosphereData } from './world/atmosphereConfig';
@@ -63,7 +68,7 @@ import { PlayerHud, PlayerHudFrame } from './ui/playerHud';
 
 const app = document.getElementById('app')!;
 
-const ENEMY_STORAGE_KEY = 'fb-enemy-saved-v1';
+const ENEMY_STORAGE_KEY = 'fb-enemy-saved-v2';
 const PERF_STORAGE_KEY = 'fb-perf-saved-v1';
 const WORLD_STORAGE_KEY = 'fb-world-saved-v1';
 const MOVEMENT_STORAGE_KEY = 'fb-movement-saved-v1';
@@ -116,6 +121,9 @@ const DEFAULT_WORLD_PARAMS: WorldParams = {
   spikeIntensity: 1.0,
   warScars: 1.0,
   foliageDensity: 1.0,
+  wallCoverage: 0.2,
+  wallHeight: 1.0,
+  groundRelief: 1.0,
   flyMode: false,
 };
 
@@ -435,6 +443,21 @@ const viewmodel = new ViewmodelSystem(window.innerWidth / window.innerHeight, pa
 const ballistics = new BallisticsSystem(scene);
 const initialEnemyCfg: ThroneAngelConfig = loadMerged(DEFAULT_THRONE_ANGEL_CONFIG, savedEnemyRaw, ENEMY_STORAGE_KEY);
 const throneAngels = new ThroneAngelSystem(scene, initialEnemyCfg);
+const hosts = new HostSystem(scene, gameplay);
+const shards = new XpShards(scene, gameplay);
+const shotTargets: readonly ShotTargets[] = [hosts, throneAngels];
+/** Everyone the horde can go after. One player for now; co-op adds to this list. */
+const players: readonly THREE.Vector3[] = [camera.position];
+
+/** 0 at level 1, 1 at max level. */
+function runProgress(): number {
+  return scaleByLevel(gameplay, run.level, 0, 1);
+}
+
+/** The run opens quietly: nothing walks until the delay is over, or the altar is lit. */
+function hordeAwake(): boolean {
+  return run.phase !== 'explore' || run.timeSec >= gameplay.hordeStartDelay;
+}
 throneAngels.load();
 
 // Web Audio plumbing: buses, ducking, loops, spatial listener, Sound Studio (F5)
@@ -504,6 +527,8 @@ function startRun(): void {
   pendingSpawnTimer = 0;
   hud.setCountdown(null);
   throneAngels.clear();
+  hosts.clear();
+  shards.clear();
   ballistics.clearDecalsAndTracers();
   loadout.reset();
   applyLoadout();
@@ -527,8 +552,20 @@ function setGodMode(on: boolean): void {
   hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
 }
 
+function canBeHurt(): boolean {
+  return run.isLive && !reliquary.inReliquary && !params.flyMode && !godMode;
+}
+
+// Has its own rhythm (`contactInterval`) and gives no i-frames, or a crowd would shield you from a wheel
+hosts.onContact = (_player, rawDamage) => {
+  if (!canBeHurt()) return;
+  controls.kickCamera(0.03, 0.02);
+  hud.triggerDamageFlash(0.8);
+  damagePlayer(rawDamage * loadout.damageTakenMult);
+};
+
 throneAngels.onPlayerHit = (rawDamage) => {
-  if (!run.isLive || reliquary.inReliquary || playerInvulnTimer > 0 || params.flyMode || godMode) return;
+  if (!canBeHurt() || playerInvulnTimer > 0) return;
   playerInvulnTimer = PLAYER_HIT_INVULN_SEC;
   controls.kickCamera();
   hud.triggerDamageFlash(1.0);
@@ -602,7 +639,7 @@ function isBeaconLineOccluded(origin: THREE.Vector3, target: THREE.Vector3): boo
   for (let i = 1; i <= 10; i++) {
     const t = 0.08 + (i / 10) * 0.84;
     occSamplePt.lerpVectors(origin, target, t);
-    const groundY = sampler.sample(occSamplePt.x, occSamplePt.z, params).height;
+    const groundY = sampler.groundHeight(occSamplePt.x, occSamplePt.z, params);
     if (groundY > occSamplePt.y) return true;
   }
   return false;
@@ -710,11 +747,12 @@ function handleDevHotkey(code: string): boolean {
   }
   if (code === 'Digit2') {
     camera.getWorldDirection(shotDirTmp);
-    throneAngels.spawnTestSquad(camera.position, shotDirTmp, sampler, params, 20, true);
+    spawnCrowd(100, null);
     return true;
   }
   if (code === 'Digit3') {
     throneAngels.killAll(sampler, params);
+    hosts.killAll();
     return true;
   }
   if (code === 'Digit4') {
@@ -761,6 +799,7 @@ function swapWeapon(): void {
   if (!next) return;
   loadout.equip(next);
   syncHeldWeapon();
+  audioBus.emit('player:swap', { weapon: next.def.id });
 }
 
 /** Advances ammo, cooldown and reload, and fires while the trigger asks for it. */
@@ -795,7 +834,8 @@ function fireShot(): void {
   // Enemies are dormant until the crossing: shots inside the reliquary must not wake or hit them
   if (reliquary.inReliquary) return;
   throneAngels.notifyPlayerShot(camera.position);
-  const { kills } = throneAngels.shoot(
+  const kills = shootThrough(
+    shotTargets,
     camera.position,
     shotDirTmp,
     shotHit.hit ? shotHit.distance : 300,
@@ -808,7 +848,6 @@ function fireShot(): void {
   for (let i = 0; i < kills; i++) {
     healPlayer(loadout.healPerKill, true);
     run.addKill();
-    run.addXp(1, gameplay);
   }
 }
 
@@ -868,7 +907,7 @@ objectives.onLightning = () => {
 };
 
 function sendWave(count: number): void {
-  throneAngels.startWave(camera.position, sampler, params, count);
+  hosts.spawnWave(Math.round(count * gameplay.hostWaveMult), runProgress(), players, sampler, params);
 }
 
 run.on('phase:change', ({ to }) => {
@@ -880,6 +919,26 @@ run.on('player:levelup', () => {
   healPlayer(gameplay.levelUpHeal);
   pendingDrafts++;
 });
+function enemyKilled(x: number, z: number, xp: number): void {
+  shards.drop(x, z, xp, players, sampler, params);
+  poiCaptures.addKill(x, z);
+  objectives.addKill();
+}
+throneAngels.onKilled = (x, y, z) => {
+  audioBus.emit('enemy:kill_wheel', { position: { x, y, z } });
+  enemyKilled(x, z, gameplay.wheelXp);
+};
+hosts.onKilled = (x, y, z, type) => {
+  audioBus.emit('enemy:kill', { position: { x, y: y + 1, z } });
+  enemyKilled(x, z, gameplay[HOST_TYPES[hostTypeIndex(type)].xp]);
+};
+shards.radiusOf = () => loadout.pickupRadius;
+shards.onCollect = (_player, value, streak) => {
+  // A run of pickups climbs one semitone at a time, up to an octave
+  audioBus.emit('xp:pickup', { value, pitch: 2 ** (Math.min(streak - 1, 12) / 12) });
+  run.addXp(value, gameplay);
+};
+bindRunSounds(run);
 poiCaptures.onWave = sendWave;
 poiCaptures.onCaptured = () => healPlayer(gameplay.poiHeal);
 
@@ -1058,6 +1117,8 @@ const hud = new WorldHud(hudRoot, params, {
     pendingSpawnTimer = 0;
     hud.setCountdown(null);
     throneAngels.clear();
+    hosts.clear();
+    shards.clear();
   },
   onPlayerRespawn: () => {
     startRun();
@@ -1100,6 +1161,11 @@ const devPanel = new DevPanel(gameplay, {
     controls.lookAt(spot.x, spot.y + 2, spot.z);
     shadowDirty = true;
   },
+  onSpawnCrowd: (count, type) => {
+    if (run.phase === 'reliquary') reliquary.exitReliquary();
+    spawnCrowd(count, type);
+  },
+  onPullShards: () => shards.pullAll(0),
   onSkipGasStage: () => gasZone.skipStage(),
   onChange: () => {
     loadout.recompute();
@@ -1108,6 +1174,13 @@ const devPanel = new DevPanel(gameplay, {
   getGodMode: () => godMode,
   setGodMode,
 });
+
+/** Dev Mode: a crowd standing where the player is looking. */
+function spawnCrowd(count: number, type: HostTypeId | null): void {
+  if (!run.isLive || reliquary.inReliquary) return;
+  camera.getWorldDirection(shotDirTmp);
+  hosts.spawnCrowd(count, type, camera.position, shotDirTmp, sampler, params);
+}
 
 /** Teleports to the altar and starts the holdout. No-op once the holdout has begun. */
 function devSkipToHoldout(): void {
@@ -1139,6 +1212,7 @@ function openDraft(): void {
   const options = rollDraft(gameplay, loadout.stacks);
   if (options.length === 0) return;
   draft.show(run.level - pendingDrafts, options, loadout.stacks, gameplay, (u) => {
+    audioBus.emit('ui:pick', {});
     loadout.addUpgrade(u.id);
     applyLoadout();
     if (u.id === 'maxHp') healPlayer(gameplay.upMaxHp);
@@ -1201,6 +1275,8 @@ function returnToMenu(): void {
   closeDevPanels();
   controls.setEnabled(false);
   throneAngels.clear();
+  hosts.clear();
+  shards.clear();
   pendingSpawnAction = null;
   hud.setCountdown(null);
   // Park the camera back in the reliquary as the menu backdrop
@@ -1444,7 +1520,7 @@ const playerHudFrame: PlayerHudFrame = {
 /** Meters into the gas at which its haze and sound reach full strength. */
 const GAS_FADE_DISTANCE = 18;
 
-const gasGroundY = (x: number, z: number): number => Math.max(sampler.sample(x, z, params).height, params.waterLevel);
+const gasGroundY = (x: number, z: number): number => Math.max(sampler.groundHeight(x, z, params), params.waterLevel);
 
 function updateGas(dt: number): void {
   if (!run.isLive || run.phase === 'reliquary') {
@@ -1460,7 +1536,8 @@ let physicsAccum = 0;
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
-  const rawFrameMs = now - lastTime;
+  // The first frame can be stamped earlier than the clock started; time must never run backwards
+  const rawFrameMs = Math.max(0, now - lastTime);
   const frameDt = Math.min(0.1, rawFrameMs / 1000);
   // Pause and end screens freeze the simulation; the main menu keeps its backdrop animating
   const frozen = menu.screen === 'pause' || menu.screen === 'end' || draft.open;
@@ -1531,7 +1608,7 @@ function animate(now: number): void {
   viewmodel.update(dt, movementState, camera);
 
   // Target a point on the beam ~45m above the Obelisk pyramidion tip (ground + 200m)
-  const obGroundY = sampler.sample(layout.obeliskPos.x, layout.obeliskPos.z, params).height;
+  const obGroundY = sampler.groundHeight(layout.obeliskPos.x, layout.obeliskPos.z, params);
   beamTargetWorld.set(layout.obeliskPos.x, obGroundY + 245, layout.obeliskPos.z);
 
   // Check occlusion ~10 times per second using CollisionWorld + terrain height samples
@@ -1612,16 +1689,29 @@ function animate(now: number): void {
   }
   hud.updateDamageFlash(frameDt);
   if (!reliquary.inReliquary && run.isLive) {
-    director.update(dt, run.level, run.phase === 'holdout', throneAngels.hunting);
+    const awake = hordeAwake();
+    director.update(dt, run.level, run.phase === 'holdout', awake, poiCaptures.inRing);
+    const spawnRate = awake ? director.spawnRate * gameplay.hostSpawnMult : 0;
+    hosts.damageMult = director.damageMult;
+    hosts.stream(dt, spawnRate, director.maxActive * gameplay.hostCapMult, runProgress(), players, sampler, params);
+    hosts.update(dt, players, sampler, params, chunkManager.collisions);
+    shards.update(dt, players);
+    if (awake && !throneAngels.hunting) throneAngels.startWave(camera.position, sampler, params, 0);
     throneAngels.hpMult = director.hpMult;
     throneAngels.damageMult = director.damageMult;
-    throneAngels.spawnRate = director.spawnRate;
-    throneAngels.maxActive = director.maxActive;
+    throneAngels.spawnRate = spawnRate * gameplay.wheelShare;
+    throneAngels.maxActive = gameplay.wheelCap;
+    throneAngels.ramSlots = director.ramSlots;
+    throneAngels.ramInterval = director.ramInterval;
+    camera.getWorldDirection(shotDirTmp);
+    const flat = Math.hypot(shotDirTmp.x, shotDirTmp.z) || 1;
+    throneAngels.playerFacing.x = shotDirTmp.x / flat;
+    throneAngels.playerFacing.z = shotDirTmp.z / flat;
     throneAngels.leashDistance = gameplay.enemyLeashDistance;
     // Base speed, not the upgraded one: enemies must not speed up with the player
     throneAngels.update(dt, camera.position, sampler, params, controls.stats.baseSpeed);
   }
-  hud.setEnemyCpuDisplay(throneAngels.lastCpuMs, throneAngels.settledRingsCount);
+  hud.setEnemyCpuDisplay(throneAngels.lastCpuMs + hosts.lastCpuMs, throneAngels.settledRingsCount, hosts.alive);
   obeliskAudioPos.set(layout.obeliskPos.x, obGroundY, layout.obeliskPos.z);
   spaceProbe.update(
     frameDt,

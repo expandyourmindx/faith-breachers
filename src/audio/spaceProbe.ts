@@ -123,7 +123,7 @@ export class AcousticSpaceProbe {
         if (dist > maxMarch) break;
         const tx = origin.x + d.x * dist;
         const tz = origin.z + d.z * dist;
-        const th = sampler.sample(tx, tz, params).height;
+        const th = sampler.groundHeight(tx, tz, params);
         if (th > origin.y + 3.2) {
           if (dist < bestDist) {
             bestDist = dist;

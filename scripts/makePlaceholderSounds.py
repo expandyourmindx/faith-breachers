@@ -1,0 +1,195 @@
+"""Writes rough stand-in sounds for every event that has no real one yet: python scripts/makePlaceholderSounds.py
+
+To replace one, drop your own files into its folder and delete the placeholder_*.wav. A folder that holds
+anything else is skipped, so running this again never touches real sounds.
+"""
+import math, os, random, struct, wave
+from concurrent.futures import ProcessPoolExecutor
+
+RATE = 44100
+ROOT = os.path.join(os.path.dirname(__file__), "..", "public", "audio")
+TAU = 2 * math.pi
+
+
+# --- Building blocks: each returns a list of samples ---
+
+def silence(sec):
+    return [0.0] * int(sec * RATE)
+
+
+def tone(sec, start, end=None, decay=6.0, attack=0.003, partials=((1, 1.0),), curve=1.0, wobble=0.0, wobble_hz=6.0):
+    """Sine partials gliding from `start` to `end` Hz with an exponential fade."""
+    end = start if end is None else end
+    n = int(sec * RATE)
+    phase = [0.0] * len(partials)
+    out = []
+    for i in range(n):
+        t = i / RATE
+        f = start + (end - start) * (i / n) ** curve
+        f *= 1 + wobble * math.sin(TAU * wobble_hz * t)
+        s = 0.0
+        for k, (ratio, amp) in enumerate(partials):
+            phase[k] += TAU * f * ratio / RATE
+            # Higher partials die sooner, like something struck
+            s += math.sin(phase[k]) * amp * math.exp(-t * decay * (0.6 + 0.4 * ratio))
+        out.append(s * min(1.0, t / attack) * min(1.0, (n - i) / 300))
+    return out
+
+
+def noise(sec, low, high=0.0, decay=8.0, attack=0.002, seed=1, low_end=None):
+    """Noise between two cutoffs in Hz. `low_end` sweeps the upper cutoff."""
+    rng = random.Random(seed)
+    n = int(sec * RATE)
+    low_end = low if low_end is None else low_end
+    a = b = c = 0.0
+    kh = 1 - math.exp(-TAU * high / RATE)
+    out = []
+    for i in range(n):
+        t = i / RATE
+        k = 1 - math.exp(-TAU * (low + (low_end - low) * i / n) / RATE)
+        a += k * (rng.uniform(-1, 1) - a)
+        b += k * (a - b)
+        c += kh * (b - c)
+        out.append((b - c) * min(1.0, t / attack) * math.exp(-t * decay) * min(1.0, (n - i) / 300))
+    return out
+
+
+def mix(*layers):
+    """Layers are samples, or (samples, gain, start second). Each is brought to the same level first."""
+    parts = [(l, 1.0, 0.0) if isinstance(l, list) else l for l in layers]
+    out = [0.0] * max(len(s) + int(at * RATE) for s, _, at in parts)
+    for s, gain, at in parts:
+        g = gain / (max(map(abs, s)) or 1)
+        o = int(at * RATE)
+        for i, v in enumerate(s):
+            out[o + i] += v * g
+    return out
+
+
+def drive(s, amount):
+    peak = max(map(abs, s)) or 1
+    return [math.tanh(v / peak * amount) for v in s]
+
+
+def loop(sec, partials, seed, beat=1, noise_amp=0.0, cutoff=300):
+    """A seamless loop: every partial and swell fits a whole number of times. partials: (Hz, amp)."""
+    n = int(sec * RATE)
+    rng = random.Random(seed)
+    waves = [(round(f * sec), a, rng.random() * TAU, rng.randint(1, 3) * beat) for f, a in partials]
+    out = [0.0] * n
+    for cycles, a, ph, swell in waves:
+        for i in range(n):
+            x = i / n
+            out[i] += a * math.sin(TAU * cycles * x + ph) * (0.75 + 0.25 * math.sin(TAU * swell * x + ph))
+    if noise_amp:
+        # Fold the tail over the head, so the noise joins up too
+        extra = n // 4
+        k = 1 - math.exp(-TAU * cutoff / RATE)
+        a = b = 0.0
+        raw = []
+        for _ in range(n + extra):
+            a += k * (rng.uniform(-1, 1) - a)
+            b += k * (a - b)
+            raw.append(b)
+        top = max(map(abs, raw))
+        for i in range(n):
+            w = i / extra if i < extra else 1.0
+            v = raw[i] * math.sqrt(w) + (raw[n + i] * math.sqrt(1 - w) if i < extra else 0)
+            out[i] += v / top * noise_amp
+    return out
+
+
+BELL = ((1, 1), (2.01, 0.6), (2.76, 0.45), (4.1, 0.3), (5.4, 0.2))
+METAL = ((1, 1), (1.83, 0.7), (2.91, 0.6), (4.37, 0.4), (6.1, 0.3))
+HORN = ((1, 1), (2, 0.6), (3, 0.45), (4, 0.25), (5, 0.15))
+
+
+def chord(notes, sec, gap, decay, partials=BELL):
+    return mix(*[(tone(sec, f, decay=decay, partials=partials), 0.8, i * gap) for i, f in enumerate(notes)])
+
+
+# --- Event folder -> (peak level, variations) ---
+
+def sounds(v):
+    """`v` is the variation number; it shifts pitch and noise a little."""
+    p = 1 + (v - 1) * 0.07
+    return {
+        # Weapons
+        "player_fire_mp-18_submachine_gun": (0.95, 3, lambda: drive(mix((noise(0.2, 6500 * p, 250, 26, 0.0005, v), 1, 0), (tone(0.16, 190 * p, 55, 24, 0.0005), 0.9, 0), (noise(0.24, 1300, 90, 15, 0.001, v + 9), 0.5, 0)), 2.4)),
+        "player_reload": (0.5, 2, lambda: mix((noise(0.05, 5200, 900, 60, 0.0005, v), 0.8, 0), (tone(0.09, 720 * p, 500, 45, partials=METAL), 0.6, 0), (noise(0.1, 1500, 250, 26, 0.004, v + 3), 0.6, 0.13))),
+        "player_reload_end": (0.55, 2, lambda: mix((noise(0.05, 4200, 500, 55, 0.0005, v), 0.9, 0), (tone(0.08, 410 * p, 300, 42, partials=METAL), 0.8, 0.005), (noise(0.04, 6500, 1200, 75, 0.0005, v + 5), 0.8, 0.14), (tone(0.1, 930 * p, 760, 40, partials=METAL), 0.6, 0.14))),
+        "player_melee": (0.6, 2, lambda: mix((noise(0.26, 900, 260, 7, 0.07, v, 2600), 1, 0))),
+        "player_impact": (0.55, 3, lambda: mix((noise(0.12, 3600 * p, 300, 34, 0.0005, v), 1, 0), (tone(0.09, 240 * p, 90, 38), 0.6, 0), (noise(0.3, 1700, 500, 14, 0.02, v + 4), 0.25, 0.03))),
+        "player_swap": (0.55, 1, lambda: mix((noise(0.07, 3600, 500, 45, 0.001, v), 0.7, 0), (tone(0.14, 330, 260, 24, partials=METAL), 0.8, 0.07), (noise(0.05, 6000, 1200, 65, 0.0005, 5), 0.7, 0.2))),
+        # Movement
+        "player_jump": (0.3, 2, lambda: mix((noise(0.17, 700 * p, 150, 15, 0.015, v), 1, 0))),
+        "player_land": (0.5, 2, lambda: mix((tone(0.16, 110 * p, 48, 22), 1, 0), (noise(0.16, 900, 100, 24, 0.001, v), 0.7, 0))),
+        "player_slam": (0.9, 1, lambda: drive(mix((tone(0.6, 95, 30, 7), 1, 0), (noise(0.5, 1100, 50, 9, 0.001, v), 0.8, 0)), 1.7)),
+        "player_dash": (0.5, 2, lambda: mix((noise(0.32, 2600 * p, 350, 8, 0.03, v, 500), 1, 0))),
+        "player_slide": (0.4, 1, lambda: mix((noise(0.65, 1500, 260, 3.5, 0.05, v, 600), 1, 0))),
+        "player_sprint_start": (0.25, 1, lambda: mix((noise(0.3, 600, 150, 8, 0.08, v, 1300), 1, 0))),
+        "player_stamina_low": (0.3, 1, lambda: mix((noise(0.3, 1300, 420, 7, 0.09, v), 1, 0), (noise(0.32, 900, 320, 7, 0.09, 8), 0.8, 0.38))),
+        "player_stamina_exhausted": (0.42, 1, lambda: mix(*[(noise(0.42, 1500 - i * 200, 380, 6, 0.1, v + i), 1 - i * 0.2, i * 0.45) for i in range(3)])),
+        "player_stamina_recovered": (0.3, 1, lambda: mix((noise(0.5, 700, 260, 4, 0.22, v, 1600), 1, 0))),
+        "player_gas": (0.55, 1, lambda: mix((noise(1.4, 5200, 1500, 1.8, 0.2, v), 0.6, 0), (noise(0.16, 1300, 260, 20, 0.004, 4), 1, 0.35), (noise(0.18, 1100, 220, 18, 0.004, 6), 0.9, 0.62))),
+        "player_biome": (0.25, 1, lambda: mix((tone(2.2, 98, 110, 1.2, 0.7, HORN), 1, 0), (noise(2, 500, 90, 1.2, 0.8, v), 0.6, 0))),
+        # Being hurt
+        "player_damage": (0.75, 3, lambda: drive(mix((tone(0.2, 150 * p, 62, 16), 1, 0), (noise(0.14, 1500, 120, 26, 0.001, v), 0.8, 0), (tone(0.22, 205 * p, 128, 13, 0.02, HORN), 0.45, 0.02)), 1.7)),
+        "player_death": (0.85, 1, lambda: drive(mix((tone(2.4, 130, 34, 1.6, 0.01, HORN), 1, 0), (tone(2.6, 62, 41, 1.4, partials=BELL), 0.9, 0.1), (noise(1.4, 700, 60, 3, 0.01, v), 0.5, 0)), 1.6)),
+        # Enemies
+        "enemy_hit": (0.6, 3, lambda: mix((noise(0.09, 1900 * p, 180, 38, 0.0005, v), 1, 0), (tone(0.08, 290 * p, 130, 40), 0.6, 0))),
+        "enemy_kill": (0.8, 4, lambda: mix((noise(0.1, 1700 * p, 150, 32, 0.0005, v), 1, 0), (tone(0.13, 170 * p, 60, 25), 0.8, 0), (noise(0.42, 1000, 190, 8, 0.07, v + 7), 0.55, 0.05), (tone(0.4, 300 * p, 170, 8, 0.05, ((1, 1), (1.5, 0.4), (2.02, 0.3)), wobble=0.04, wobble_hz=9), 0.25, 0.02))),
+        "enemy_kill_wheel": (0.95, 1, lambda: drive(mix((tone(1.6, 233, 180, 3, partials=METAL), 1, 0), (tone(1.3, 147, 120, 3.4, partials=METAL), 0.8, 0.11), (tone(1, 311, 280, 5, partials=METAL), 0.6, 0.29), (noise(0.4, 3000, 100, 10, 0.001, v), 0.8, 0)), 1.5)),
+        "enemy_moan": (0.55, 4, lambda: mix((tone(1.3 + v * 0.12, 104 * p, 82 * p, 1.7, 0.35, ((1, 1), (2, 0.8), (3, 0.5), (5.1, 0.25)), wobble=0.025, wobble_hz=4.5), 1, 0), (noise(1.3, 520, 170, 1.8, 0.4, v), 0.5, 0))),
+        "enemy_hunt_start": (0.8, 1, lambda: mix((tone(4, 73, 72, 0.9, partials=BELL), 1, 0), (tone(2.6, 110, 104, 1, 0.5, HORN), 0.6, 0.25))),
+        "enemy_sighting": (0.7, 1, lambda: mix((tone(0.8, 190, 420, 3, 0.05, METAL, 2), 1, 0))),
+        "enemy_alarm_spread": (0.35, 1, lambda: mix((tone(0.3, 620, 560, 13, partials=METAL), 1, 0))),
+        "enemy_patrol": (0.3, 2, lambda: mix((tone(0.8, 130 * p, 112 * p, 3, 0.18, METAL, wobble=0.05), 1, 0))),
+        # Rewards
+        "xp_pickup": (0.45, 1, lambda: mix((tone(0.16, 880, 890, 22, partials=((1, 1), (2, 0.35), (3.01, 0.2))), 1, 0), (tone(0.05, 2640, 2640, 70), 0.25, 0))),
+        "player_levelup": (0.75, 1, lambda: chord((294, 440, 587, 880), 1.5, 0.075, 3)),
+        "poi_captured": (0.8, 1, lambda: mix((tone(0.4, 90, 55, 12), 0.9, 0), (noise(0.25, 1700, 200, 16, 0.002, v), 0.5, 0), (chord((220, 330, 440), 1.7, 0.12, 2.4), 1, 0.12))),
+        "relic_pickup": (0.8, 1, lambda: mix((chord((392, 587, 784, 1175), 2.2, 0.1, 1.8), 1, 0), (tone(2.2, 98, 98, 1.4, 0.2, HORN), 0.6, 0))),
+        "ui_pick": (0.6, 1, lambda: chord((440, 659), 0.5, 0.06, 8)),
+        "ui_click": (0.4, 1, lambda: mix((noise(0.03, 3500, 600, 90, 0.0005, v), 0.8, 0), (tone(0.05, 520, 430, 65), 0.7, 0))),
+        # The run
+        "portal_cross": (0.8, 1, lambda: mix((noise(1.5, 300, 60, 1.5, 0.35, v, 4200), 0.9, 0), (tone(1.6, 60, 240, 1.4, 0.3, ((1, 1), (1.5, 0.5), (2.02, 0.4)), 2), 0.8, 0), (tone(0.9, 70, 32, 4), 1, 0.95))),
+        "altar_start": (0.9, 1, lambda: drive(mix((tone(3.4, 55, 52, 1, partials=BELL), 1, 0), (tone(2.8, 82, 78, 1, 0.4, HORN), 0.8, 0.15), (noise(1.8, 420, 40, 2, 0.15, v), 0.6, 0)), 1.4)),
+        "altar_lightning": (1.0, 1, lambda: drive(mix((noise(0.35, 9000, 400, 12, 0.0005, v), 1, 0), (noise(2.6, 480, 30, 1.7, 0.02, 3), 1, 0.04), (tone(1.2, 85, 28, 3.5), 0.9, 0)), 2.2)),
+        "breach_open": (0.8, 1, lambda: mix((tone(2.4, 110, 330, 1, 0.6, ((1, 1), (1.5, 0.6), (2.01, 0.5), (3.02, 0.2)), 1.6, 0.012), 1, 0), (noise(2.2, 900, 160, 1.2, 0.7, v, 3000), 0.5, 0))),
+        "run_victory": (0.8, 1, lambda: mix((chord((294, 370, 440, 587, 740, 880), 3, 0.17, 1.2), 1, 0), (tone(3.6, 73.5, 73.5, 0.7, 0.3, HORN), 0.7, 0))),
+        # Far away
+        "airship_fire": (0.7, 2, lambda: drive(mix((tone(0.7, 90 * p, 36, 6), 1, 0), (noise(0.9, 700, 40, 5, 0.003, v), 0.8, 0)), 1.6)),
+        "airship_impact": (0.85, 2, lambda: drive(mix((tone(1, 64 * p, 26, 4), 1, 0), (noise(1.8, 520, 25, 2.4, 0.006, v), 1, 0)), 1.8)),
+        "artillery_flash": (0.7, 3, lambda: mix((noise(2.4, 260 * p, 22, 1.7, 0.05, v), 1, 0), (tone(1.3, 48 * p, 26, 2.8, 0.03), 0.8, 0))),
+        # Loops
+        "loop_beacon_drone": (0.6, 1, lambda: loop(6, ((55, 1), (55.5, 0.8), (82.5, 0.5), (110.17, 0.4), (165, 0.2), (220.5, 0.12)), v, noise_amp=0.35, cutoff=240)),
+        "loop_wheel_hum": (0.6, 1, lambda: loop(3, ((92, 1), (138.33, 0.6), (207, 0.45), (311, 0.3), (467, 0.15)), v, 3, 0.3, 700)),
+    }
+
+
+def build(job):
+    folder, v = job
+    level, _, make = sounds(v)[folder]
+    s = make()
+    peak = max(map(abs, s)) or 1
+    with wave.open(os.path.join(ROOT, folder, f"placeholder_{v}.wav"), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(RATE)
+        f.writeframes(b"".join(struct.pack("<h", int(x / peak * level * 32000)) for x in s))
+
+
+if __name__ == "__main__":
+    jobs = []
+    for folder, (_, count, _) in sounds(1).items():
+        path = os.path.join(ROOT, folder)
+        os.makedirs(path, exist_ok=True)
+        real = [f for f in os.listdir(path) if not f.startswith(("placeholder_", "."))]
+        if real:
+            print(f"Skipped {folder}: it has its own files ({', '.join(real)})")
+        else:
+            jobs += [(folder, v) for v in range(1, count + 1)]
+    with ProcessPoolExecutor() as pool:
+        list(pool.map(build, jobs))
+    print(f"Wrote {len(jobs)} placeholders")

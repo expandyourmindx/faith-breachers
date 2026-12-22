@@ -1,4 +1,5 @@
 import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
+import { HOST_TYPES, HostTypeId } from '../game/enemyTypes';
 import { DEFAULT_GAMEPLAY_CONFIG, GAMEPLAY_SLIDERS, GameplayConfig } from '../game/gameConfig';
 
 export interface DevPanelCallbacks {
@@ -9,6 +10,9 @@ export interface DevPanelCallbacks {
   onSetLevel: (level: number) => void;
   onOpenCrate: () => void;
   onSkipGasStage: () => void;
+  onPullShards: () => void;
+  /** A crowd in front of the player. `type` null mixes every variant. */
+  onSpawnCrowd: (count: number, type: HostTypeId | null) => void;
   /** Any tuning value changed. */
   onChange: () => void;
   getGodMode: () => boolean;
@@ -36,6 +40,16 @@ export class DevPanel {
     tests.add({ fn: () => cb.onSetLevel(level.level) }, 'fn').name('Level up to target');
     tests.add({ fn: cb.onOpenCrate }, 'fn').name('Open nearest crate');
     tests.add({ fn: cb.onSkipGasStage }, 'fn').name('Skip gas stage');
+    tests.add({ fn: cb.onPullShards }, 'fn').name('Pull in every shard');
+    const crowd = { count: 100, type: 'mixed' };
+    const crowdFolder = this.gui.addFolder('Spawn Crowd');
+    crowdFolder.add(crowd, 'count', 10, 500, 10).name('How many');
+    crowdFolder
+      .add(crowd, 'type', { Mixed: 'mixed', ...Object.fromEntries(HOST_TYPES.map((t) => [t.name, t.id])) })
+      .name('Which');
+    crowdFolder
+      .add({ fn: () => cb.onSpawnCrowd(crowd.count, crowd.type === 'mixed' ? null : (crowd.type as HostTypeId)) }, 'fn')
+      .name('Spawn crowd');
     this.cheats = { godMode: cb.getGodMode() };
     tests.add(this.cheats, 'godMode').name('God mode').onChange((on: boolean) => cb.setGodMode(on));
 
@@ -48,6 +62,7 @@ export class DevPanel {
       }
       folder.add(config, s.key, s.min, s.max, s.step).name(s.label).onChange(cb.onChange);
     }
+    folders.get('XP & Levels')?.add(config, 'killHealOn').name('Heal on kill').onChange(cb.onChange);
     folders.get('Run')?.add(config, 'exploreEnemyPatrols').name('POI patrols');
 
     const saveCtl = this.gui.add({ fn: () => void this.save(saveCtl) }, 'fn').name('Save tuning');

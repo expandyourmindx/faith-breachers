@@ -101,14 +101,14 @@ export function detectShot(
   let prevT = 0.5;
   for (let t = step; t <= bestDist; t += step) {
     _tmpPt.copy(origin).addScaledVector(dir, t);
-    const groundY = sampler.sample(_tmpPt.x, _tmpPt.z, params).height;
+    const groundY = sampler.groundHeight(_tmpPt.x, _tmpPt.z, params);
     if (_tmpPt.y <= groundY) {
       let lo = prevT;
       let hi = t;
       for (let r = 0; r < 6; r++) {
         const mid = (lo + hi) * 0.5;
         _tmpPt.copy(origin).addScaledVector(dir, mid);
-        const gy = sampler.sample(_tmpPt.x, _tmpPt.z, params).height;
+        const gy = sampler.groundHeight(_tmpPt.x, _tmpPt.z, params);
         if (_tmpPt.y <= gy) hi = mid;
         else lo = mid;
       }
@@ -117,10 +117,11 @@ export function detectShot(
       hitPoint.copy(origin).addScaledVector(dir, bestDist);
       const sC = sampler.sample(hitPoint.x, hitPoint.z, params);
       const eps = 0.6;
-      const hX = sampler.sample(hitPoint.x + eps, hitPoint.z, params).height;
-      const hZ = sampler.sample(hitPoint.x, hitPoint.z + eps, params).height;
-      hitNormal.set(sC.height - hX, eps, sC.height - hZ).normalize();
-      surface = hitPoint.y <= params.waterLevel + 0.08 ? 'water' : sC.pathFactor > 0.35 ? 'dirt' : sC.biomes.spikes > 0.45 ? 'stone' : 'dirt';
+      const hX = sampler.groundHeight(hitPoint.x + eps, hitPoint.z, params);
+      const hZ = sampler.groundHeight(hitPoint.x, hitPoint.z + eps, params);
+      const h0 = sampler.groundHeight(hitPoint.x, hitPoint.z, params);
+      hitNormal.set(h0 - hX, eps, h0 - hZ).normalize();
+      surface = hitPoint.y <= params.waterLevel + 0.08 ? 'water' : sC.pathFactor > 0.35 ? 'dirt' : sC.biomes.spikes > 0.45 || sC.wallDistance < 2 ? 'stone' : 'dirt';
       objectLabel = 'terrain';
       break;
     }

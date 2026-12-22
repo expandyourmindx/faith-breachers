@@ -90,6 +90,24 @@ export const ALL_AUDIO_EVENTS: AudioEventName[] = [
   'enemy:sighting',
   'enemy:alarm_spread',
   'enemy:hunt_start',
+  'enemy:windup',
+  'enemy:lunge',
+  'enemy:hit',
+  'enemy:kill',
+  'enemy:kill_wheel',
+  'enemy:moan',
+  'xp:pickup',
+  'player:levelup',
+  'player:swap',
+  'portal:cross',
+  'poi:captured',
+  'altar:start',
+  'altar:lightning',
+  'relic:pickup',
+  'breach:open',
+  'run:victory',
+  'ui:click',
+  'ui:pick',
 ];
 
 export const ALL_AUDIO_LOOPS = [
@@ -98,14 +116,45 @@ export const ALL_AUDIO_LOOPS = [
   'loop:wheel_hum',
 ] as const;
 
+/** Second sounds of an event, picked from its payload: magazine in, ground slam. */
+export const ALL_EVENT_VARIANTS = ['player:reload_end', 'player:slam'] as const;
+
 export const ALL_SHOT_LAYERS = [
   'shot:close',
   'shot:report',
 ] as const;
 
-export const ALL_SOUND_IDS: string[] = [...ALL_AUDIO_EVENTS, ...ALL_SHOT_LAYERS, ...ALL_AUDIO_LOOPS];
+export const ALL_SOUND_IDS: string[] = [...ALL_AUDIO_EVENTS, ...ALL_EVENT_VARIANTS, ...ALL_SHOT_LAYERS, ...ALL_AUDIO_LOOPS];
 
 function makeEventDefault(id: string): EventSoundConfig {
+  const o = DEFAULT_OVERRIDES[id];
+  return o ? { ...makeGroupDefault(id), ...o } : makeGroupDefault(id);
+}
+
+const FLAT = { pitchRand: 0, volRand: 0 };
+const BIG_MOMENT: Partial<EventSoundConfig> = { ...FLAT, volume: 0.8, priority: 10, maxVoices: 2 };
+
+/** Events that differ from the rest of their group. */
+const DEFAULT_OVERRIDES: Record<string, Partial<EventSoundConfig>> = {
+  // These come thick and fast in a crowd, so they stay short on voices and give way to the rest
+  'enemy:hit': { volume: 0.6, cooldown: 0.05, priority: 4 },
+  'enemy:kill': { volume: 0.75, minDist: 7, maxVoices: 6, cooldown: 0.05, priority: 5 },
+  'enemy:kill_wheel': { volume: 1, minDist: 10, priority: 8 },
+  'enemy:moan': { volume: 0.6, pitchRand: 0.18, minDist: 6, maxVoices: 3, priority: 3 },
+  'xp:pickup': { ...FLAT, volume: 0.4, maxVoices: 6, cooldown: 0.03 },
+  'player:levelup': BIG_MOMENT,
+  'portal:cross': BIG_MOMENT,
+  'poi:captured': BIG_MOMENT,
+  'altar:start': BIG_MOMENT,
+  'altar:lightning': { ...BIG_MOMENT, volume: 1 },
+  'relic:pickup': BIG_MOMENT,
+  'breach:open': { ...BIG_MOMENT, spatial: true, minDist: 40, maxDist: 400 },
+  'run:victory': BIG_MOMENT,
+  'ui:click': { ...FLAT, volume: 0.4, bus: 'ui' },
+  'ui:pick': { ...FLAT, volume: 0.6, bus: 'ui' },
+};
+
+function makeGroupDefault(id: string): EventSoundConfig {
   if (id.startsWith('enemy:') || id === 'loop:wheel_hum') {
     return {
       volume: id === 'loop:wheel_hum' ? 0.45 : 0.85,
@@ -118,7 +167,7 @@ function makeEventDefault(id: string): EventSoundConfig {
       falloff: 'inverse',
       lowpassWithDist: 0.7,
       maxVoices: id === 'loop:wheel_hum' ? 4 : 6,
-      priority: id === 'enemy:sighting' || id === 'enemy:hunt_start' ? 9 : 6,
+      priority: id === 'enemy:sighting' || id === 'enemy:hunt_start' || id === 'enemy:windup' ? 9 : 6,
       cooldown: id === 'enemy:alarm_spread' ? 0.14 : 0.06,
     };
   }

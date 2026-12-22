@@ -32,6 +32,7 @@ export interface PlayerMovementStats {
   maxDashCharges: number;
   slamSpeed: number;
   maxSlopeAngleDeg: number;
+  slopeSlideSpeed: number;
   stepIntervalBase: number;
   fovBase: number;
   fovSpeedBoost: number;
@@ -71,6 +72,7 @@ export const DEFAULT_PLAYER_STATS: PlayerMovementStats = {
   maxDashCharges: 2,
   slamSpeed: 44,
   maxSlopeAngleDeg: 52,
+  slopeSlideSpeed: 13,
   stepIntervalBase: 0.36,
   fovBase: 72,
   fovSpeedBoost: 7,
@@ -107,6 +109,10 @@ export interface PlayerMovementState {
 
 const SLIDE_MIN_SPEED = 8.0;
 const PLAYER_RADIUS = 0.7;
+/** How far ahead to look for ground too steep to climb. Longer than a trench lip, shorter than a lane. */
+const WALL_PROBE = 1.1;
+/** Downhill ground up to this steep never throws the player into the air. */
+const STICK_SLOPE = 1.6;
 
 export class ExplorerControls {
   private camera: THREE.PerspectiveCamera;
@@ -131,6 +137,10 @@ export class ExplorerControls {
   // Dynamic physics state
   private velocity = new THREE.Vector3();
   private grounded = false;
+  /** Ground height under the feet last step, before the camera's smoothing. */
+  private lastGround = 0;
+  /** Standing on rock too steep to hold: sliding down, no jumping back up. */
+  private onSteep = false;
   private coyoteTimer = 0;
   private jumpBufferTimer = 0;
   private airJumpsLeft = DEFAULT_PLAYER_STATS.maxAirJumps;
@@ -178,6 +188,7 @@ export class ExplorerControls {
   private readonly rightVec = new THREE.Vector3();
   private readonly wishDir = new THREE.Vector3();
   private readonly flyEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly moveVec = new THREE.Vector2();
   private readonly yawEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   public isPointerLocked = false;
@@ -239,6 +250,7 @@ export class ExplorerControls {
   public resetMotion(): void {
     this.velocity.set(0, 0, 0);
     this.grounded = false;
+    this.onSteep = false;
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
     this.airJumpsLeft = this.stats.maxAirJumps;
@@ -490,17 +502,56 @@ export class ExplorerControls {
     return sample.biomes.dominant;
   }
 
-  private sampleFloor(x: number, z: number, sampler: WorldSampler, params: WorldParams) {
+  /** Ground the feet rest on. */
+  private groundAt(x: number, z: number, sampler: WorldSampler, params: WorldParams): number {
+    const overrideY = this.floorOverride ? this.floorOverride(x, z) : null;
+    if (overrideY !== null) return overrideY;
+    const bridgeY = sampler.layout?.getBridgeDeckHeight(x, z) ?? null;
+    const terrainY = sampler.groundHeight(x, z, params);
+    return Math.max(params.waterLevel - 0.5, bridgeY !== null ? Math.max(terrainY, bridgeY) : terrainY);
+  }
+
+  private surfaceAt(x: number, z: number, sampler: WorldSampler, params: WorldParams): SurfaceType {
     const bridgeY = sampler.layout?.getBridgeDeckHeight(x, z) ?? null;
     const sample = sampler.sample(x, z, params);
-    const terrainY = sample.height;
-    const overrideY = this.floorOverride ? this.floorOverride(x, z) : null;
-    if (overrideY !== null) {
-      return { bridgeY, sample, terrainY, floorY: overrideY, ground: overrideY };
+    return this.detectSurface(bridgeY, sampler.groundHeight(x, z, params), sample, params.waterLevel);
+  }
+
+  /**
+   * Trims a horizontal step that runs into ground too steep to climb, so the player glides along rock
+   * faces instead of sticking to them. `feetY` is where the feet are, which matters in the air.
+   */
+  private slideAlongWalls(
+    step: THREE.Vector2, x: number, z: number, feetY: number, sampler: WorldSampler, params: WorldParams
+  ): void {
+    const maxRise = Math.tan((this.stats.maxSlopeAngleDeg * Math.PI) / 180) * WALL_PROBE;
+    for (let pass = 0; pass < 2; pass++) {
+      const len = step.length();
+      if (len < 1e-5) return;
+      const reach = Math.max(WALL_PROBE, len);
+      const px = x + (step.x / len) * reach;
+      const pz = z + (step.y / len) * reach;
+      if (this.groundAt(px, pz, sampler, params) - feetY <= maxRise * (reach / WALL_PROBE)) return;
+      if (pass === 1) break;
+      const e = WALL_PROBE;
+      let nx = this.groundAt(px + e, pz, sampler, params) - this.groundAt(px - e, pz, sampler, params);
+      let nz = this.groundAt(px, pz + e, sampler, params) - this.groundAt(px, pz - e, sampler, params);
+      const nLen = Math.hypot(nx, nz);
+      if (nLen < 1e-4) break;
+      nx /= nLen;
+      nz /= nLen;
+      const into = step.x * nx + step.y * nz;
+      if (into <= 0) return;
+      // A nudge away from the face keeps the next step clear of it
+      step.x -= nx * into * 1.08;
+      step.y -= nz * into * 1.08;
+      const vInto = this.velocity.x * nx + this.velocity.z * nz;
+      if (vInto > 0) {
+        this.velocity.x -= nx * vInto;
+        this.velocity.z -= nz * vInto;
+      }
     }
-    const floorY = bridgeY !== null ? Math.max(terrainY, bridgeY) : terrainY;
-    const ground = Math.max(params.waterLevel - 0.5, floorY);
-    return { bridgeY, sample, terrainY, floorY, ground };
+    step.set(0, 0);
   }
 
   public update(
@@ -532,7 +583,7 @@ export class ExplorerControls {
       if (this.keys.has('Space') || this.keys.has('KeyE')) this.camera.position.y += flySpeed * 0.85;
       if (this.keys.has('KeyC') || this.keys.has('KeyQ')) this.camera.position.y -= flySpeed * 0.85;
 
-      const { floorY } = this.sampleFloor(this.camera.position.x, this.camera.position.z, sampler, params);
+      const floorY = this.groundAt(this.camera.position.x, this.camera.position.z, sampler, params);
       if (this.camera.position.y < floorY + 1.5) {
         this.camera.position.y = floorY + 1.5;
       }
@@ -647,10 +698,9 @@ export class ExplorerControls {
 
       if (this.slideTimer <= 0 || !crouchHeld) {
         this.isSliding = false;
-        const floorInfo = this.sampleFloor(this.camera.position.x, this.camera.position.z, sampler, params);
         audioBus.emit('player:slide', {
           active: false,
-          surface: this.detectSurface(floorInfo.bridgeY, floorInfo.terrainY, floorInfo.sample, params.waterLevel),
+          surface: this.surfaceAt(this.camera.position.x, this.camera.position.z, sampler, params),
           position: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
         });
       }
@@ -681,26 +731,28 @@ export class ExplorerControls {
           }
         }
       } else {
-        // Controlled mid-air steering without runaway speed gain or gliding
-        const drag = Math.max(0, 1 - s.airDrag * dt);
-        this.velocity.x *= drag;
-        this.velocity.z *= drag;
+        const curSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+        const grip = (s.airAccel + s.airDrag * curSpeed) * dt;
         if (wish.lengthSq() > 0) {
-          const targetAirSpeed = s.baseSpeed * 0.92 * this.speedMult;
-          const speedInWish = this.velocity.x * wish.x + this.velocity.z * wish.z;
-          const addCap = targetAirSpeed - speedInWish;
-          if (addCap > 0) {
-            const accel = Math.min(addCap, s.airAccel * dt);
-            this.velocity.x += wish.x * accel;
-            this.velocity.z += wish.z * accel;
-          }
+          // Keep whatever speed the player left the ground with, up to a sprint, and steer it
+          const top = s.baseSpeed * s.sprintSpeedMult * this.speedMult;
+          const hold = Math.max(s.baseSpeed * 0.92 * this.speedMult, Math.min(curSpeed, top));
+          const dvx = wish.x * hold - this.velocity.x;
+          const dvz = wish.z * hold - this.velocity.z;
+          const k = Math.min(1, grip / (Math.hypot(dvx, dvz) || 1));
+          this.velocity.x += dvx * k;
+          this.velocity.z += dvz * k;
+        } else {
+          const drag = Math.max(0, 1 - s.airDrag * dt);
+          this.velocity.x *= drag;
+          this.velocity.z *= drag;
         }
       }
     }
 
     // Jump / Double Jump with coyote time & jump buffering
     if (this.jumpBufferTimer > 0) {
-      if (this.grounded || this.coyoteTimer > 0) {
+      if ((this.grounded && !this.onSteep) || this.coyoteTimer > 0) {
         this.executeJump(false);
       } else if (this.airJumpsLeft > 0) {
         this.airJumpsLeft--;
@@ -713,31 +765,13 @@ export class ExplorerControls {
       this.velocity.y -= s.gravity * dt;
     }
 
-    // Slope resistance when grounded and trying to climb overly steep cliffs/trench walls
     const prevX = this.camera.position.x;
     const prevZ = this.camera.position.z;
-    const nextX = prevX + this.velocity.x * dt;
-    const nextZ = prevZ + this.velocity.z * dt;
-
-    if (this.grounded && this.velocity.y <= 0.1) {
-      const prevFloor = this.sampleFloor(prevX, prevZ, sampler, params).ground;
-      const nextFloor = this.sampleFloor(nextX, nextZ, sampler, params).ground;
-      const stepDist = Math.hypot(nextX - prevX, nextZ - prevZ);
-      if (stepDist > 0.001) {
-        const slopeDeg = Math.atan2(nextFloor - prevFloor, stepDist) * (180 / Math.PI);
-        if (slopeDeg > s.maxSlopeAngleDeg) {
-          // Heavily resist climbing sheer faces while keeping lateral slide
-          this.camera.position.x += this.velocity.x * dt * 0.25;
-          this.camera.position.z += this.velocity.z * dt * 0.25;
-        } else {
-          this.camera.position.x = nextX;
-          this.camera.position.z = nextZ;
-        }
-      }
-    } else {
-      this.camera.position.x = nextX;
-      this.camera.position.z = nextZ;
-    }
+    const step = this.moveVec.set(this.velocity.x * dt, this.velocity.z * dt);
+    const standing = this.grounded && this.velocity.y <= 0.1;
+    this.slideAlongWalls(step, prevX, prevZ, standing ? this.lastGround : this.camera.position.y - this.currentEyeHeight, sampler, params);
+    this.camera.position.x += step.x;
+    this.camera.position.z += step.y;
 
     // Smooth horizontal collision resolution
     collisions?.resolve(this.camera.position, PLAYER_RADIUS);
@@ -748,21 +782,23 @@ export class ExplorerControls {
     const targetEye = this.isSliding || this.isCrouching ? s.crouchHeight : s.eyeHeight;
     this.currentEyeHeight += (targetEye - this.currentEyeHeight) * Math.min(1, dt * 16);
 
-    const floorInfo = this.sampleFloor(this.camera.position.x, this.camera.position.z, sampler, params);
+    let ground = this.groundAt(this.camera.position.x, this.camera.position.z, sampler, params);
     const feetY = this.camera.position.y - this.currentEyeHeight + this.velocity.y * dt;
-    const surface = this.detectSurface(floorInfo.bridgeY, floorInfo.terrainY, floorInfo.sample, params.waterLevel);
 
     if (this.slideStartPending) {
       this.slideStartPending = false;
       audioBus.emit('player:slide', {
         active: true,
-        surface,
-        position: { x: this.camera.position.x, y: floorInfo.ground, z: this.camera.position.z },
+        surface: this.surfaceAt(this.camera.position.x, this.camera.position.z, sampler, params),
+        position: { x: this.camera.position.x, y: ground, z: this.camera.position.z },
       });
     }
 
+    // Judge the drop by the real ground, never by the smoothed camera, which lags behind on slopes
     const wasGrounded = this.grounded;
-    if (feetY <= floorInfo.ground + (wasGrounded && this.velocity.y <= 0 ? 0.55 : 0.05)) {
+    const moved = Math.hypot(this.camera.position.x - prevX, this.camera.position.z - prevZ);
+    const sticks = wasGrounded && this.velocity.y <= 0 && this.lastGround - ground <= moved * STICK_SLOPE + 0.08;
+    if (sticks || feetY <= ground + 0.05) {
       const impactSpeed = -this.velocity.y;
       if (!wasGrounded && impactSpeed > 3.0) {
         const wasSlam = this.isSlamming;
@@ -771,17 +807,20 @@ export class ExplorerControls {
         this.shakeIntensity = Math.max(this.shakeIntensity, landShake);
         audioBus.emit('player:land', {
           impactSpeed,
-          surface,
+          surface: this.surfaceAt(this.camera.position.x, this.camera.position.z, sampler, params),
           slam: wasSlam,
-          position: { x: this.camera.position.x, y: floorInfo.ground, z: this.camera.position.z },
+          position: { x: this.camera.position.x, y: ground, z: this.camera.position.z },
         });
       }
       this.grounded = true;
       this.isSlamming = false;
-      this.coyoteTimer = s.coyoteTime;
-      this.airJumpsLeft = s.maxAirJumps;
+      ground = this.slideOffSteepRock(ground, dt, sampler, params);
+      if (!this.onSteep) {
+        this.coyoteTimer = s.coyoteTime;
+        this.airJumpsLeft = s.maxAirJumps;
+      }
       this.velocity.y = 0;
-      const targetCamY = floorInfo.ground + this.currentEyeHeight;
+      const targetCamY = ground + this.currentEyeHeight;
       if (wasGrounded) {
         // Smooth out micro-bumps/facets in procedural terrain while hugging slopes tightly
         this.camera.position.y += (targetCamY - this.camera.position.y) * Math.min(1, dt * 16);
@@ -790,8 +829,10 @@ export class ExplorerControls {
       }
     } else {
       this.grounded = false;
+      this.onSteep = false;
       this.camera.position.y = feetY + this.currentEyeHeight;
     }
+    this.lastGround = ground;
 
     // Footsteps audio events & smooth subtle head-bob
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
@@ -806,8 +847,8 @@ export class ExplorerControls {
       if (this.stepTimer <= 0) {
         this.stepTimer = s.stepIntervalBase * (this.isCrouching ? 1.35 : 1.0);
         audioBus.emit('player:step', {
-          surface,
-          position: { x: this.camera.position.x, y: floorInfo.ground, z: this.camera.position.z },
+          surface: this.surfaceAt(this.camera.position.x, this.camera.position.z, sampler, params),
+          position: { x: this.camera.position.x, y: ground, z: this.camera.position.z },
           speed: horizSpeed,
         });
       }
@@ -880,6 +921,25 @@ export class ExplorerControls {
   public kickCamera(basePitch = 0.022, baseYawJitter = 0.008): void {
     this.recoilPitch += basePitch * this.recoilStrength;
     this.recoilYaw += (Math.random() - 0.5) * 2.0 * baseYawJitter * this.recoilStrength;
+  }
+
+  /** Landing on a rock face slides the player back down it. Returns the ground height after the slide. */
+  private slideOffSteepRock(ground: number, dt: number, sampler: WorldSampler, params: WorldParams): number {
+    const { x, z } = this.camera.position;
+    const e = WALL_PROBE;
+    const gx = (this.groundAt(x + e, z, sampler, params) - this.groundAt(x - e, z, sampler, params)) / (2 * e);
+    const gz = (this.groundAt(x, z + e, sampler, params) - this.groundAt(x, z - e, sampler, params)) / (2 * e);
+    const slope = Math.hypot(gx, gz);
+    this.onSteep = slope > Math.tan((this.stats.maxSlopeAngleDeg * Math.PI) / 180) && this.floorOverride?.(x, z) == null;
+    // A bridge deck beside a drop is steep only by the numbers
+    if (!this.onSteep || sampler.layout?.getBridgeDeckHeight(x, z) != null) {
+      this.onSteep = false;
+      return ground;
+    }
+    const slide = this.stats.slopeSlideSpeed * dt;
+    this.camera.position.x -= (gx / slope) * slide;
+    this.camera.position.z -= (gz / slope) * slide;
+    return this.groundAt(this.camera.position.x, this.camera.position.z, sampler, params);
   }
 
   private executeJump(isAirJump: boolean): void {

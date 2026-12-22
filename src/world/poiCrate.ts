@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createColumnMaterial, createRingMaterial, createRingMesh } from './objectiveShaders';
+import { createColumnMaterial, createRingMaterial, createRingMesh, drapeRing } from './objectiveShaders';
 import { patchMaterialWithSharedFog } from './sharedFog';
 
 const CRATE_W = 3.4;
@@ -36,6 +36,7 @@ export class PoiCrate {
   private readonly ringMat = createRingMaterial(IDLE_COLOR, 9);
   private readonly beaconMat = createColumnMaterial(IDLE_COLOR, IDLE_BEACON, { bottomFade: 0, topFade: 1.6, edgePow: 1.4 });
   private readonly glowMat = createColumnMaterial(IDLE_COLOR, 0, { bottomFade: 0, topFade: 1.5, edgePow: 0 });
+  private readonly ring: THREE.Mesh;
   private open = false;
 
   constructor() {
@@ -61,9 +62,9 @@ export class PoiCrate {
     for (const s of [-1, 1]) box(this.lid, iron, 0.18, 0.2, CRATE_D + 0.12, s * 1.05, 0.08, CRATE_D / 2);
     this.group.add(this.lid);
 
-    const ring = createRingMesh(this.ringMat);
-    ring.position.y = 0.14;
-    this.group.add(ring);
+    this.ring = createRingMesh(this.ringMat);
+    this.ring.position.y = 0.2;
+    this.group.add(this.ring);
 
     const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 90, 14, 1, true), this.beaconMat);
     beacon.position.y = 45;
@@ -76,11 +77,19 @@ export class PoiCrate {
     this.group.add(beacon, glow);
   }
 
-  public place(x: number, y: number, z: number, yaw: number): void {
+  public place(
+    x: number, y: number, z: number, yaw: number, ringRadius: number, heightAt: (x: number, z: number) => number
+  ): void {
     this.position.set(x, y, z);
     this.weaponPos.set(x, y + FLOAT_HEIGHT, z);
     this.group.position.copy(this.position);
     this.group.rotation.y = yaw;
+    drapeRing(this.ring, x, y, z, yaw, ringRadius, heightAt);
+  }
+
+  /** Lights the ring up for a moment: that kill counted. */
+  public flashRing(): void {
+    this.ringMat.uniforms.uIntensity.value = 2.6;
   }
 
   public close(): void {

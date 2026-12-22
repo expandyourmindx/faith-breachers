@@ -6,11 +6,42 @@
  * After changing weapon, upgrade, XP or enemy numbers, run `npm run sim` to check the balance.
  */
 export const DEFAULT_GAMEPLAY_CONFIG = {
+  // Hosts: robed walkers, hurt on contact only. Speeds are m/s; the player walks at 13.5
+  hostHealth: 10, // one hit from either gun
+  hostSpeed: 7,
+  hostDamage: 6,
+  toughHealth: 70,
+  toughSpeed: 5,
+  toughDamage: 10,
+  quickHealth: 5,
+  quickSpeed: 11,
+  quickDamage: 4,
+  contactInterval: 0.5, // seconds between contact hits
+  contactCrowdBonus: 0.25, // extra damage for each further body touching the player
+  contactCrowdMax: 2, // limit, as a multiple of one body's damage
+  hostSpacing: 1.5, // how far apart they walk, relative to body size
+  hostClusterMin: 4,
+  hostClusterMax: 8,
+  hostSpawnMin: 58, // meters from the player
+  hostSpawnMax: 78,
+  hostRecycleDistance: 105, // left further behind than this, they come back ahead of the player
+  // Stand-in mix until spawning runs on the clock
+  hordeStartDelay: 6, // seconds after leaving the reliquary
+  hostSpawnMult: 2.5,
+  hostCapMult: 4,
+  hostWaveMult: 2.5,
+  quickShare: 0.2, // of groups at max level, rising from none at level 1
+  toughShare: 0.35,
+  wheelShare: 0.02, // of all spawns
+  wheelCap: 2,
+
   // Obelisk altar & holdout
   altarInteractRadius: 5,
-  captureDuration: 50, // seconds inside the ring for 0 -> 100%
-  captureDecayMultiplier: 0.5, // decay speed outside the ring, relative to charge speed
-  captureRingRadius: 13,
+  // Kills made inside the ring fill the bar, scaled from level 1 to maxLevel. It never drains.
+  captureKillsMin: 60,
+  captureKillsMax: 130,
+  captureIdleSec: 180, // seconds to fill it by standing there without a kill
+  captureRing: 35,
   // Relic
   relicPickupDelay: 1.25, // seconds the relic stays untouchable after the lightning strike
   relicPickupRadius: 3.2, // walk-over pickup
@@ -24,14 +55,23 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   extractionDecayMultiplier: 2.0,
   // Run
   playerMaxHp: 100,
-  exploreEnemyPatrols: true, // seed POI patrols at run start
+  exploreEnemyPatrols: false, // seed POI patrols at run start
   starterWeaponId: 'mannlicher_m1896',
 
-  // XP & levels. Every kill is worth 1 XP; maxLevel is the hard limit on how strong a build can get.
-  maxLevel: 12,
-  xpBase: 10, // kills for level 2
-  xpStep: 4, // extra kills for each level after that
-  levelUpHeal: 10,
+  // XP comes only from shards, dropped where enemies die. maxLevel limits how strong a build can get.
+  maxLevel: 25,
+  xpBase: 5, // XP for level 2
+  xpStep: 6, // extra XP for each level after that
+  levelUpHeal: 5,
+  hostXp: 1,
+  quickXp: 1,
+  toughXp: 6,
+  wheelXp: 20,
+  shardPickupRadius: 4.5, // meters, before upgrades
+  shardPullSpeed: 42, // m/s; faster than any player can run, so a pulled shard always arrives
+  shardMergeAt: 350, // more shards than this on the ground start to merge
+  killHealOn: true,
+  killHeal: 0.1, // HP per kill for everyone; Blood Tithe adds to it
 
   // Weapons
   pistolDamage: 15,
@@ -58,22 +98,29 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   upMagazine: 0.2,
   upMagazineMax: 3,
   upPierceMax: 2,
-  pierceFalloff: 0.6, // damage kept for each further enemy a shot passes through
+  pierceFalloff: 0.7, // damage kept for each further enemy a shot passes through
   upMaxHp: 15,
   upMaxHpMax: 4,
   upArmor: 0.08,
   upArmorMax: 3,
   upSpeed: 0.04,
   upSpeedMax: 3,
-  upLeech: 0.4, // HP per kill
+  upLeech: 0.2, // HP per kill
   upLeechMax: 3,
   upDashMax: 1,
+  upPickup: 0.7,
+  upPickupMax: 5,
 
   // Enemy scaling from level 1 to maxLevel (base health & damage live in the F1 enemy panel)
   enemyHpMultMax: 1.77,
-  enemyDamageMultMax: 1.65,
-  spawnRateMin: 0.6, // per second
-  spawnRateMax: 2.4,
+  enemyDamageMultMax: 1.35,
+  // How many wheels may ram at once, and the seconds between rams
+  ramSlotsMin: 2,
+  ramSlotsMax: 3,
+  ramIntervalMin: 2,
+  ramIntervalMax: 1.4,
+  spawnRateMin: 0.75, // per second
+  spawnRateMax: 3,
   aliveCapMin: 14,
   aliveCapMax: 60,
   pushDuration: 25,
@@ -86,9 +133,10 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   holdoutCapMult: 1.25,
 
   // POI crates
-  poiRingRadius: 9,
-  poiCaptureDuration: 20,
-  poiDecayMultiplier: 0.5,
+  poiRing: 25,
+  poiKillsMin: 18,
+  poiKillsMax: 50,
+  poiIdleSec: 75,
   poiWaveMin: 5,
   poiWaveMax: 14,
   poiHeal: 25,
@@ -128,7 +176,7 @@ export function scaleByLevel(cfg: GameplayConfig, level: number, atLevel1: numbe
   return atLevel1 + (atMax - atLevel1) * levelProgress(cfg, level);
 }
 
-/** Kills needed to go from `level` to the next one. */
+/** XP needed to go from `level` to the next one. */
 export function xpToNext(cfg: GameplayConfig, level: number): number {
   return Math.max(1, Math.round(cfg.xpBase + cfg.xpStep * (level - 1)));
 }
@@ -149,12 +197,52 @@ const folder = (
 
 /** Drives the Dev Mode lil-gui panel. */
 export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
+  ...folder('Hosts', [
+    ['hostHealth', 'Host health', 1, 200, 1],
+    ['hostSpeed', 'Host speed', 1, 25, 0.25],
+    ['hostDamage', 'Host damage', 0, 60, 1],
+    ['toughHealth', 'Tough health', 1, 500, 5],
+    ['toughSpeed', 'Tough speed', 1, 25, 0.25],
+    ['toughDamage', 'Tough damage', 0, 60, 1],
+    ['quickHealth', 'Quick health', 1, 200, 1],
+    ['quickSpeed', 'Quick speed', 1, 25, 0.25],
+    ['quickDamage', 'Quick damage', 0, 60, 1],
+    ['contactInterval', 'Contact gap (s)', 0.1, 3, 0.05],
+    ['contactCrowdBonus', 'Crowd bonus', 0, 1, 0.05],
+    ['contactCrowdMax', 'Crowd limit ×', 1, 10, 0.25],
+    ['hostSpacing', 'Spacing', 0.8, 4, 0.1],
+  ]),
+  ...folder('Host Spawning', [
+    ['hordeStartDelay', 'Quiet start (s)', 0, 60, 1],
+    ['hostSpawnMult', 'Spawn rate ×', 0, 10, 0.1],
+    ['hostCapMult', 'Max alive ×', 0, 10, 0.1],
+    ['hostWaveMult', 'Wave size ×', 0, 10, 0.1],
+    ['hostClusterMin', 'Group, smallest', 1, 30, 1],
+    ['hostClusterMax', 'Group, largest', 1, 30, 1],
+    ['hostSpawnMin', 'Nearest spawn', 20, 150, 1],
+    ['hostSpawnMax', 'Farthest spawn', 20, 150, 1],
+    ['hostRecycleDistance', 'Recycle distance', 80, 300, 5],
+    ['quickShare', 'Quick groups, max level', 0, 1, 0.01],
+    ['toughShare', 'Tough groups, max level', 0, 1, 0.01],
+    ['wheelShare', 'Wheel share', 0, 1, 0.01],
+    ['wheelCap', 'Max wheels', 0, 60, 1],
+  ]),
   ...folder('Run', [['playerMaxHp', 'Player max HP', 1, 500, 5]]),
   ...folder('XP & Levels', [
     ['maxLevel', 'Max level', 2, 30, 1],
-    ['xpBase', 'Kills for level 2', 1, 100, 1],
-    ['xpStep', 'Extra kills / level', 0, 30, 1],
+    ['xpBase', 'XP for level 2', 1, 100, 1],
+    ['xpStep', 'Extra XP / level', 0, 30, 0.5],
     ['levelUpHeal', 'Level-up heal', 0, 100, 1],
+    ['killHeal', 'HP per kill', 0, 5, 0.05],
+  ]),
+  ...folder('XP Shards', [
+    ['hostXp', 'Host value', 0, 50, 1],
+    ['quickXp', 'Quick value', 0, 50, 1],
+    ['toughXp', 'Tough value', 0, 100, 1],
+    ['wheelXp', 'Wheel value', 0, 200, 1],
+    ['shardPickupRadius', 'Pickup range', 1, 60, 0.5],
+    ['shardPullSpeed', 'Pull speed', 25, 120, 1],
+    ['shardMergeAt', 'Merge above', 20, 600, 10],
   ]),
   ...folder('Weapons', [
     ['pistolDamage', 'Pistol damage', 1, 60, 0.5],
@@ -188,13 +276,19 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['upArmorMax', 'Armor picks', 0, 5, 1],
     ['upSpeed', 'Move speed +', 0, 0.2, 0.01],
     ['upSpeedMax', 'Move speed picks', 0, 10, 1],
-    ['upLeech', 'HP per kill +', 0, 5, 0.1],
+    ['upLeech', 'HP per kill +', 0, 5, 0.05],
     ['upLeechMax', 'HP per kill picks', 0, 10, 1],
     ['upDashMax', 'Extra dash picks', 0, 4, 1],
+    ['upPickup', 'Pickup range +', 0, 3, 0.05],
+    ['upPickupMax', 'Pickup range picks', 0, 10, 1],
   ]),
   ...folder('Enemy Scaling', [
     ['enemyHpMultMax', 'Health × at max', 1, 6, 0.01],
     ['enemyDamageMultMax', 'Damage × at max', 1, 6, 0.01],
+    ['ramSlotsMin', 'Rams at once, level 1', 1, 20, 1],
+    ['ramSlotsMax', 'Rams at once, max', 1, 20, 1],
+    ['ramIntervalMin', 'Ram gap (s), level 1', 0, 5, 0.05],
+    ['ramIntervalMax', 'Ram gap (s), max', 0, 5, 0.05],
     ['spawnRateMin', 'Spawns/s at level 1', 0, 10, 0.1],
     ['spawnRateMax', 'Spawns/s at max', 0, 10, 0.1],
     ['aliveCapMin', 'Max alive at level 1', 1, 300, 1],
@@ -204,9 +298,10 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['enemyLeashDistance', 'Leash distance', 85, 400, 5],
   ]),
   ...folder('Obelisk Holdout', [
-    ['captureDuration', 'Capture (s)', 1, 180, 1],
-    ['captureDecayMultiplier', 'Decay ×', 0, 4, 0.05],
-    ['captureRingRadius', 'Ring radius', 4, 30, 0.5],
+    ['captureKillsMin', 'Kills, level 1', 1, 200, 1],
+    ['captureKillsMax', 'Kills, max', 1, 300, 1],
+    ['captureIdleSec', 'No kills (s)', 5, 600, 5],
+    ['captureRing', 'Ring radius', 4, 50, 0.5],
     ['altarInteractRadius', 'Altar [E] radius', 2.5, 12, 0.25],
     ['holdoutWaveMin', 'Opening wave, level 1', 0, 80, 1],
     ['holdoutWaveMax', 'Opening wave, max', 0, 80, 1],
@@ -214,9 +309,10 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['holdoutCapMult', 'Max alive ×', 0.5, 4, 0.05],
   ]),
   ...folder('POI Crates', [
-    ['poiRingRadius', 'Ring radius', 4, 20, 0.5],
-    ['poiCaptureDuration', 'Capture (s)', 1, 90, 1],
-    ['poiDecayMultiplier', 'Decay ×', 0, 4, 0.05],
+    ['poiRing', 'Ring radius', 4, 40, 0.5],
+    ['poiKillsMin', 'Kills, level 1', 1, 60, 1],
+    ['poiKillsMax', 'Kills, max', 1, 100, 1],
+    ['poiIdleSec', 'No kills (s)', 5, 300, 5],
     ['poiWaveMin', 'Wave, level 1', 0, 60, 1],
     ['poiWaveMax', 'Wave, max', 0, 60, 1],
     ['poiHeal', 'Heal', 0, 100, 1],

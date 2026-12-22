@@ -34,7 +34,7 @@ interface Site {
 export class PoiCaptureSystem {
   /** The crate in reach, if it holds a gun. */
   public nearCrate: Site | null = null;
-  /** The ring the player is standing in or that is draining, for the HUD bar. */
+  /** The ring the player is standing in, or has started and is still close to, for the HUD bar. */
   public activeSite: Site | null = null;
   public inRing = false;
   public onWave?: (count: number) => void;
@@ -132,7 +132,9 @@ export class PoiCaptureSystem {
       site.name = entry.name;
       const c = entry.poi.center;
       const spot = this.findSpot(c.x, c.z, entry.search, sampler, params, collisions, poiGroups);
-      site.crate.place(spot.x, spot.y, spot.z, Math.atan2(c.x - spot.x, c.z - spot.z) + Math.PI);
+      site.crate.place(spot.x, spot.y, spot.z, Math.atan2(c.x - spot.x, c.z - spot.z) + Math.PI, this.cfg.poiRing, (x, z) =>
+        Math.max(sampler.groundHeight(x, z, params), params.waterLevel)
+      );
       collisions.addCircle(spot.x, spot.z, PoiCrate.COLLIDER_RADIUS, spot.y + PoiCrate.COLLIDER_HEIGHT);
     });
   }
@@ -142,7 +144,7 @@ export class PoiCaptureSystem {
     cx: number, cz: number, maxR: number, sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld,
     poiGroups: THREE.Object3D[]
   ): { x: number; y: number; z: number } {
-    const heightAt = (x: number, z: number): number => sampler.sample(x, z, params).height;
+    const heightAt = (x: number, z: number): number => sampler.groundHeight(x, z, params);
     // Not everything solid has a collider (the airship's hull, for one), so look down through the real meshes too
     const ray = new THREE.Raycaster();
     const down = new THREE.Vector3(0, -1, 0);
@@ -214,6 +216,18 @@ export class PoiCaptureSystem {
     this.onCaptured?.(site.drop);
   }
 
+  /** An enemy that dies inside a ring charges its crate. The next `update` opens it. */
+  public addKill(x: number, z: number): void {
+    const { run, cfg } = this;
+    if (run.phase === 'holdout') return;
+    for (const s of this.sites) {
+      if (s.drop || Math.hypot(s.crate.position.x - x, s.crate.position.z - z) > cfg.poiRing) continue;
+      s.progress = Math.min(1, s.progress + 1 / scaleByLevel(cfg, run.level, cfg.poiKillsMin, cfg.poiKillsMax));
+      s.crate.flashRing();
+      return;
+    }
+  }
+
   public update(dt: number, elapsed: number, p: THREE.Vector3): void {
     const { cfg, run } = this;
     const outdoors = run.isLive && run.phase !== 'reliquary';
@@ -225,16 +239,15 @@ export class PoiCaptureSystem {
     for (const s of this.sites) {
       if (!s.active) continue;
       const d = Math.hypot(s.crate.position.x - p.x, s.crate.position.z - p.z);
-      const inside = outdoors && d <= cfg.poiRingRadius;
+      const inside = outdoors && d <= cfg.poiRing;
       // The Obelisk holdout is its own fight; no ring nearby should distract from it
       if (!s.drop && outdoors && run.phase !== 'holdout') {
         if (inside && !s.waveSent) {
           s.waveSent = true;
           this.onWave?.(Math.round(scaleByLevel(cfg, run.level, cfg.poiWaveMin, cfg.poiWaveMax)));
         }
-        const rate = inside ? 1 : -cfg.poiDecayMultiplier;
-        s.progress = Math.max(0, Math.min(1, s.progress + (dt * rate) / cfg.poiCaptureDuration));
-        if (inside || (s.progress > 0 && d < cfg.poiRingRadius * 3)) {
+        if (inside) s.progress = Math.min(1, s.progress + dt / cfg.poiIdleSec);
+        if (inside || (s.progress > 0 && d < cfg.poiRing * 1.6)) {
           this.activeSite = s;
           this.inRing = inside;
         }
@@ -247,7 +260,7 @@ export class PoiCaptureSystem {
         nearD = d;
         this.nearCrate = s;
       }
-      s.crate.update(dt, elapsed, cfg.poiRingRadius, s.progress, inside);
+      s.crate.update(dt, elapsed, cfg.poiRing, s.progress, inside);
     }
     this.updateDisplays(elapsed, p);
   }

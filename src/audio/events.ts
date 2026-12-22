@@ -65,7 +65,33 @@ export interface AudioEventMap {
   'enemy:alarm_spread': { position: Vec3Like; waveRadius: number; alarmedCount: number };
   /** Fired when the stare timer finishes and the horde begins hunting at once. */
   'enemy:hunt_start': { position: Vec3Like; count: number };
-  /** Fired when the player takes damage from an enemy ram. */
+  /** Fired when a wheel starts winding up a ram, and when it lunges. */
+  'enemy:windup': { position: Vec3Like };
+  'enemy:lunge': { position: Vec3Like };
+  /** Fired when a shot hurts an enemy without killing it. */
+  'enemy:hit': { position: Vec3Like };
+  /** Fired when a robed enemy, or a wheel, dies. */
+  'enemy:kill': { position: Vec3Like };
+  'enemy:kill_wheel': { position: Vec3Like };
+  /** Fired now and then from a Host near the player. */
+  'enemy:moan': { position: Vec3Like };
+  /** Fired when a shard reaches the player. `pitch` rises during a run of pickups. */
+  'xp:pickup': { value: number; pitch: number };
+  'player:levelup': { level: number };
+  /** Fired when the player takes a gun from a crate. */
+  'player:swap': { weapon: string };
+  /** Moments of a run. See runSounds.ts. */
+  'portal:cross': object;
+  'poi:captured': object;
+  'altar:start': object;
+  'altar:lightning': object;
+  'relic:pickup': object;
+  'breach:open': { position: Vec3Like };
+  'run:victory': object;
+  /** Fired on any menu button, and when an upgrade is picked. */
+  'ui:click': object;
+  'ui:pick': object;
+  /** Fired when the player takes damage from an enemy. */
   'player:damage': { amount: number; health: number; maxHealth: number; position: Vec3Like };
   /** Fired when the player dies. */
   'player:death': { position: Vec3Like };

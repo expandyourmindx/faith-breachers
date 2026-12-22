@@ -2,7 +2,7 @@ import { GameplayConfig, NumericKey } from './gameConfig';
 
 export type UpgradeId =
   | 'damage' | 'fireRate' | 'crit' | 'reload' | 'magazine' | 'pierce'
-  | 'maxHp' | 'armor' | 'speed' | 'leech' | 'dash';
+  | 'maxHp' | 'armor' | 'speed' | 'leech' | 'dash' | 'pickup';
 
 export interface UpgradeDef {
   id: UpgradeId;
@@ -24,8 +24,9 @@ export const UPGRADES: readonly UpgradeDef[] = [
   { id: 'maxHp', name: 'Tempered Flesh', kind: 'survival', maxKey: 'upMaxHpMax', describe: (c) => `+${c.upMaxHp} max HP, healed at once` },
   { id: 'armor', name: 'Reliquary Plate', kind: 'survival', maxKey: 'upArmorMax', describe: (c) => `Take ${pct(c.upArmor)} less damage from enemies` },
   { id: 'speed', name: 'Pilgrim’s Stride', kind: 'survival', maxKey: 'upSpeedMax', describe: (c) => `+${pct(c.upSpeed)} move speed` },
-  { id: 'leech', name: 'Blood Tithe', kind: 'survival', maxKey: 'upLeechMax', describe: (c) => `Heal ${Number((c.upLeech * 5).toFixed(1))} HP every 5 kills` },
+  { id: 'leech', name: 'Blood Tithe', kind: 'survival', maxKey: 'upLeechMax', describe: (c) => `+${Number((c.upLeech * 5).toFixed(1))} HP healed every 5 kills` },
   { id: 'dash', name: 'Second Wind', kind: 'survival', maxKey: 'upDashMax', describe: () => '+1 dash charge' },
+  { id: 'pickup', name: 'Gathering Hand', kind: 'survival', maxKey: 'upPickupMax', describe: (c) => `+${pct(c.upPickup)} shard pickup range` },
 ];
 
 export type UpgradeStacks = Record<UpgradeId, number>;

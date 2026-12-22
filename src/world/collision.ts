@@ -28,6 +28,10 @@ export interface ColliderRayHit {
 
 export type Collider = CircleCollider | OrientedBoxCollider;
 
+const CELL_SIZE = 8;
+const CELL_STRIDE = 4096;
+const CELL_MARGIN = 1.5;
+
 /**
  * Lightweight, smooth-sliding collision solver for terrain props, trees,
  * megalithic rock spikes, the Obelisk bastion, Mega Statues, ruins, and bridges.
@@ -37,9 +41,13 @@ export type Collider = CircleCollider | OrientedBoxCollider;
  */
 export class CollisionWorld {
   private colliders: Collider[] = [];
+  /** Colliders by map cell, for the crowd. Rebuilt on first use after any change. */
+  private readonly cells = new Map<number, Collider[]>();
+  private cellCount = -1;
 
   public clear(): void {
     this.colliders.length = 0;
+    this.cellCount = -1;
   }
 
   public addCircle(x: number, z: number, radius: number, topY: number): void {
@@ -62,6 +70,82 @@ export class CollisionWorld {
 
   public get count(): number {
     return this.colliders.length;
+  }
+
+  private buildCells(): void {
+    this.cells.clear();
+    this.cellCount = this.colliders.length;
+    for (const c of this.colliders) {
+      const cx = c.kind === 'circle' ? c.x : c.cx;
+      const cz = c.kind === 'circle' ? c.z : c.cz;
+      const reach = (c.kind === 'circle' ? c.radius : Math.hypot(c.halfW, c.halfD)) + CELL_MARGIN;
+      for (let gx = Math.floor((cx - reach) / CELL_SIZE); gx <= Math.floor((cx + reach) / CELL_SIZE); gx++) {
+        for (let gz = Math.floor((cz - reach) / CELL_SIZE); gz <= Math.floor((cz + reach) / CELL_SIZE); gz++) {
+          const key = gx * CELL_STRIDE + gz;
+          const list = this.cells.get(key);
+          if (list) list.push(c);
+          else this.cells.set(key, [c]);
+        }
+      }
+    }
+  }
+
+  /**
+   * Cheap ground-level version of `resolve` for crowds, for bodies up to `CELL_MARGIN` in radius.
+   * True if (x, z) touched something; `out` then holds the free position and the surface normal.
+   */
+  public pushOut(x: number, z: number, radius: number, y: number, out: { x: number; z: number; nx: number; nz: number }): boolean {
+    if (this.cellCount !== this.colliders.length) this.buildCells();
+    const list = this.cells.get(Math.floor(x / CELL_SIZE) * CELL_STRIDE + Math.floor(z / CELL_SIZE));
+    if (!list) return false;
+    let touched = false;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (y > c.topY) continue;
+      let nx: number;
+      let nz: number;
+      let push: number;
+      if (c.kind === 'circle') {
+        nx = x - c.x;
+        nz = z - c.z;
+        const d = Math.hypot(nx, nz) || 1e-4;
+        push = c.radius + radius - d;
+        if (push <= 0) continue;
+        nx /= d;
+        nz /= d;
+      } else {
+        const rx = x - c.cx;
+        const rz = z - c.cz;
+        const lx = rx * c.cosY - rz * c.sinY;
+        const lz = rx * c.sinY + rz * c.cosY;
+        let ox = lx - Math.max(-c.halfW, Math.min(c.halfW, lx));
+        let oz = lz - Math.max(-c.halfD, Math.min(c.halfD, lz));
+        const d = Math.hypot(ox, oz);
+        if (d >= radius) continue;
+        if (d > 1e-4) {
+          push = radius - d;
+          ox /= d;
+          oz /= d;
+        } else {
+          // Inside: out through the nearest side
+          const px = c.halfW - Math.abs(lx);
+          const pz = c.halfD - Math.abs(lz);
+          push = Math.min(px, pz) + radius;
+          ox = px < pz ? Math.sign(lx) || 1 : 0;
+          oz = px < pz ? 0 : Math.sign(lz) || 1;
+        }
+        nx = ox * c.cosY + oz * c.sinY;
+        nz = -ox * c.sinY + oz * c.cosY;
+      }
+      x += nx * push;
+      z += nz * push;
+      out.nx = nx;
+      out.nz = nz;
+      touched = true;
+    }
+    out.x = x;
+    out.z = z;
+    return touched;
   }
 
   /** True if no collider of any size comes within `radius` meters of (x, z). */

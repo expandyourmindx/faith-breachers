@@ -35,6 +35,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/game/upgrades.ts` | Upgrade list and draft rolls |
 | `src/game/waveDirector.ts` | `WaveDirector`: level to enemy health, damage, spawn rate and cap |
 | `src/game/poiCaptures.ts` | `PoiCaptureSystem`: POI rings, crates, floating guns |
+| `src/game/enemyTypes.ts` | Table of walking enemies (Host, Tough, Quick), and crowd contact damage |
 | `src/game/gasZone.ts` | `GasZone`: closing circle and gas damage (no rendering) |
 | `src/game/savedGameplay.json` | Saved tuning overrides, written by the Dev Mode panel |
 | `src/game/settings.ts` | `SettingsStore`: player settings, presets, persistence |
@@ -47,19 +48,27 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/ui/controls.ts` | First-person movement, look, pointer lock, shake |
 | `src/ui/atmosphereStudio.ts`, `soundPanel.ts` | F4 and F5 dev studios |
 | `src/world/reliquary.ts` | Start room and stencil portal |
+| `src/world/xpShards.ts` | XP shards: drop, float, merge, fly to the player |
 | `src/world/obeliskAltar.ts` | Altar, capture ring, lightning, relic visuals |
 | `src/world/poiCrate.ts` | Crate, ring and beacon visuals |
 | `src/world/exitBreach.ts` | Exit placement search, portal, cyan beacon |
 | `src/world/objectiveShaders.ts` | Shared ring and light-column shaders |
 | `src/world/chunkManager.ts`, `biomes.ts`, `obeliskPath.ts` | Terrain chunks, sampling, layout and the Obelisk |
+| `src/world/rockWalls.ts` | Rock walls: placement, distance, height, and ways around them |
+| `src/world/terrainConfig.ts` | Proportions of the ground, battlefields, walls and lanes |
 | `src/world/collision.ts` | Colliders, plus `isAreaClear(x, z, radius)` |
 | `src/world/atmosphere.ts`, `sharedFog.ts`, `valleyMist.ts`, `godRayPass.ts` | Sky, lights, shadows, fog, mist, god rays |
 | `src/world/gasBoundary.ts` | Gas visuals. Follows `GasZone.circle` and hugs the terrain |
-| `src/enemies/throneAngel.ts` | Instanced enemy horde, patrols, `startWave`, `shoot` |
+| `src/enemies/hostSystem.ts` | The horde: spawning, walking, contact, collapse. `HostSystem` |
+| `src/enemies/hostModel.ts` | The robed figure, built in code, and its sway/collapse shader |
+| `src/enemies/shotTargets.ts` | `shootThrough`: one bullet through any mix of enemy systems |
+| `src/enemies/throneAngel.ts` | Wheels: patrols, rams, `startWave` |
+| `src/enemies/ramFlare.ts` | The glow that warns of a ram |
 | `src/player/viewmodel.ts`, `ballistics.ts`, `rigStudio.ts` | Arms and weapons, hitscan, F3 rig studio |
-| `src/audio/engine.ts`, `events.ts` | Buses, user volumes, `audioBus` events |
+| `src/audio/engine.ts`, `events.ts`, `config.ts` | Buses, user volumes, `audioBus` events, volume and voices per event |
+| `src/audio/runSounds.ts` | Turns run events and menu clicks into sound events |
 
-The rule of thumb for `src/game/`: `loadout`, `upgrades`, `weapons`, `waveDirector` and `gasZone` never import Three.js, so `scripts/simulateBalance.ts` runs the real code.
+The rule of thumb for `src/game/`: `loadout`, `upgrades`, `weapons`, `waveDirector`, `enemyTypes` and `gasZone` never import Three.js, so `scripts/simulateBalance.ts` runs the real code.
 
 ## Run state machine
 
@@ -95,18 +104,35 @@ Change phase only through `run.transition(to)`; invalid edges are ignored with a
 ### Hooks for the next pass (not implemented yet)
 
 - **Adaptive music:** subscribe to `phase:change`, and read `director.pushing` for combat intensity.
-- **Sounds:** crate opening, level-up, weapon swap and an MP-18 gunshot have none of their own yet.
+- **Placeholder sounds:** every `placeholder_*.wav` comes from `scripts/makePlaceholderSounds.py`, and the ram sounds from `scripts/makeRamSounds.py`. See "Sound" below.
+
+## Core loop rework (in progress)
+
+Five phases; stop after each for the user to test. **1 Host and 2 XP shards: built.** 3 Wheel as a rare tier 2. 4 The clock: scale with time, not level, from an editable table. 5 POI check.
+
+- Goal: get strong faster than the world does. Early scared, middle holding your own, late ridiculous.
+- No glows, sparkles or bloom on anything new. 60 FPS on integrated graphics with hundreds of enemies.
+- Co-op comes later: new code takes a list of players, never one hardcoded player.
+- Until Phase 4, Host spawning borrows `WaveDirector` through `hostSpawnMult`, `hostCapMult` and `hostWaveMult`.
 
 ## Progression and balance
 
 - **Guns:** one at a time. Semi-automatic fires once per click, automatic while held. An empty magazine reloads by itself.
-- **XP:** 1 per kill. Level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build, so do not add XP bonuses.
+- **XP:** only from shards. A kill gives none; the enemy drops one where it died, worth its `*Xp` value. Shards never expire, and above `shardMergeAt` the farthest merge without losing value. Level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build, so do not add XP bonuses.
 - **Draft:** three upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap.
-- **Enemies:** health, damage, spawn rate and cap rise linearly from level 1 to `maxLevel`. Pushes alternate with breathers, except in the holdout. Patrols do not count towards the cap, and only those the alarm reaches join the hunt.
+- **Hosts:** walk straight at the nearest player and hurt by touch, every `contactInterval`, harder the more of them touch. Host health stays fixed so either starting gun kills in one hit; only their damage, spawn rate and cap rise with level. Contact gives no i-frames. Any left behind return ahead of the player.
+- **Wheels:** rare (`wheelShare`, `wheelCap`). Health and damage rise with level. Patrols are off by default (`exploreEnemyPatrols`).
+- **Pushes** alternate with breathers, except in the holdout and inside a POI ring.
+- **Rams:** a wheel winds up (`windupTime`), locks its aim for the last `ramLock` seconds with a white flash, lunges in a straight line, then sits stunned. Only `ramSlots` may ram at once; the others circle at `standoff`. It aims along the player's path, curves included, so changing course after the flash is the only dodge. Those values are in the F1 enemy panel (`savedEnemy.json`).
+- **Captures:** at a POI, enemies that die inside the ring fill the bar. At the Obelisk, kills made while the player stands in the ring do. Time adds a trickle, and it never drains. No objective should make the player stand still.
 - **Crates:** every POI except the Mega Statues. Rarity is rolled first, then a weapon allowed at that rarity.
 - **Gas:** waits, closes on the Obelisk, holds, then closes on the exit. It ignores armor and blocks on-kill healing. Enemies ignore it.
 
-Targets for `npm run sim`, as end-of-run kill speed relative to a fresh level 1 player: random picks about 1.0x, all damage about 1.5x, and the luckiest run (all damage plus a Relic MP-18) under 2x.
+`npm run sim` compares builds: random picks should mostly keep up ("time swarmed" under about 10%), and no upgrades should be overrun. Its DPS column says little about Hosts, which die in one hit. New targets come with the clock.
+
+### Adding a walking enemy
+
+Add a row to `HOST_TYPES` and its health, speed and damage keys with sliders in `gameConfig.ts`, then a share in `HostSystem.rollGroup`. An enemy that behaves differently gets its own system implementing `ShotTargets`, listed in `shotTargets` in `main.ts`.
 
 ### Adding a weapon
 
@@ -115,6 +141,27 @@ Targets for `npm run sim`, as end-of-run kill speed relative to a fresh level 1 
 3. Add a profile to `src/player/savedRig.json`. `modelYaw` turns the barrel to face -Z.
 4. Equip it from a crate, pose it in Rig Studio (`F3`), and save.
 5. Check its licence. Both current gun models are CC-BY-4.0 and need a credit in the game: Mannlicher by DoubleyouW, MP-18 by Szymon Kardaczynski.
+
+## Sound
+
+- An event such as `enemy:kill` plays a random file from `public/audio/enemy_kill/`. Files are picked up on page load, no code needed.
+- **To replace a placeholder:** drop your files in the folder and delete its `placeholder_*.wav`. The script skips folders that hold other files.
+- A gun with a folder `player_fire_<weapon id>` uses it; the rest share `player_fire`.
+- `player:reload_end` and `player:slam` are second sounds of `player:reload` and `player:land`.
+- Volumes: defaults in `config.ts`, tuned values in `savedAudio.json` through the F5 panel. The saved master volume is 0.02.
+- Left silent on purpose: `player:shot`, `player:sprint_stop`, `shot:*`, `world:*`.
+- Sounds only load from the dev server. A production build strips WAVs and has no manifest, so it is silent.
+
+## Terrain and movement
+
+- **Shape:** calm, wide ground with a few huge rock walls. The walls carry the drama, so do not add bumps underfoot. Trenches and craters only appear where the trench biome dominates.
+- **Walls:** separate ellipses, at least `wallGap` apart, so there are no dead ends. `buildKeepOpen()` in `biomes.ts` keeps the road, spur trails, railway, POIs, spawn, Obelisk and the view to it clear. A new POI or road must be added there.
+- **Coverage:** lanes win over coverage. About 15% of the map fits, plus the rim. `wallCoverage` is an upper limit.
+- **Tuning:** F1 World panel for coverage, height and hills, F1 movement panel for air control and slope limits, `terrainConfig.ts` for the rest.
+- **Height:** use `sampler.groundHeight()` for anything that stands on, hits or moves over the ground. It reads the drawn mesh. `sample()` is the generator: slower, and up to several meters off at sharp edges.
+- **Placement:** check `sample().wallDistance` (or `sampler.walls.distance()`) before placing anything. It is negative inside rock.
+- **Player:** feet stick to downhills, air speed is kept, and `slideAlongWalls()` turns a step into steep ground into a glide. Every slope meant to be walked must stay under `maxSlopeAngleDeg`.
+- **Enemies:** when a wall blocks the line to the player, each one picks the shorter way and keeps it (`wall`, `wallSide`). After rubbing against rock it backs off to open ground.
 
 ## Player Mode and Dev Mode
 
@@ -127,11 +174,11 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 | `Esc` | Pause and settings | Both |
 | Backquote | Run Tuning panel | Dev |
 | `F1`-`F5` | World panel, HUD, rig, atmosphere, sound | Dev |
-| `1` / `2` | Spawn 5 / 20 enemies | Dev |
+| `1` / `2` | Spawn 5 wheels / 100 mixed Hosts | Dev |
 | `3` / `4` / `5` | Kill all / full HP / god mode | Dev |
 | `K` | Restart the run | Dev |
 
-Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip a gas stage. `window.__FAITH_RUN__` exposes the `RunState` in the console.
+Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip a gas stage, pull in every shard, spawn a crowd of any Host type. `window.__FAITH_RUN__` exposes the `RunState` in the console.
 
 ## Settings (`localStorage`: `fb-settings-v1`)
 
@@ -155,9 +202,13 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `altarInteractRadius` | 5 | `[E]` range at the altar |
-| `captureDuration` | 50 | Seconds in the ring for 0 to 100% |
-| `captureDecayMultiplier` | 0.5 | Decay speed outside the ring, relative to charging |
-| `captureRingRadius` | 13 | Ring size |
+| `host*`, `tough*`, `quick*` | | Health, speed (m/s) and damage per type; Host groups, spawn ring, spacing |
+| `contact*` | | Contact damage: gap between hits, crowd bonus and limit |
+| `quickShare`, `toughShare`, `wheelShare`, `wheelCap` | | What the horde is made of |
+| `hordeStartDelay` | 6 | Quiet seconds after leaving the reliquary |
+| `captureKillsMin` / `captureKillsMax` | 60 / 130 | Kills in the ring to capture, level 1 to max level |
+| `captureIdleSec` | 180 | Seconds to capture without any kills |
+| `captureRing` | 35 | Ring size |
 | `relicPickupDelay` | 1.25 | Seconds before the relic can be taken |
 | `relicPickupRadius` / `relicInteractRadius` | 3.2 / 6 | Walk-over / `[E]` range |
 | `exitBreachMinDist` / `exitBreachMaxDist` | 120 / 200 | Exit distance from the Obelisk |
@@ -166,15 +217,19 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `extractionChannelDuration` | 3.0 | Seconds to extract |
 | `extractionDecayMultiplier` | 2.0 | Decay speed after leaving the zone |
 | `playerMaxHp` | 100 | Starting HP |
-| `exploreEnemyPatrols` | true | Seed patrols at run start |
+| `exploreEnemyPatrols` | false | Seed wheel patrols at run start |
 | `starterWeaponId` | `mannlicher_m1896` | Weapon at run start (no slider) |
-| `maxLevel`, `xpBase`, `xpStep`, `levelUpHeal` | 12, 10, 4, 10 | Level curve |
+| `maxLevel`, `xpBase`, `xpStep`, `levelUpHeal` | 25, 5, 6, 5 | Level curve, in XP |
+| `hostXp`, `quickXp`, `toughXp`, `wheelXp` | 1, 1, 6, 20 | Shard value |
+| `shardPickupRadius`, `shardPullSpeed`, `shardMergeAt` | 4.5, 42, 350 | Shard pickup. Pull speed must stay above the player's top speed |
+| `killHealOn`, `killHeal` | true, 0.1 | HP per kill for everyone. Blood Tithe adds to it |
 | `pistol*`, `smg*` | | Damage, shots/s, magazine, reload, recoil per gun |
 | `up<Name>`, `up<Name>Max` | | Bonus per pick, and how often it can be picked |
-| `enemy*MultMax`, `spawnRate*`, `aliveCap*` | | Enemy scaling, level 1 (`Min`) to max level (`Max`) |
+| `enemy*MultMax`, `spawnRate*`, `aliveCap*` | | Enemy scaling before the `host*Mult` factors, level 1 (`Min`) to max level (`Max`) |
 | `pushDuration` / `breatherDuration` | 25 / 10 | Wave rhythm in seconds |
 | `enemyLeashDistance` | 130 | Hunters further away rejoin near the player |
 | `holdoutWave*`, `holdoutSpawnMult`, `holdoutCapMult` | | Holdout pressure on top of the level scaling |
+| `ramSlots*`, `ramInterval*` | | Rams at once, and seconds between them |
 | `poi*`, `crate*`, `rarityWeight*`, `*DamageBonus` | | POI rings, crate odds, rarity bonuses |
 | `gas*` | | Gas timings, radii and damage |
 
@@ -182,6 +237,10 @@ Other tuning has its own `saved*.json` beside its system. The matching `localSto
 
 ## Gotchas
 
+- **Shards** are drawn twice: once normally, and once faintly where something stands in front. Keep their colors under the bloom threshold (0.82).
+- **Hosts** are one draw call that is never hidden: with nobody alive it still draws one zero-size instance, so its shader stays warm. They are kept sorted nearest first, which saves a lot of overdraw up close.
+- **Host collision** uses `CollisionWorld.pushOut`, a grid over the same colliders. A Host stuck far from the player drifts through props for two seconds on purpose.
+- **Capture rings** are draped over the terrain when placed (`drapeRing`), at the configured radius. Changing a ring radius needs a world rebuild to fit the ground again.
 - **Reliquary portal:** while `reliquary.inReliquary`, `syncWorldStencils()` patches every outdoor material to draw only where stencil equals 1. `exitReliquary()` restores them. A material cloned from a patched one inherits that state, which once made the Obelisk invisible after the crossing. `syncWorldStencils()` now detects this, so always go through it.
 - **Shader warm-up:** `renderWarmUpFrame()` in `main.ts` draws everything once when the player enters. New meshes must already be in the scene (use `visible = false`), and passes that are skipped indoors must be forced there.
 - **Compile target:** Three.js keys programs by render target output, so compile against `worldRT`, never the default framebuffer.
