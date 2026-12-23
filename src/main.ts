@@ -25,7 +25,7 @@ import { BiomeId, GAS_START_RADIUS, WorldParams } from './world/types';
 import { DEFAULT_PLAYER_STATS, ExplorerControls } from './ui/controls';
 import { RenderOptSettings, WorldHud } from './ui/hud';
 import { RigStudio } from './player/rigStudio';
-import { ViewmodelSystem } from './player/viewmodel';
+import { EQUIP_SEC, MELEE_SEC, ViewmodelSystem } from './player/viewmodel';
 import { BallisticsSystem, projectMuzzleToWorld } from './player/ballistics';
 import { HostSystem } from './enemies/hostSystem';
 import { shootThrough, ShotTargets } from './enemies/shotTargets';
@@ -712,7 +712,13 @@ const atmosphereStudio = new AtmosphereStudio(
 );
 applyAtmosphereConfig(atmosphereStudio.getConfig(params.atmosphere), true);
 
-const rigStudio = new RigStudio(viewmodel, renderer.domElement, window.innerWidth / window.innerHeight, (active) => {
+const rigStudio = new RigStudio(viewmodel, renderer.domElement, window.innerWidth / window.innerHeight, (weaponId, clip) => {
+  const def = WEAPONS.find((w) => w.id === weaponId);
+  if (clip === 'melee') return { seconds: MELEE_SEC, kick: 1 };
+  if (clip === 'equip') return { seconds: EQUIP_SEC, kick: 1 };
+  if (!def) return { seconds: clip === 'reload' ? 1.5 : 0.22, kick: 1 };
+  return { seconds: clip === 'reload' ? gameplay[def.reloadKey] : 1 / gameplay[def.fireRateKey], kick: gameplay[def.recoilKey] };
+}, (active) => {
   const hudEl = document.getElementById('hud');
   if (hudEl) hudEl.classList.toggle('dev-hidden', active);
   if (!active) syncHeldWeapon();
@@ -826,6 +832,11 @@ function updateWeapon(dt: number): void {
   if (loadout.isEmpty) reload();
 }
 
+const DEG = Math.PI / 180;
+const GOLDEN_ANGLE = 2.39996;
+const pelletDirTmp = new THREE.Vector3();
+const camAxisTmp = new THREE.Vector3();
+
 function fireShot(tearsThrough: boolean): void {
   const recoil = gameplay[loadout.weapon.def.recoilKey];
   controls.cancelSprint();
@@ -833,30 +844,37 @@ function fireShot(tearsThrough: boolean): void {
   controls.kickCamera(0.022 * recoil, 0.008 * recoil);
   camera.getWorldDirection(shotDirTmp);
   projectMuzzleToWorld(viewmodel.muzzleAnchor, viewmodel.camera, camera, muzzleWorldTmp);
-  const shotHit = ballistics.fireAndPlay(
-    viewmodel.activeWeaponId,
-    muzzleWorldTmp,
-    camera.position,
-    shotDirTmp,
-    chunkManager.collisions,
-    sampler,
-    params
-  );
+  const { scatter, piercingWidthKey } = loadout.weapon.def;
+  const { pellets, damage } = loadout.stats;
+  const range = scatter ? gameplay[scatter.rangeKey] : 300;
+  const side = scatter ? Math.tan(gameplay[scatter.sideKey] * DEG) : 0;
+  const up = scatter ? Math.tan(gameplay[scatter.upKey] * DEG) : 0;
+  const width = (piercingWidthKey ? gameplay[piercingWidthKey] : 0) + (tearsThrough ? gameplay.lastRitesWidth : 0);
+  const through = tearsThrough || piercingWidthKey !== undefined;
   // Enemies are dormant until the crossing: shots inside the reliquary must not wake or hit them
-  if (reliquary.inReliquary) return;
-  throneAngels.notifyPlayerShot(camera.position);
-  if (tearsThrough) audioBus.emit('power:last_rites', { position: camera.position });
-  const kills = shootThrough(
-    shotTargets,
-    camera.position,
-    shotDirTmp,
-    shotHit.hit ? shotHit.distance : 300,
-    loadout.stats.damage,
-    tearsThrough,
-    tearsThrough ? gameplay.lastRitesWidth : 0,
-    sampler,
-    params
-  );
+  const live = !reliquary.inReliquary;
+  if (live) throneAngels.notifyPlayerShot(camera.position);
+  if (live && tearsThrough) audioBus.emit('power:last_rites', { position: camera.position });
+  const turn = Math.random() * Math.PI * 2;
+  let kills = 0;
+  for (let i = 0; i < pellets; i++) {
+    // Evenly over the whole oval, so there are no lucky holes in it
+    const r = Math.sqrt(i / pellets);
+    const a = turn + i * GOLDEN_ANGLE;
+    pelletDirTmp.copy(shotDirTmp)
+      .addScaledVector(camAxisTmp.setFromMatrixColumn(camera.matrixWorld, 0), Math.cos(a) * r * side)
+      .addScaledVector(camAxisTmp.setFromMatrixColumn(camera.matrixWorld, 1), Math.sin(a) * r * up)
+      .normalize();
+    const hit = ballistics.fireAndPlay(
+      viewmodel.activeWeaponId, muzzleWorldTmp, camera.position, pelletDirTmp, chunkManager.collisions, sampler, params,
+      scatter ? range : undefined, i > 0
+    );
+    if (!live) continue;
+    kills += shootThrough(
+      shotTargets, camera.position, pelletDirTmp, hit.hit ? hit.distance : range, damage, through, width, sampler, params
+    );
+  }
+  if (!live) return;
   creditKills(kills);
   if (loadout.shotKilled(kills)) {
     audioBus.emit('power:refill', {});
@@ -980,7 +998,7 @@ hosts.onKilled = (x, y, z, type) => {
 shards.radiusOf = () => loadout.pickupRadius;
 shards.onCollect = (_player, value, streak) => {
   // A run of pickups climbs one semitone at a time, up to an octave
-  if (loadout.powers.harvest) loadout.loadRound();
+  if (loadout.powers.harvest) loadout.loadShard();
   audioBus.emit('xp:pickup', { value, pitch: 2 ** (Math.min(streak - 1, 12) / 12) });
   timelineEditor.addXp(value);
   run.addXp(value, gameplay);
@@ -1214,6 +1232,11 @@ const devPanel = new DevPanel(gameplay, {
     }
     devPanel.setOpen(false);
   },
+  onGiveGun: (gun) => {
+    if (!run.isLive) return;
+    loadout.equip(gun);
+    syncHeldWeapon();
+  },
   onOpenCrate: () => {
     if (run.phase === 'reliquary') reliquary.exitReliquary();
     const spot = run.isLive ? poiCaptures.openNearest(camera.position) : null;
@@ -1322,7 +1345,7 @@ function openEvolutions(): void {
   if (!poiCaptures.canEvolve) return;
   const offer = POWERS.filter((p) => loadout.powers[p.id] && !loadout.evolved[p.id]).slice(0, 3);
   if (offer.length === 0) return;
-  const cards = offer.map((p): DraftCard => ({ name: `${p.name} +`, kind: 'power', effect: p.evolved(gameplay), note: 'Uses up this crate' }));
+  const cards = offer.map((p): DraftCard => ({ name: `${p.name} +`, kind: 'power', effect: p.evolved(gameplay, loadout.weapon.def), note: 'Uses up this crate' }));
   showDraft('Evolve a power', cards, (i) => {
     audioBus.emit('power:gain', { id: offer[i].id });
     loadout.evolve(offer[i].id);
@@ -1659,8 +1682,8 @@ function animate(now: number): void {
   // The first frame can be stamped earlier than the clock started; time must never run backwards
   const rawFrameMs = Math.max(0, now - lastTime);
   const frameDt = Math.min(0.1, rawFrameMs / 1000);
-  // Pause and end screens freeze the simulation; the main menu keeps its backdrop animating
-  const frozen = menu.screen === 'pause' || menu.screen === 'end' || draft.open;
+  // Pause and end screens and Rig Studio freeze the simulation; the main menu keeps its backdrop animating
+  const frozen = menu.screen === 'pause' || menu.screen === 'end' || draft.open || rigStudio.active;
   const dt = frozen ? 0 : frameDt;
   lastTime = now;
   elapsed += dt;
@@ -1725,7 +1748,7 @@ function animate(now: number): void {
   }
   const movementState = controls.getState();
   viewmodel.config.visible = rigStudio.active || (!params.flyMode && run.isLive);
-  viewmodel.update(dt, movementState, camera);
+  viewmodel.update(rigStudio.active ? frameDt : dt, movementState, camera);
 
   // Target a point on the beam ~45m above the Obelisk pyramidion tip (ground + 200m)
   const obGroundY = sampler.groundHeight(layout.obeliskPos.x, layout.obeliskPos.z, params);
@@ -1917,8 +1940,8 @@ function animate(now: number): void {
   playerHud.updateGas(gasZone, gameplay.gasWarnDistance, run.isLive && run.phase !== 'reliquary');
   playerHud.updateWeapon(loadout);
 
-  if (rigStudio.active) {
-    rigStudio.render(renderer, scene, camera);
+  if (rigStudio.drawsFrame) {
+    rigStudio.render(renderer);
   } else {
     pollGpuQueries();
 

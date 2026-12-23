@@ -68,7 +68,10 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/enemies/throneAngel.ts` | Wheels: patrols, rams, `startWave` |
 | `src/enemies/ramFlare.ts` | The glow that warns of a ram |
 | `src/player/powers.ts` | `PlayerPowers`: melee and what each power does. One per player |
-| `src/player/viewmodel.ts`, `ballistics.ts`, `rigStudio.ts` | Arms and weapons, hitscan, F3 rig studio |
+| `src/player/viewmodel.ts`, `ballistics.ts` | Arms, guns and their animations; hitscan |
+| `src/player/armRig.ts` | Arm bones, pose types, and `ArmSolver`, which bends an arm to reach a hand's place |
+| `src/player/clips.ts` | Gun animation clips: data, compiling, and sampling without allocations |
+| `src/player/rigStudio.ts`, `rigTimeline.ts` | F3 Rig Studio: posing the gun and hands, and the animation timeline |
 | `src/audio/engine.ts`, `events.ts`, `config.ts` | Buses, user volumes, `audioBus` events, volume and voices per event |
 | `src/audio/runSounds.ts` | Turns run events and menu clicks into sound events |
 
@@ -112,7 +115,7 @@ Change phase only through `run.transition(to)`; invalid edges are ignored with a
 
 ## Core loop rework (in progress)
 
-Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the clock and 5 POIs: built.** 3 Wheel: the planned rework is dropped because the user likes it as it is; the knockdown on death is built. 5 POIs: longer fights, and crates that evolve powers. Next: more guns.
+Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the clock and 5 POIs: built.** 3 Wheel: the planned rework is dropped because the user likes it as it is; the knockdown on death is built. 5 POIs: longer fights, and crates that evolve powers. More guns: the shotgun and rifle are built; an LMG and throwables are next.
 
 - Goal: get strong faster than the world does. Early scared, middle holding your own, late ridiculous.
 - No glows, sparkles or bloom on anything new. 60 FPS on integrated graphics with hundreds of enemies.
@@ -120,10 +123,19 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 
 ## Progression and balance
 
-- **Guns:** one at a time. Semi-automatic fires once per click, automatic while held. An empty magazine reloads by itself.
+- **Guns:** one at a time. Semi-automatic fires once per click, automatic while held. An empty magazine reloads by itself. Each gun should make a different way of playing work, not just be stronger:
+
+  | Gun | Role |
+  | --- | --- |
+  | Mannlicher | Steady all-rounder, never Common in a crate |
+  | MP-18 | Aim at whatever is closest and hold |
+  | Double Barrel | Wide, flat oval of pellets, two shells, short range. Poor against stragglers, best against a packed crowd |
+  | Vetterli | Slow, and every round goes through everyone in line. Rewards finding the line |
+
+- **Guns that kill many at once** need their own `shardsPerRoundKey` (Harvest) and `refillKillsKey` (Last Rites+), or they never have to reload.
 - **XP:** only from shards. A kill gives none; the enemy drops one where it died, worth its `*Xp` value. Shards never expire, and above `shardMergeAt` the farthest merge without losing value. Level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build, so do not add XP bonuses.
 - **Draft:** most levels offer three stat upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap. A run fills about half the list, so builds differ.
-- **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Six exist: Last Rites, Empty Hand, Battering Ram, Hammerfall, Harvest, Return to Sender.
+- **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Hammerfall's endless bounce is left in on purpose for now, for the user's friends to find; do not patch it until asked. Six exist: Last Rites, Empty Hand, Battering Ram, Hammerfall, Harvest, Return to Sender.
 - **Evolutions:** a crate that still holds the gun it opened with can evolve one owned power instead (`Q`). Each power evolves once, and that uses the crate up. This is what keeps POIs worth a detour after the first good gun. Check with `loadout.hasEvolved(id)`. One that is not plain to see in the world needs a sign on the HUD: gold ammo count for rounds that go through everyone, a jump and `power:refill` for anything given back.
 - **Clashes:** Harvest keeps the magazine full, Last Rites and Empty Hand want it empty. `clashes` in `POWERS` puts a warning on the card.
 - **Damage carries over:** what a kill does not use hits the next enemy in line, so damage is never wasted on Hosts.
@@ -152,9 +164,25 @@ Add it to `PowerId` and `POWERS` with the text for its evolution, its numbers an
 
 1. Put the GLB in `public/models/<id>.glb`.
 2. Add its stat keys and sliders to `gameConfig.ts`, and an entry to `WEAPONS`.
-3. Add a profile to `src/player/savedRig.json`. `modelYaw` turns the barrel to face -Z.
-4. Equip it from a crate, pose it in Rig Studio (`F3`), and save.
-5. Check its licence. Both current gun models are CC-BY-4.0 and need a credit in the game: Mannlicher by DoubleyouW, MP-18 by Szymon Kardaczynski.
+3. Pick it in Rig Studio (`F3`). It starts with the pose of the gun in hand; "Turn model 90°" if the barrel points the wrong way.
+4. Pose it and save. **How guns look and feel in the hand is the user's to decide:** build the tools, do not tune poses.
+   Optional in its profile in `savedRig.json`: `modelPitch`, `hide` (loose parts in the file), `bolt` (slides after each shot), `hinge` (swings open on reload).
+5. Optional in `WEAPONS`: `scatter` for pellets, `piercingWidthKey` for rounds that go through everyone.
+6. Check its licence (`asset.extras` in the GLB). The gun models are CC-BY-4.0 and still need a credit in the game: Mannlicher by DoubleyouW, MP-18 by Szymon Kardaczynski, Double Barrel by Ryan_Nein, Vetterli by Mateusz Woliński. `ww1_stielhandgranate_stick_grenade.glb` by Astrien is CC-BY-NC, so it cannot be in a game that makes money. It is not used or committed. **The arms (`fp_arms.glb`, by DJMaesen) are CC-BY-NC too** and must be replaced before the game makes money.
+
+### Rig Studio
+
+- A profile holds the gun's place (`gun`), both hands (`hands`) and finger bends (`bones`). A hand with `onGun` is stored in the gun's own units and follows it everywhere; a free hand is stored in the arms' space. Shoulders and elbows are never stored, only the elbow's swing.
+- The world is frozen while it is open. It draws its own frame, except in the game look (`L`).
+- It changes light values and reflections while it draws (`withStudioLight`) instead of adding lights.
+- Saving does not reload the page (`handleHotUpdate` in `vite.config.ts`).
+- **Clips:** `clips` in a profile replaces the built-in fire, reload, melee or equip move of that gun. Without one, the built-in move plays. A part (bolt, barrels, magazine, trigger) without keys keeps its built-in motion too.
+- Key times run from 0 to 1. Every clip ends at the resting pose, and `at: null` means that pose. Gun keys are offsets from it, so clips survive a new pose.
+- A reload clip lasts as long as the gun's reload, upgrades included. A fire clip is cut to the time between shots. Neither changes game rules: ammo and damage never read a clip.
+- While a clip is shown in the studio, `viewmodel.profile` is the pose at the playhead. Use `restProfile` for the saved gun.
+- A `held` magazine key makes it follow the left hand until the next key.
+- Sound markers emit `player:foley` with a sound from `ALL_FOLEY` (`public/audio/foley_*`). A reload clip with markers does not play the built-in reload sounds.
+- Next step, after the user has tried this: sliders per gun for kick, sway, bob and weight. The gun's recoil value still scales only the built-in fire move and the camera kick.
 
 ## Sound
 
@@ -193,7 +221,7 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 | `3` / `4` / `5` | Kill all / full HP / god mode | Dev |
 | `K` | Restart the run | Dev |
 
-Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip time, skip a gas stage, pull in every shard, kill the nearest wheel, switch each power and evolution on or off, spawn a crowd of any Host type. `window.__FAITH_RUN__` exposes the `RunState` in the console.
+Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip time, skip a gas stage, pull in every shard, kill the nearest wheel, switch each power and evolution on or off, hold any gun at any rarity, spawn a crowd of any Host type. `window.__FAITH_RUN__` exposes the `RunState` in the console.
 
 ## Settings (`localStorage`: `fb-settings-v1`)
 
@@ -243,7 +271,9 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `hostXp`, `quickXp`, `toughXp`, `wheelXp` | 1, 1, 6, 20 | Shard value |
 | `shardPickupRadius`, `shardPullSpeed`, `shardMergeAt` | 4.5, 42, 350 | Shard pickup. Pull speed must stay above the player's top speed |
 | `killHealOn`, `killHeal` | true, 0.1 | HP per kill for everyone. Blood Tithe adds to it |
-| `pistol*`, `smg*` | | Damage, shots/s, magazine, reload, recoil per gun |
+| `pistol*`, `smg*`, `shotgun*`, `rifle*` | | Damage (per pellet), shots/s, magazine, reload, recoil per gun |
+| `shotgunPellets`, `shotgunSpread*`, `shotgunRange`, `rifleWidth` | 12, 13° / 4°, 32, 0.25 | Pellets and their oval, how far they reach, how wide a rifle round hits |
+| `*ShardsPerRound`, `*RefillKills` | | What Harvest and Last Rites+ ask of the shotgun and rifle |
 | `up<Name>`, `up<Name>Max` | | Bonus per pick, and how often it can be picked |
 | `pushDuration` | 25 | Seconds per push. Breathers are in the timeline |
 | `enemyLeashDistance` | 130 | Hunters further away rejoin near the player |
@@ -276,4 +306,4 @@ Other tuning has its own `saved*.json` beside its system. The matching `localSto
 - **Dev key gate:** the `F1`-`F5` gate near the top of `main.ts` must be registered before any dev panel is constructed, or that panel's own listener runs first.
 - **Controls** start disabled; `controls.setEnabled(true)` runs when a run starts.
 - **Pointer lock:** Chrome refuses to re-lock for about a second after `Esc`, so use `lockPointer()`, which retries.
-- **Saving a dev panel** writes JSON into `src/`, which makes Vite reload the page and return to the menu.
+- **Saving a dev panel** writes JSON into `src/`, which makes Vite reload the page and return to the menu. Rig Studio is the exception.

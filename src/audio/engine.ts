@@ -424,6 +424,7 @@ export class GameAudioEngine {
   }
 
   private bindEvents(): void {
+    this.unsubs.push(audioBus.on('player:foley', (p) => this.playEvent(p.sound, p.position)));
     for (const ev of ALL_AUDIO_EVENTS) {
       const unsub = audioBus.on(ev, (payload) => {
         const p = payload as { position?: Vec3Like; origin?: Vec3Like; pitch?: number; weapon?: string; phase?: string; slam?: boolean; active?: boolean; inside?: boolean };

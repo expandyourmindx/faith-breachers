@@ -116,8 +116,20 @@ def sounds(v):
     return {
         # Weapons
         "player_fire_mp-18_submachine_gun": (0.95, 3, lambda: drive(mix((noise(0.2, 6500 * p, 250, 26, 0.0005, v), 1, 0), (tone(0.16, 190 * p, 55, 24, 0.0005), 0.9, 0), (noise(0.24, 1300, 90, 15, 0.001, v + 9), 0.5, 0)), 2.4)),
+        "player_fire_double_barrel_shotgun": (1.0, 3, lambda: drive(mix((noise(0.5, 4200 * p, 90, 10, 0.0005, v), 1, 0), (tone(0.4, 120 * p, 32, 10, 0.0005), 1, 0), (noise(0.6, 700, 60, 7, 0.001, v + 9), 0.7, 0.01)), 3)),
+        "player_fire_swiss_vetterli_m78_infantry_rifle": (1.0, 3, lambda: drive(mix((noise(0.3, 9000 * p, 200, 20, 0.0003, v), 1, 0), (tone(0.35, 170 * p, 42, 12, 0.0005), 1, 0), (noise(0.7, 1600, 90, 6, 0.001, v + 9), 0.55, 0.01), (noise(0.05, 4200, 700, 55, 0.0005, v + 3), 0.18, 0.32), (noise(0.05, 5200, 900, 55, 0.0005, v + 5), 0.18, 0.55)), 2.6)),
         "player_reload": (0.5, 2, lambda: mix((noise(0.05, 5200, 900, 60, 0.0005, v), 0.8, 0), (tone(0.09, 720 * p, 500, 45, partials=METAL), 0.6, 0), (noise(0.1, 1500, 250, 26, 0.004, v + 3), 0.6, 0.13))),
         "player_reload_end": (0.55, 2, lambda: mix((noise(0.05, 4200, 500, 55, 0.0005, v), 0.9, 0), (tone(0.08, 410 * p, 300, 42, partials=METAL), 0.8, 0.005), (noise(0.04, 6500, 1200, 75, 0.0005, v + 5), 0.8, 0.14), (tone(0.1, 930 * p, 760, 40, partials=METAL), 0.6, 0.14))),
+        # Handling a gun: the markers in its animations
+        "foley_mag_out": (0.5, 2, lambda: mix((noise(0.05, 5200, 900, 60, 0.0005, v), 0.8, 0), (noise(0.13, 1900 * p, 300, 20, 0.01, v + 3), 0.7, 0.04))),
+        "foley_mag_in": (0.6, 2, lambda: mix((noise(0.08, 2100 * p, 300, 30, 0.006, v), 0.5, 0), (noise(0.05, 4200, 500, 55, 0.0005, v + 2), 1, 0.07), (tone(0.08, 390 * p, 300, 42, partials=METAL), 0.8, 0.07))),
+        "foley_bolt_back": (0.55, 2, lambda: mix((noise(0.05, 5600, 900, 60, 0.0005, v), 0.8, 0), (noise(0.1, 3000 * p, 700, 22, 0.01, v + 2), 0.6, 0.03), (tone(0.08, 640 * p, 560, 44, partials=METAL), 0.6, 0.1))),
+        "foley_bolt_forward": (0.6, 2, lambda: mix((noise(0.08, 3300 * p, 700, 24, 0.008, v), 0.6, 0), (noise(0.05, 5000, 700, 55, 0.0005, v + 2), 1, 0.07), (tone(0.1, 520 * p, 430, 40, partials=METAL), 0.8, 0.07))),
+        "foley_open": (0.55, 2, lambda: mix((noise(0.04, 4800, 800, 65, 0.0005, v), 0.8, 0), (tone(0.12, 300 * p, 220, 28, partials=METAL), 0.9, 0.05), (noise(0.1, 1300, 200, 24, 0.002, v + 2), 0.7, 0.05))),
+        "foley_close": (0.7, 2, lambda: mix((noise(0.07, 3800 * p, 260, 38, 0.0005, v), 1, 0), (tone(0.13, 240 * p, 190, 26, partials=METAL), 1, 0), (tone(0.08, 880, 760, 50, partials=METAL), 0.4, 0.02))),
+        "foley_shell_in": (0.5, 3, lambda: mix((noise(0.07, 1700 * p, 400, 30, 0.006, v), 0.7, 0), (tone(0.06, 760 * p, 600, 55, partials=METAL), 0.7, 0.05), (noise(0.04, 3600, 600, 65, 0.0005, v + 2), 0.7, 0.05))),
+        "foley_grab": (0.35, 2, lambda: mix((noise(0.09, 1200 * p, 200, 30, 0.002, v), 1, 0), (tone(0.06, 180 * p, 120, 45), 0.5, 0))),
+        "foley_cloth": (0.25, 3, lambda: mix((noise(0.28, 1500 * p, 500, 9, 0.06, v, 2400), 1, 0))),
         "player_melee": (0.6, 2, lambda: mix((noise(0.26, 900, 260, 7, 0.07, v, 2600), 1, 0))),
         "player_impact": (0.55, 3, lambda: mix((noise(0.12, 3600 * p, 300, 34, 0.0005, v), 1, 0), (tone(0.09, 240 * p, 90, 38), 0.6, 0), (noise(0.3, 1700, 500, 14, 0.02, v + 4), 0.25, 0.03))),
         "player_swap": (0.55, 1, lambda: mix((noise(0.07, 3600, 500, 45, 0.001, v), 0.7, 0), (tone(0.14, 330, 260, 24, partials=METAL), 0.8, 0.07), (noise(0.05, 6000, 1200, 65, 0.0005, 5), 0.7, 0.2))),

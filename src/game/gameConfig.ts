@@ -88,6 +88,25 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   smgMagazine: 32,
   smgReload: 2.0,
   smgRecoil: 0.45,
+  shotgunDamage: 12, // per pellet
+  shotgunPellets: 12,
+  shotgunSpreadSide: 13, // degrees to either side: a crowd is wide, not tall
+  shotgunSpreadUp: 4,
+  shotgunRange: 32,
+  shotgunFireRate: 3.5,
+  shotgunMagazine: 2,
+  shotgunReload: 1.5,
+  shotgunRecoil: 1.3,
+  shotgunShardsPerRound: 5, // for Harvest: a shell kills several at once
+  shotgunRefillKills: 20, // for Last Rites+: a crowd in line loses 25 to one shell
+  rifleDamage: 75,
+  rifleWidth: 0.25,
+  rifleFireRate: 1.3,
+  rifleMagazine: 6,
+  rifleReload: 2.4,
+  rifleRecoil: 1.2,
+  rifleShardsPerRound: 5,
+  rifleRefillKills: 10,
 
   // Upgrades: bonus per pick and the most times each can be taken. Picks add up, they never multiply.
   upDamage: 0.3, // what a kill does not use carries on into the next enemy in line
@@ -176,6 +195,8 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   relicDamageBonus: 0.2,
   cratePistolWeight: 1, // the pistol only drops at Rare or better
   crateSmgWeight: 1,
+  crateShotgunWeight: 1,
+  crateRifleWeight: 1,
 
   // Closing gas
   gasMainRun: false, // off: it only closes during the holdout and on the exit
@@ -285,6 +306,25 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['smgMagazine', 'MP-18 magazine', 1, 100, 1],
     ['smgReload', 'MP-18 reload (s)', 0.2, 5, 0.05],
     ['smgRecoil', 'MP-18 recoil', 0, 3, 0.05],
+    ['shotgunDamage', 'Shotgun pellet damage', 1, 60, 0.5],
+    ['shotgunPellets', 'Shotgun pellets', 1, 24, 1],
+    ['shotgunSpreadSide', 'Shotgun spread, side (°)', 0, 40, 0.5],
+    ['shotgunSpreadUp', 'Shotgun spread, up (°)', 0, 30, 0.5],
+    ['shotgunRange', 'Shotgun range (m)', 5, 150, 1],
+    ['shotgunFireRate', 'Shotgun shots/s', 0.5, 10, 0.1],
+    ['shotgunMagazine', 'Shotgun shells', 1, 12, 1],
+    ['shotgunReload', 'Shotgun reload (s)', 0.2, 5, 0.05],
+    ['shotgunRecoil', 'Shotgun recoil', 0, 5, 0.05],
+    ['shotgunShardsPerRound', 'Shotgun: shards per shell', 1, 20, 1],
+    ['shotgunRefillKills', 'Shotgun: Last Rites+ kills', 1, 60, 1],
+    ['rifleDamage', 'Rifle damage', 1, 300, 1],
+    ['rifleWidth', 'Rifle bullet width (m)', 0, 2, 0.05],
+    ['rifleFireRate', 'Rifle shots/s', 0.3, 6, 0.05],
+    ['rifleMagazine', 'Rifle magazine', 1, 40, 1],
+    ['rifleReload', 'Rifle reload (s)', 0.2, 6, 0.05],
+    ['rifleRecoil', 'Rifle recoil', 0, 5, 0.05],
+    ['rifleShardsPerRound', 'Rifle: shards per round', 1, 20, 1],
+    ['rifleRefillKills', 'Rifle: Last Rites+ kills', 1, 60, 1],
   ]),
   ...folder('Upgrades', [
     ['upDamage', 'Damage +', 0, 1, 0.01],
@@ -378,6 +418,8 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['relicDamageBonus', 'Relic damage +', 0, 1, 0.01],
     ['cratePistolWeight', 'Mannlicher weight', 0, 10, 0.1],
     ['crateSmgWeight', 'MP-18 weight', 0, 10, 0.1],
+    ['crateShotgunWeight', 'Double Barrel weight', 0, 10, 0.1],
+    ['crateRifleWeight', 'Vetterli weight', 0, 10, 0.1],
   ]),
   ...folder('Relic', [
     ['relicPickupDelay', 'Pickup delay (s)', 0, 5, 0.05],

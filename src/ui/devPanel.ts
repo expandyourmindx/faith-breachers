@@ -1,6 +1,7 @@
 import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { HOST_TYPES, HostTypeId } from '../game/enemyTypes';
 import { POWERS, OwnedPowers } from '../game/powers';
+import { RARITIES, WEAPONS, WeaponDrop } from '../game/weapons';
 import { DEFAULT_GAMEPLAY_CONFIG, GAMEPLAY_SLIDERS, GameplayConfig } from '../game/gameConfig';
 
 export interface DevPanelCallbacks {
@@ -18,6 +19,7 @@ export interface DevPanelCallbacks {
   onKillWheel: () => void;
   /** A crowd in front of the player. `type` null mixes every variant. */
   onSpawnCrowd: (count: number, type: HostTypeId | null) => void;
+  onGiveGun: (gun: WeaponDrop) => void;
   /** Which powers the player has. Edited directly. */
   powers: OwnedPowers;
   /** Which of them are evolved. Edited directly. */
@@ -60,6 +62,10 @@ export class DevPanel {
     crowdFolder
       .add({ fn: () => cb.onSpawnCrowd(crowd.count, crowd.type === 'mixed' ? null : (crowd.type as HostTypeId)) }, 'fn')
       .name('Spawn crowd');
+    const gun = { rarity: 0 };
+    const gunFolder = this.gui.addFolder('Try a Gun');
+    gunFolder.add(gun, 'rarity', Object.fromEntries(RARITIES.map((r, i) => [r.name, i]))).name('Rarity');
+    for (const def of WEAPONS) gunFolder.add({ fn: () => cb.onGiveGun({ def, rarity: RARITIES[gun.rarity] }) }, 'fn').name(def.name);
     const powerFolder = this.gui.addFolder('Try a Power');
     for (const p of POWERS) powerFolder.add(cb.powers, p.id).name(p.name).onChange(cb.onChange);
     const evolveFolder = this.gui.addFolder('Evolve It');

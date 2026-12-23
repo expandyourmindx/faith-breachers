@@ -50,14 +50,16 @@ const prefer = (order: UpgradeId[]): Policy => (o) => {
 };
 const DPS_ORDER: UpgradeId[] = ['damage', 'fireRate', 'magazine', 'reload'];
 
-const best: WeaponDrop = { def: WEAPONS[1], rarity: RARITIES[RARITIES.length - 1] };
+const relic = (i: number): WeaponDrop => ({ def: WEAPONS[i], rarity: RARITIES[RARITIES.length - 1] });
 const BUILDS: Array<{ name: string; pick: Policy; crate: () => WeaponDrop | null }> = [
   { name: 'No upgrades, no crates', pick: () => null, crate: () => null },
   { name: 'All survival', pick: prefer(['armor', 'leech', 'maxHp', 'speed', 'dash']), crate: () => rollWeapon(cfg, rng) },
   { name: 'Random picks', pick: (o) => o[Math.floor(rng() * o.length)], crate: () => rollWeapon(cfg, rng) },
   { name: 'All damage', pick: prefer(DPS_ORDER), crate: () => rollWeapon(cfg, rng) },
   { name: 'All damage, no crates', pick: prefer(DPS_ORDER), crate: () => null },
-  { name: 'Lucky: all damage + Relic MP-18', pick: prefer(DPS_ORDER), crate: () => best },
+  { name: 'Lucky: all damage + Relic MP-18', pick: prefer(DPS_ORDER), crate: () => relic(1) },
+  { name: 'Lucky: all damage + Relic Double Barrel', pick: prefer(DPS_ORDER), crate: () => relic(2) },
+  { name: 'Lucky: all damage + Relic Vetterli', pick: prefer(DPS_ORDER), crate: () => relic(3) },
 ];
 
 interface Result {
@@ -143,10 +145,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false)
       const drop = crate();
       if (drop) {
         healed += cfg.poiHeal;
-        const old = gun.stats.sustainedDps;
-        const prev = gun.weapon;
-        gun.equip(drop);
-        if (gun.stats.sustainedDps < old) gun.equip(prev);
+        if (RARITIES.indexOf(drop.rarity) >= RARITIES.indexOf(gun.weapon.rarity)) gun.equip(drop);
       }
     }
     if (holdout && !holdoutWave) {
@@ -172,15 +171,19 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false)
     if (near > 0) {
       if (gun.ammo === 0) gun.startReload();
       else if (gun.tryFire() && rng() < ACCURACY) {
-        let dmg = gun.stats.damage;
+        // Spread and piercing hurt everyone they reach, about five in a crowd. A single bullet carries on what is left
+        const { scatter, piercingWidthKey } = gun.weapon.def;
+        const crowd = scatter !== undefined || piercingWidthKey !== undefined;
+        const full = gun.stats.damage * (scatter ? 2 : 1);
+        let dmg = full;
         let first = true;
         for (let i = 0; i < enemies.length && dmg > 0; i++) {
           if (enemies[i].at > t) continue;
           // Later targets need the crowd to line up
-          if (!first && rng() > Math.min(0.6, near / 30)) break;
+          if (!first && rng() > Math.min(crowd ? 0.8 : 0.6, near / 30)) break;
           first = false;
           enemies[i].hp -= dmg;
-          dmg = -enemies[i].hp;
+          dmg = crowd ? full : -enemies[i].hp;
           if (enemies[i].hp <= 0) {
             const { xp } = enemies.splice(i--, 1)[0];
             healed += gun.healPerKill;

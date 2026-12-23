@@ -23,11 +23,22 @@ export interface WeaponDef {
   id: string;
   name: string;
   automatic: boolean;
+  /** How it works, for the pickup card, and what sets it apart. */
+  action: string;
+  trait?: string;
   damageKey: NumericKey;
   fireRateKey: NumericKey;
   magazineKey: NumericKey;
   reloadKey: NumericKey;
   recoilKey: NumericKey;
+  /** Pellets per shot, their spread to the side and up (degrees), and how far they reach (m). Without: one bullet. */
+  scatter?: { pelletsKey: NumericKey; sideKey: NumericKey; upKey: NumericKey; rangeKey: NumericKey };
+  /** Every round goes through everyone in line, this wide (m). */
+  piercingWidthKey?: NumericKey;
+  /** Shards that Harvest needs for one round. Without: 1. */
+  shardsPerRoundKey?: NumericKey;
+  /** Kills per round that the evolved Last Rites asks for. Without: `lastRitesRefillPerRound`. */
+  refillKillsKey?: NumericKey;
   crateWeightKey: NumericKey;
   /** Lowest rarity this weapon can drop at. */
   minRarity: RarityId;
@@ -39,6 +50,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     id: 'mannlicher_m1896',
     name: 'Mannlicher M1896',
     automatic: false,
+    action: 'Semi-automatic',
     damageKey: 'pistolDamage',
     fireRateKey: 'pistolFireRate',
     magazineKey: 'pistolMagazine',
@@ -51,12 +63,47 @@ export const WEAPONS: readonly WeaponDef[] = [
     id: 'mp-18_submachine_gun',
     name: 'MP-18',
     automatic: true,
+    action: 'Automatic',
     damageKey: 'smgDamage',
     fireRateKey: 'smgFireRate',
     magazineKey: 'smgMagazine',
     reloadKey: 'smgReload',
     recoilKey: 'smgRecoil',
     crateWeightKey: 'crateSmgWeight',
+    minRarity: 'common',
+  },
+  {
+    id: 'double_barrel_shotgun',
+    name: 'Double Barrel',
+    automatic: false,
+    action: 'Break action',
+    trait: 'Wide spread, short range',
+    damageKey: 'shotgunDamage',
+    fireRateKey: 'shotgunFireRate',
+    magazineKey: 'shotgunMagazine',
+    reloadKey: 'shotgunReload',
+    recoilKey: 'shotgunRecoil',
+    scatter: { pelletsKey: 'shotgunPellets', sideKey: 'shotgunSpreadSide', upKey: 'shotgunSpreadUp', rangeKey: 'shotgunRange' },
+    shardsPerRoundKey: 'shotgunShardsPerRound',
+    refillKillsKey: 'shotgunRefillKills',
+    crateWeightKey: 'crateShotgunWeight',
+    minRarity: 'common',
+  },
+  {
+    id: 'swiss_vetterli_m78_infantry_rifle',
+    name: 'Vetterli M78',
+    automatic: false,
+    action: 'Bolt action',
+    trait: 'Goes through everyone in line',
+    damageKey: 'rifleDamage',
+    fireRateKey: 'rifleFireRate',
+    magazineKey: 'rifleMagazine',
+    reloadKey: 'rifleReload',
+    recoilKey: 'rifleRecoil',
+    piercingWidthKey: 'rifleWidth',
+    shardsPerRoundKey: 'rifleShardsPerRound',
+    refillKillsKey: 'rifleRefillKills',
+    crateWeightKey: 'crateRifleWeight',
     minRarity: 'common',
   },
 ];

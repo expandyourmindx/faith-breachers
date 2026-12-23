@@ -49,6 +49,8 @@ export interface AudioEventMap {
   };
   /** Fired at the start and end of a weapon reload. */
   'player:reload': { weapon: string; phase: 'start' | 'end'; position: Vec3Like };
+  /** A sound marker in a gun's animation. `sound` is the sound to play, such as `foley:mag_out`. */
+  'player:foley': { weapon: string; sound: string; position: Vec3Like };
   /** Fired when the player executes a melee bash/shove. */
   'player:melee': { position: Vec3Like };
   /** Fired when a zeppelin airship fires a distant shell. */

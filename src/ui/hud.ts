@@ -1,6 +1,6 @@
 import { ATMOSPHERE_PRESETS } from '../world/atmosphere';
 import { AtmospherePresetId, BiomeId, WorldParams } from '../world/types';
-import { DEFAULT_VIEWMODEL_CONFIG, DEFAULT_WEAPON_FIT, ViewmodelSystem } from '../player/viewmodel';
+import { DEFAULT_VIEWMODEL_CONFIG, ViewmodelSystem } from '../player/viewmodel';
 import { ThroneAngelConfig } from '../enemies/throneAngel';
 import { PlayerMovementState, PlayerMovementStats } from './controls';
 
@@ -305,45 +305,6 @@ export class WorldHud {
             ${
               viewmodel
                 ? `
-            <details class="hud-section" open>
-              <summary>Pistol Fit & Pose</summary>
-              <div class="hud-section-body">
-                <div class="btn-grid">
-                  <button id="btn-vm-fire" class="btn btn-subtle" type="button">Fire</button>
-                  <button id="btn-vm-reload" class="btn btn-subtle" type="button">Reload (R)</button>
-                  <button id="btn-vm-melee" class="btn" type="button">Melee (F)</button>
-                  <button id="btn-wf-reset" class="btn btn-subtle" type="button">Reset</button>
-                </div>
-                <div class="control-label"><span>Gun X</span><span id="val-wf-x" class="val">${viewmodel.weaponFit.offsetX.toFixed(2)}</span></div>
-                <input id="rng-wf-x" type="range" min="-20" max="20" step="0.1" value="${viewmodel.weaponFit.offsetX}" />
-                <div class="control-label"><span>Gun Y</span><span id="val-wf-y" class="val">${viewmodel.weaponFit.offsetY.toFixed(2)}</span></div>
-                <input id="rng-wf-y" type="range" min="-20" max="20" step="0.1" value="${viewmodel.weaponFit.offsetY}" />
-                <div class="control-label"><span>Gun Z</span><span id="val-wf-z" class="val">${viewmodel.weaponFit.offsetZ.toFixed(2)}</span></div>
-                <input id="rng-wf-z" type="range" min="-20" max="20" step="0.1" value="${viewmodel.weaponFit.offsetZ}" />
-                <div class="control-label"><span>Gun Rot X</span><span id="val-wf-rx" class="val">${viewmodel.weaponFit.rotX.toFixed(2)}</span></div>
-                <input id="rng-wf-rx" type="range" min="-3.14" max="3.14" step="0.02" value="${viewmodel.weaponFit.rotX}" />
-                <div class="control-label"><span>Gun Rot Y</span><span id="val-wf-ry" class="val">${viewmodel.weaponFit.rotY.toFixed(2)}</span></div>
-                <input id="rng-wf-ry" type="range" min="-3.14" max="3.14" step="0.02" value="${viewmodel.weaponFit.rotY}" />
-                <div class="control-label"><span>Gun Rot Z</span><span id="val-wf-rz" class="val">${viewmodel.weaponFit.rotZ.toFixed(2)}</span></div>
-                <input id="rng-wf-rz" type="range" min="-3.14" max="3.14" step="0.02" value="${viewmodel.weaponFit.rotZ}" />
-                <div class="control-label"><span>Gun Scale</span><span id="val-wf-s" class="val">${viewmodel.weaponFit.scale.toFixed(2)}</span></div>
-                <input id="rng-wf-s" type="range" min="0.05" max="3.0" step="0.02" value="${viewmodel.weaponFit.scale}" />
-                <div class="control-label"><span>R Arm Pitch</span><span id="val-wf-rp" class="val">${viewmodel.weaponFit.rArmPitch.toFixed(2)}</span></div>
-                <input id="rng-wf-rp" type="range" min="-1.6" max="1.6" step="0.02" value="${viewmodel.weaponFit.rArmPitch}" />
-                <div class="control-label"><span>R Arm Yaw</span><span id="val-wf-ryaw" class="val">${viewmodel.weaponFit.rArmYaw.toFixed(2)}</span></div>
-                <input id="rng-wf-ryaw" type="range" min="-1.6" max="1.6" step="0.02" value="${viewmodel.weaponFit.rArmYaw}" />
-                <div class="control-label"><span>R Arm Roll</span><span id="val-wf-rr" class="val">${viewmodel.weaponFit.rArmRoll.toFixed(2)}</span></div>
-                <input id="rng-wf-rr" type="range" min="-1.6" max="1.6" step="0.02" value="${viewmodel.weaponFit.rArmRoll}" />
-                <div class="control-label"><span>R Elbow</span><span id="val-wf-re" class="val">${viewmodel.weaponFit.rElbowPitch.toFixed(2)}</span></div>
-                <input id="rng-wf-re" type="range" min="-1.6" max="1.6" step="0.02" value="${viewmodel.weaponFit.rElbowPitch}" />
-                <div class="control-label"><span>Grip Curl</span><span id="val-wf-grip" class="val">${viewmodel.weaponFit.rGripCurl.toFixed(2)}</span></div>
-                <input id="rng-wf-grip" type="range" min="-0.2" max="1.2" step="0.02" value="${viewmodel.weaponFit.rGripCurl}" />
-                <div class="control-label"><span>L Arm Drop</span><span id="val-wf-ld" class="val">${viewmodel.weaponFit.lArmDrop.toFixed(2)}</span></div>
-                <input id="rng-wf-ld" type="range" min="-1.0" max="1.6" step="0.02" value="${viewmodel.weaponFit.lArmDrop}" />
-                <button id="btn-wf-copy" class="btn btn-subtle" type="button">Copy Pistol Config</button>
-              </div>
-            </details>
-
             <details class="hud-section">
               <summary>FP Arms Framing</summary>
               <div class="hud-section-body">
@@ -922,65 +883,6 @@ export class WorldHud {
         syncVmUi();
         viewmodel.applyConfig();
       });
-
-      const wfBindings: Array<[string, string, () => number, (v: number) => string]> = [
-        ['#rng-wf-x', '#val-wf-x', () => viewmodel.weaponFit.offsetX, (v) => { viewmodel.weaponFit.offsetX = v; return v.toFixed(2); }],
-        ['#rng-wf-y', '#val-wf-y', () => viewmodel.weaponFit.offsetY, (v) => { viewmodel.weaponFit.offsetY = v; return v.toFixed(2); }],
-        ['#rng-wf-z', '#val-wf-z', () => viewmodel.weaponFit.offsetZ, (v) => { viewmodel.weaponFit.offsetZ = v; return v.toFixed(2); }],
-        ['#rng-wf-rx', '#val-wf-rx', () => viewmodel.weaponFit.rotX, (v) => { viewmodel.weaponFit.rotX = v; return v.toFixed(2); }],
-        ['#rng-wf-ry', '#val-wf-ry', () => viewmodel.weaponFit.rotY, (v) => { viewmodel.weaponFit.rotY = v; return v.toFixed(2); }],
-        ['#rng-wf-rz', '#val-wf-rz', () => viewmodel.weaponFit.rotZ, (v) => { viewmodel.weaponFit.rotZ = v; return v.toFixed(2); }],
-        ['#rng-wf-s', '#val-wf-s', () => viewmodel.weaponFit.scale, (v) => { viewmodel.weaponFit.scale = v; return v.toFixed(2); }],
-        ['#rng-wf-rp', '#val-wf-rp', () => viewmodel.weaponFit.rArmPitch, (v) => { viewmodel.weaponFit.rArmPitch = v; return v.toFixed(2); }],
-        ['#rng-wf-ryaw', '#val-wf-ryaw', () => viewmodel.weaponFit.rArmYaw, (v) => { viewmodel.weaponFit.rArmYaw = v; return v.toFixed(2); }],
-        ['#rng-wf-rr', '#val-wf-rr', () => viewmodel.weaponFit.rArmRoll, (v) => { viewmodel.weaponFit.rArmRoll = v; return v.toFixed(2); }],
-        ['#rng-wf-re', '#val-wf-re', () => viewmodel.weaponFit.rElbowPitch, (v) => { viewmodel.weaponFit.rElbowPitch = v; return v.toFixed(2); }],
-        ['#rng-wf-grip', '#val-wf-grip', () => viewmodel.weaponFit.rGripCurl, (v) => { viewmodel.weaponFit.rGripCurl = v; return v.toFixed(2); }],
-        ['#rng-wf-ld', '#val-wf-ld', () => viewmodel.weaponFit.lArmDrop, (v) => { viewmodel.weaponFit.lArmDrop = v; return v.toFixed(2); }],
-      ];
-      for (const [sel, valSel, , apply] of wfBindings) {
-        const rng = container.querySelector(sel) as HTMLInputElement | null;
-        const val = container.querySelector(valSel);
-        if (!rng || !val) continue;
-        rng.addEventListener('input', () => {
-          val.textContent = apply(parseFloat(rng.value));
-          viewmodel.applyWeaponFit();
-        });
-      }
-      container.querySelector('#btn-wf-reset')?.addEventListener('click', () => {
-        Object.assign(viewmodel.weaponFit, DEFAULT_WEAPON_FIT);
-        for (const [sel, valSel, getVal, fmt] of wfBindings) {
-          const rng = container.querySelector(sel) as HTMLInputElement | null;
-          const val = container.querySelector(valSel);
-          if (rng && val) {
-            const v = getVal();
-            rng.value = String(v);
-            val.textContent = fmt(v);
-          }
-        }
-        viewmodel.applyWeaponFit();
-      });
-
-      const wfCopyBtn = container.querySelector('#btn-wf-copy') as HTMLButtonElement | null;
-      wfCopyBtn?.addEventListener('click', async () => {
-        const w = viewmodel.weaponFit;
-        const snippet = JSON.stringify(
-          Object.fromEntries(Object.entries(w).map(([k, v]) => [k, Number((v as number).toFixed(3))])),
-          null,
-          2
-        );
-        try {
-          await navigator.clipboard.writeText(snippet);
-          wfCopyBtn.textContent = 'Copied!';
-          setTimeout(() => { wfCopyBtn.textContent = 'Copy Pistol Config'; }, 1400);
-        } catch {
-          window.prompt('Copy pistol config:', snippet);
-        }
-      });
-
-      container.querySelector('#btn-vm-fire')?.addEventListener('click', () => viewmodel.playFire());
-      container.querySelector('#btn-vm-reload')?.addEventListener('click', () => viewmodel.playReload());
-      container.querySelector('#btn-vm-melee')?.addEventListener('click', () => viewmodel.playMelee());
 
       const copyBtn = container.querySelector('#btn-vm-copy') as HTMLButtonElement | null;
       copyBtn?.addEventListener('click', async () => {

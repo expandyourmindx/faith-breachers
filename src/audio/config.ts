@@ -126,12 +126,17 @@ export const ALL_AUDIO_LOOPS = [
 /** Second sounds of an event, picked from its payload: magazine in, ground slam. */
 export const ALL_EVENT_VARIANTS = ['player:reload_end', 'player:slam'] as const;
 
+/** Handling sounds for the markers in gun animations. */
+export const ALL_FOLEY = [
+  'foley:mag_out', 'foley:mag_in', 'foley:bolt_back', 'foley:bolt_forward', 'foley:open', 'foley:close', 'foley:shell_in', 'foley:grab', 'foley:cloth',
+] as const;
+
 export const ALL_SHOT_LAYERS = [
   'shot:close',
   'shot:report',
 ] as const;
 
-export const ALL_SOUND_IDS: string[] = [...ALL_AUDIO_EVENTS, ...ALL_EVENT_VARIANTS, ...ALL_SHOT_LAYERS, ...ALL_AUDIO_LOOPS];
+export const ALL_SOUND_IDS: string[] = [...ALL_AUDIO_EVENTS, ...ALL_EVENT_VARIANTS, ...ALL_FOLEY, ...ALL_SHOT_LAYERS, ...ALL_AUDIO_LOOPS];
 
 function makeEventDefault(id: string): EventSoundConfig {
   const o = DEFAULT_OVERRIDES[id];

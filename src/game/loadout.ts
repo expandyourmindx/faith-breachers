@@ -4,7 +4,9 @@ import { emptyStacks, UpgradeId, UpgradeStacks } from './upgrades';
 import { starterWeapon, WeaponDrop } from './weapons';
 
 export interface WeaponStats {
+  /** Per pellet, for a gun that fires several. */
   damage: number;
+  pellets: number;
   fireRate: number;
   magazine: number;
   reload: number;
@@ -17,12 +19,13 @@ export function computeWeaponStats(cfg: GameplayConfig, drop: WeaponDrop, stacks
   const { def, rarity } = drop;
   const rarityBonus = rarity.damageKey ? cfg[rarity.damageKey] : 0;
   const damage = cfg[def.damageKey] * (1 + rarityBonus) * (1 + stacks.damage * cfg.upDamage);
+  const pellets = def.scatter ? Math.max(1, Math.round(cfg[def.scatter.pelletsKey])) : 1;
   const fireRate = cfg[def.fireRateKey] * (1 + stacks.fireRate * cfg.upFireRate);
   const magazine = Math.max(1, Math.round(cfg[def.magazineKey] * (1 + stacks.magazine * cfg.upMagazine)));
   const reload = cfg[def.reloadKey] / (1 + stacks.reload * cfg.upReload);
   return {
-    damage, fireRate, magazine, reload,
-    sustainedDps: (magazine * damage) / (magazine / fireRate + reload),
+    damage, pellets, fireRate, magazine, reload,
+    sustainedDps: (magazine * damage * pellets) / (magazine / fireRate + reload),
   };
 }
 
@@ -42,6 +45,8 @@ export class Loadout {
   public version = 0;
 
   private cooldown = 0;
+  /** Harvest: part of a round loaded so far. */
+  private partRound = 0;
   /** Kills made with the Last Rites rounds of this magazine. */
   private ritesKills = 0;
   private readonly cfg: GameplayConfig;
@@ -73,6 +78,7 @@ export class Loadout {
     this.reloadLeft = 0;
     this.cooldown = 0;
     this.ritesKills = 0;
+    this.partRound = 0;
   }
 
   public addUpgrade(id: UpgradeId): void {
@@ -99,10 +105,18 @@ export class Loadout {
     return Math.round(this.stats.magazine * (this.powers.harvest ? Math.max(1, this.cfg.harvestOverfill) : 1));
   }
 
-  /** Harvest: one round, or that much less of the reload in progress. */
-  public loadRound(): void {
-    if (this.reloadLeft > 0) this.reloadLeft = Math.max(1e-3, this.reloadLeft - this.stats.reload / this.stats.magazine);
-    else this.ammo = Math.min(this.maxAmmo, this.ammo + 1);
+  /** Harvest: a shard loads a round, or takes that much off the reload in progress. Big guns need several. */
+  public loadShard(): void {
+    const key = this.weapon.def.shardsPerRoundKey;
+    const part = 1 / Math.max(1, key ? this.cfg[key] : 1);
+    if (this.reloadLeft > 0) {
+      this.reloadLeft = Math.max(1e-3, this.reloadLeft - (this.stats.reload / this.stats.magazine) * part);
+      return;
+    }
+    this.partRound += part;
+    if (this.partRound < 0.999) return;
+    this.partRound = 0;
+    this.ammo = Math.min(this.maxAmmo, this.ammo + 1);
   }
 
   private get ritesRounds(): number {
@@ -124,7 +138,7 @@ export class Loadout {
     // The round is spent already, so the first of them leaves one less in the magazine
     if (!this.hasEvolved('lastRites') || this.ammo >= this.ritesRounds) return false;
     this.ritesKills += kills;
-    if (this.ritesKills < this.ritesRounds * this.cfg.lastRitesRefillPerRound) return false;
+    if (this.ritesKills < this.ritesRounds * this.cfg[this.weapon.def.refillKillsKey ?? 'lastRitesRefillPerRound']) return false;
     this.ritesKills = 0;
     this.ammo = this.stats.magazine;
     return true;

@@ -11,6 +11,10 @@ import path from 'node:path';
 function rigSavePlugin() {
   return {
     name: 'rig-save-middleware',
+    // Saving from Rig Studio must not reload the page and throw you back to the menu. The next load reads the new file
+    handleHotUpdate({ file }: { file: string }) {
+      return file.endsWith('savedRig.json') ? [] : undefined;
+    },
     configureServer(server: {
       middlewares: {
         use: (

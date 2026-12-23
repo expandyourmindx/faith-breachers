@@ -4,24 +4,32 @@ import { audioBus } from '../audio/events';
 import { AtmosphereConfig } from '../world/atmosphereConfig';
 import { AtmospherePresetId } from '../world/types';
 import { PlayerMovementState } from '../ui/controls';
+import { ARM_BONES, ArmSolver, GunPose, HandPose, setQuat, Side, SIDES, toTriple, Triple } from './armRig';
+import {
+  Clip, ClipId, CompiledClip, compileClip, GunKey, HAND_BONES, HandKey, JOINTS_AT, Key, PartId, PartKey, PoseSample, sampleClip, writeRest,
+} from './clips';
 import savedRig from './savedRig.json';
-
-export type PoseSlotId = 'idle' | 'fire_peak' | 'reload_mid' | 'melee_peak';
-
-export interface PoseKeyframe {
-  weaponFit: WeaponFitConfig;
-  bones: Record<string, [number, number, number]>;
-}
 
 export interface WeaponProfile {
   model: string;
   targetLength: number;
   muzzle: [number, number, number];
-  weaponFit: WeaponFitConfig;
-  bones: Record<string, [number, number, number]>;
+  gun: GunPose;
+  hands: Record<Side, HandPose>;
+  /** Joint rotations away from the arms model's own pose: fingers, palms, and the arm twist to start from. */
+  bones: Record<string, Triple>;
   /** Turns the raw model so its barrel points along -Z. */
   modelYaw?: number;
-  poses?: Partial<Record<PoseSlotId, PoseKeyframe>>;
+  /** Levels a barrel that points up or down in the file. */
+  modelPitch?: number;
+  /** Parts of the file that are not on the gun, such as loose shells. */
+  hide?: string[];
+  /** Slides along `travel` after every shot and while reloading. In the turned, scaled model's units. */
+  bolt?: { part: string; travel: [number, number, number] };
+  /** Swings open by `angle` around `at` while reloading. */
+  hinge?: { part: string; at: [number, number, number]; angle: number };
+  /** Moves made in Rig Studio. One that is missing uses the built-in move. */
+  clips?: Partial<Record<ClipId, Clip>>;
 }
 
 export interface SavedRigData {
@@ -32,28 +40,6 @@ export interface SavedRigData {
 
 const initialActiveId = savedRig.activeWeapon || 'mannlicher_m1896';
 const initialWeaponProfiles = (savedRig.weapons ?? {}) as unknown as Record<string, WeaponProfile>;
-const initialProfile: WeaponProfile = initialWeaponProfiles[initialActiveId] ?? {
-  model: `/models/${initialActiveId}.glb`,
-  targetLength: 24,
-  muzzle: [0, 12, 0],
-  weaponFit: {
-    offsetX: 0,
-    offsetY: 0,
-    offsetZ: 0,
-    rotX: 0,
-    rotY: 0,
-    rotZ: 0,
-    scale: 1,
-    rArmPitch: 0,
-    rArmYaw: 0,
-    rArmRoll: 0,
-    rElbowPitch: 0,
-    rGripCurl: 0.5,
-    lArmDrop: 0.5,
-  },
-  bones: {},
-};
-
 export interface ViewmodelConfig {
   offsetX: number;
   offsetY: number;
@@ -69,33 +55,9 @@ export interface ViewmodelConfig {
   visible: boolean;
 }
 
-export interface WeaponFitConfig {
-  offsetX: number;
-  offsetY: number;
-  offsetZ: number;
-  rotX: number;
-  rotY: number;
-  rotZ: number;
-  scale: number;
-  rArmPitch: number;
-  rArmYaw: number;
-  rArmRoll: number;
-  rElbowPitch: number;
-  rGripCurl: number;
-  lArmDrop: number;
-}
-
 export const DEFAULT_VIEWMODEL_CONFIG: ViewmodelConfig = {
   ...savedRig.viewmodel,
   visible: true,
-};
-
-/**
- * Heavy one-handed trench pistol stance defaults loaded from `savedRig.json`
- * (updated automatically when you hit Save in Rig Studio `F3`).
- */
-export const DEFAULT_WEAPON_FIT: WeaponFitConfig = {
-  ...initialProfile.weaponFit,
 };
 
 /** A loaded weapon and the parts its fire and reload animations move. */
@@ -103,41 +65,62 @@ interface WeaponModel {
   group: THREE.Group;
   shutter: { obj: THREE.Object3D; restY: number } | null;
   trigger: { obj: THREE.Object3D; restRotX: number } | null;
-  magazine: Array<{ obj: THREE.Object3D; rest: THREE.Vector3; travel: THREE.Vector3 }>;
+  bolt: { obj: THREE.Object3D; rest: THREE.Vector3; travel: THREE.Vector3 } | null;
+  hinge: { pivot: THREE.Object3D; angle: number } | null;
+  magazine: MagazinePart[];
 }
+
+interface MagazinePart {
+  obj: THREE.Object3D;
+  rest: THREE.Vector3;
+  travel: THREE.Vector3;
+  /** Its own turn and size, and the way from its parent to the gun and back. For carrying it in the hand. */
+  quat: THREE.Quaternion;
+  scale: THREE.Vector3;
+  toGun: THREE.Matrix4;
+  fromGun: THREE.Matrix4;
+}
+
+function magazinePart(obj: THREE.Object3D, travel: THREE.Vector3): MagazinePart {
+  return {
+    obj, rest: obj.position.clone(), travel, quat: obj.quaternion.clone(), scale: obj.scale.clone(),
+    toGun: new THREE.Matrix4(), fromGun: new THREE.Matrix4(),
+  };
+}
+
+// How far the built-in moves take a part. In a clip, 1 is this far
+const SHUTTER_TRAVEL = 6;
+const MAGAZINE_TRAVEL = 14;
+const TRIGGER_TURN = 0.35;
+const KICK_SEC = 0.22;
+export const MELEE_SEC = 0.42;
+export const EQUIP_SEC = 0.35;
+/** Where the gun starts when it is raised, as while sprinting. */
+const LOWERED = { y: -0.16, pitch: -0.42, roll: -0.22 };
+/** How long a move takes to blend in over whatever was going on. */
+const BLEND_SEC = 0.1;
+const FIRE_BLEND_SEC = 0.03;
 
 const MP18_MAGAZINE_PARTS = new Set([
   'magazynek_long_low', 'slimak_low', 'przodslimak_low', 'tylslimak_low', 'eltyl_low', 'pat_low', 'patel_low', 'st_low',
 ]);
 
-type ActionType = 'none' | 'fire' | 'reload' | 'melee';
-
-const RIGHT_GRIP_FINGERS = [
-  'R_middle1_035', 'R_middle2_036', 'R_middle3_037',
-  'R_ring1_040', 'R_ring2_041', 'R_ring3_042',
-  'R_pink1_044', 'R_pink2_045', 'R_pink3_046',
-];
-const RIGHT_TRIGGER_FINGER = ['R_point1_031', 'R_point2_032', 'R_point3_033'];
-const RIGHT_THUMB = ['R_thumb1_027', 'R_thumb2_028', 'R_thumb3_029'];
+type ActionType = 'none' | ClipId;
 
 /**
  * Dedicated first-person arms + weapon viewmodel rendered in its own
  * depth-cleared pass so arms and weapons never clip through terrain or walls.
  *
  * - Arms: `/models/fp_arms.glb` (49-bone rig)
- * - Weapon: `/models/mannlicher_m1896.glb` mounted inside `rightHandSocket`
- *   with animated bolt (`Shutter_low`), trigger (`Trigger_low`),
- *   magazine (`Magazine_low`), and muzzle flash.
+ * - The gun leads. Each hand holds a spot on it, and the arms bend to reach (`armRig.ts`).
+ * - A weapon's profile in `savedRig.json` is its whole pose. Change it, then call `applyProfile()`.
  */
 export class ViewmodelSystem {
   public readonly scene = new THREE.Scene();
   public readonly camera: THREE.PerspectiveCamera;
   public readonly root = new THREE.Group();
   public readonly config: ViewmodelConfig = { ...DEFAULT_VIEWMODEL_CONFIG };
-  public readonly weaponFit: WeaponFitConfig = { ...DEFAULT_WEAPON_FIT };
 
-  public rightHandSocket: THREE.Object3D | null = null;
-  public leftHandSocket: THREE.Object3D | null = null;
   public loaded = false;
   public weaponLoaded = false;
   public studioMode = false;
@@ -156,9 +139,24 @@ export class ViewmodelSystem {
   private readonly weaponProfiles: Record<string, WeaponProfile> = structuredClone(initialWeaponProfiles);
   private readonly bones = new Map<string, THREE.Object3D>();
   private readonly restQuats = new Map<string, THREE.Quaternion>();
-  private readonly savedBoneDeltas = new Map<string, [number, number, number]>(
-    Object.entries(initialProfile.bones ?? {})
-  );
+  private readonly armMeshes: THREE.SkinnedMesh[] = [];
+  private solvers: Record<Side, ArmSolver> | null = null;
+  /** The gun and both wrists, in `modelAnchor`'s space. */
+  private readonly gunPos = new THREE.Vector3();
+  private readonly gunQuat = new THREE.Quaternion();
+  /** Rig Studio: the pose at the playhead of a clip, edited in place of the profile. */
+  private working: WeaponProfile | null = null;
+  private readonly rest = new PoseSample();
+  private readonly pose = new PoseSample();
+  private readonly fadeFrom = new PoseSample();
+  private fadeLeft = 0;
+  private fadeSec = 1;
+  private readonly compiled = new Map<string, CompiledClip>();
+  private actionClip: CompiledClip | null = null;
+  /** The built-in moves: an offset for everything, and how far each part has gone. */
+  private readonly act = { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0, shutter: 0, trigger: 0, bolt: 0, mag: 0, open: 0, lift: 0, swing: 0 };
+  private poseDirty = true;
+  private armsSwung = false;
 
   // Muzzle flash
   private muzzleFlashMesh: THREE.Mesh;
@@ -202,6 +200,9 @@ export class ViewmodelSystem {
   private actionTimer = 0;
   private actionDuration = 0;
   private lastReloadNotified = false;
+  /** Working the bolt after a shot: seconds in, and how long it takes. */
+  private boltTimer = 0;
+  private boltDuration = 0;
 
   // Reusable scratch math objects
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -211,6 +212,12 @@ export class ViewmodelSystem {
   private readonly tmpInvCamQuat = new THREE.Quaternion();
   private readonly tmpEnvQuat = new THREE.Quaternion();
   private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpMat = new THREE.Matrix4();
+  private readonly tmpMatB = new THREE.Matrix4();
+  private readonly unitScale = new THREE.Vector3(1, 1, 1);
+  private readonly wristPos = new THREE.Vector3();
+  private readonly wristQuat = new THREE.Quaternion();
 
   constructor(aspect: number, _atmosphere: AtmospherePresetId = 'crimson') {
     this.camera = new THREE.PerspectiveCamera(this.config.fov, aspect, 0.01, 10.0);
@@ -224,13 +231,6 @@ export class ViewmodelSystem {
     this.sunLight.position.set(2.5, 1.5, -3.5);
 
     this.scene.add(this.ambientLight, this.hemiLight, this.beaconLight, this.sunLight);
-
-    // Muzzle anchor (draggable in Rig Studio via `Muzzle Tip` / hotkey M)
-    this.muzzleAnchor.position.set(
-      initialProfile.muzzle[0],
-      initialProfile.muzzle[1],
-      initialProfile.muzzle[2]
-    );
 
     const flashGeo = new THREE.SphereGeometry(1.4, 8, 6);
     flashGeo.scale(0.85, 2.0, 0.85);
@@ -258,6 +258,7 @@ export class ViewmodelSystem {
 
     this.muzzleAnchor.add(this.muzzleFlashMesh, this.muzzleLight, this.muzzleMarker);
     this.weaponAnchor.add(this.muzzleAnchor);
+    this.modelAnchor.add(this.weaponAnchor);
 
     this.root.add(this.animPivot);
     this.animPivot.add(this.modelAnchor);
@@ -277,6 +278,7 @@ export class ViewmodelSystem {
           if ((obj as THREE.Mesh).isMesh) {
             const mesh = obj as THREE.Mesh;
             mesh.frustumCulled = false;
+            if ((obj as THREE.SkinnedMesh).isSkinnedMesh) this.armMeshes.push(obj as THREE.SkinnedMesh);
             const mat = mesh.material as THREE.MeshStandardMaterial;
             if (mat && mat.isMeshStandardMaterial) {
               mat.roughness = Math.min(0.85, mat.roughness ?? 0.65);
@@ -293,23 +295,17 @@ export class ViewmodelSystem {
 
         this.modelAnchor.add(model);
 
-        const rPalm = this.bones.get('R_palm_039') ?? this.bones.get('R_wrist_026');
-        const lPalm = this.bones.get('L_palm_015') ?? this.bones.get('L_wrist_03');
-        if (rPalm) {
-          this.rightHandSocket = new THREE.Object3D();
-          this.rightHandSocket.name = 'weapon_socket_right';
-          this.rightHandSocket.add(this.weaponAnchor);
-          rPalm.add(this.rightHandSocket);
-        }
-        if (lPalm) {
-          this.leftHandSocket = new THREE.Object3D();
-          this.leftHandSocket.name = 'weapon_socket_left';
-          lPalm.add(this.leftHandSocket);
-        }
-
+        const solver = (side: Side): ArmSolver => {
+          const names = ARM_BONES[side];
+          return new ArmSolver(
+            this.bones.get(names.arm)!, this.bones.get(names.elbow)!, this.bones.get(names.wrist)!,
+            (bone, out) => this.basePose(bone, out), this.modelAnchor
+          );
+        };
+        this.solvers = { R: solver('R'), L: solver('L') };
         this.loaded = true;
-        this.applyPose();
-        this.loadWeapon(this.activeWeaponId, initialProfile.model, false);
+        this.applyProfile();
+        this.loadWeapon(this.activeWeaponId);
       },
       undefined,
       (err) => {
@@ -323,56 +319,21 @@ export class ViewmodelSystem {
   }
 
   public switchWeapon(weaponId: string, modelPath?: string): void {
-    // Save current weapon edits into in-memory profile before switching
-    this.saveActiveIntoProfiles();
-
     const nextPath = modelPath ?? this.weaponProfiles[weaponId]?.model ?? `/models/${weaponId}.glb`;
     if (!this.weaponProfiles[weaponId]) {
-      this.weaponProfiles[weaponId] = {
-        model: nextPath,
-        targetLength: 24,
-        muzzle: [0, 12, 0],
-        weaponFit: {
-          offsetX: 0,
-          offsetY: 0,
-          offsetZ: 0,
-          rotX: 0,
-          rotY: 0,
-          rotZ: 0,
-          scale: 1,
-          rArmPitch: 0,
-          rArmYaw: 0,
-          rArmRoll: 0,
-          rElbowPitch: 0,
-          rGripCurl: 0.5,
-          lArmDrop: 0.5,
-        },
-        bones: {},
-      };
+      // A model without a profile starts from the pose of the gun in hand
+      const from = this.weaponProfiles[this.activeWeaponId];
+      this.weaponProfiles[weaponId] = structuredClone({
+        model: nextPath, targetLength: 72, muzzle: [0, 0, 0] as Triple, gun: from.gun, hands: from.hands, bones: from.bones,
+      });
     }
-
     this.activeWeaponId = weaponId;
-    const profile = this.weaponProfiles[weaponId];
-
-    // Load profile's saved fit, muzzle, and bones
-    Object.assign(this.weaponFit, profile.weaponFit);
-    this.muzzleAnchor.position.set(profile.muzzle[0], profile.muzzle[1], profile.muzzle[2]);
-    this.savedBoneDeltas.clear();
-    for (const [name, bone] of this.bones.entries()) {
-      const rest = this.restQuats.get(name);
-      if (!rest) continue;
-      const d = profile.bones[name];
-      if (d) {
-        this.savedBoneDeltas.set(name, [...d] as [number, number, number]);
-        this.tmpEuler.set(d[0], d[1], d[2], 'YXZ');
-        this.tmpQuat.setFromEuler(this.tmpEuler);
-        bone.quaternion.copy(rest).multiply(this.tmpQuat);
-      } else {
-        bone.quaternion.copy(rest);
-      }
-    }
-
-    this.loadWeapon(weaponId, nextPath, !this.weaponProfiles[weaponId].muzzle);
+    this.working = null;
+    this.action = 'none';
+    this.actionClip = null;
+    this.fadeLeft = 0;
+    this.applyProfile();
+    this.loadWeapon(weaponId);
   }
 
   /** Loads weapon models ahead of time, so equipping one mid-run is instant. */
@@ -385,11 +346,19 @@ export class ViewmodelSystem {
     return this.weaponModels.get(id)?.group ?? null;
   }
 
-  /** Equips a weapon with a quick raise from the lowered pose. Its model should be preloaded. */
+  /** Equips a weapon with its own move, or a quick raise from the lowered pose. Its model should be preloaded. */
   public equip(weaponId: string): void {
     if (weaponId !== this.activeWeaponId) this.switchWeapon(weaponId);
+    this.playEquip();
+  }
+
+  public playEquip(): void {
+    const clip = this.getCompiled('equip');
+    this.actionClip = null;
     this.action = 'none';
-    this.sprintBlend = 1;
+    this.fadeLeft = 0;
+    this.sprintBlend = clip ? 0 : 1;
+    if (clip) this.begin('equip', clip.length);
   }
 
   private loadModel(weaponId: string, modelPath: string): Promise<WeaponModel> {
@@ -411,7 +380,13 @@ export class ViewmodelSystem {
 
   private prepareModel(weaponId: string, gun: THREE.Group): WeaponModel {
     const profile = this.weaponProfiles[weaponId];
-    const model: WeaponModel = { group: new THREE.Group(), shutter: null, trigger: null, magazine: [] };
+    const isNew = profile !== undefined && profile.muzzle.every((v) => v === 0);
+    if (isNew && profile.modelYaw === undefined) {
+      const raw = new THREE.Box3().setFromObject(gun).getSize(new THREE.Vector3());
+      profile.modelYaw = raw.x > raw.z ? Math.PI / 2 : 0;
+    }
+    const model: WeaponModel = { group: new THREE.Group(), shutter: null, trigger: null, bolt: null, hinge: null, magazine: [] };
+    for (const name of profile?.hide ?? []) gun.getObjectByName(name)?.removeFromParent();
     gun.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
@@ -427,13 +402,13 @@ export class ViewmodelSystem {
       else if (obj.name === 'Trigger_low') model.trigger = { obj, restRotX: obj.rotation.x };
       else if (obj.name === 'Magazine_low') {
         // Travel per unit of magazine drop, in the part's own space
-        model.magazine.push({ obj, rest: obj.position.clone(), travel: new THREE.Vector3(0, -0.2, -1) });
+        model.magazine.push(magazinePart(obj, new THREE.Vector3(0, -0.2, -1)));
       }
     });
     // Some models point their barrel along another axis; the profile turns them to face -Z
-    gun.rotation.y = profile?.modelYaw ?? 0;
+    gun.rotation.set(profile?.modelPitch ?? 0, profile?.modelYaw ?? 0, 0);
 
-    // Auto-normalize any Sketchfab/FBX weapon scale so weaponFit.scale = 1.0
+    // Auto-normalize any Sketchfab/FBX weapon scale so a gun scale of 0.014
     // always corresponds to a consistent target length in fp_arms hand space.
     const normGroup = model.group;
     normGroup.add(gun);
@@ -446,34 +421,53 @@ export class ViewmodelSystem {
     normGroup.scale.setScalar((profile?.targetLength ?? 24.0) / maxDim);
     normGroup.updateMatrixWorld(true);
 
+    const bolt = profile?.bolt && gun.getObjectByName(profile.bolt.part);
+    if (bolt?.parent) {
+      const toLocal = bolt.parent.matrixWorld.clone().invert();
+      const travel = new THREE.Vector3(...profile.bolt!.travel).applyMatrix4(toLocal).sub(new THREE.Vector3().applyMatrix4(toLocal));
+      model.bolt = { obj: bolt, rest: bolt.position.clone(), travel };
+    }
+    const swing = profile?.hinge && gun.getObjectByName(profile.hinge.part);
+    if (swing) {
+      const pivot = new THREE.Group();
+      pivot.position.set(...profile.hinge!.at).divideScalar(normGroup.scale.x);
+      normGroup.add(pivot);
+      pivot.updateMatrixWorld(true);
+      pivot.attach(swing);
+      model.hinge = { pivot, angle: profile.hinge!.angle };
+    }
+
+    if (isNew) {
+      const b = new THREE.Box3().setFromObject(normGroup);
+      profile.muzzle = [0, b.max.y * 0.5, b.min.z];
+    }
+
     // The MP-18's side-mounted drum is many small meshes that slide out together to the gun's left
     gun.traverse((obj) => {
       if (!MP18_MAGAZINE_PARTS.has(obj.name) || !obj.parent) return;
       const toLocal = obj.parent.matrixWorld.clone().invert();
       const travel = new THREE.Vector3(-1, -0.45, 0).applyMatrix4(toLocal).sub(new THREE.Vector3().applyMatrix4(toLocal));
-      model.magazine.push({ obj, rest: obj.position.clone(), travel });
+      model.magazine.push(magazinePart(obj, travel));
     });
+    normGroup.updateMatrixWorld(true);
+    for (const part of model.magazine) {
+      part.toGun.copy(part.obj.parent!.matrixWorld);
+      part.fromGun.copy(part.toGun).invert();
+    }
     return model;
   }
 
-  private loadWeapon(weaponId: string, modelPath: string, autoPlaceMuzzle: boolean): void {
+  private loadWeapon(weaponId: string): void {
     this.weaponLoaded = false;
     if (this.activeModel) this.activeModel.group.visible = false;
     this.activeModel = null;
 
     const show = (model: WeaponModel): void => {
       if (this.activeWeaponId !== weaponId) return; // switched again while this one was loading
-      const profile = this.weaponProfiles[weaponId];
-      if (autoPlaceMuzzle) {
-        const box = new THREE.Box3().setFromObject(model.group);
-        this.muzzleAnchor.position.set(0, box.max.y * 0.98, (box.max.z + box.min.z) * 0.25);
-      } else if (profile?.muzzle) {
-        this.muzzleAnchor.position.set(profile.muzzle[0], profile.muzzle[1], profile.muzzle[2]);
-      }
       this.activeModel = model;
       model.group.visible = true;
       this.weaponLoaded = true;
-      this.applyWeaponFit();
+      this.applyProfile();
     };
 
     const ready = this.weaponModels.get(weaponId);
@@ -481,371 +475,442 @@ export class ViewmodelSystem {
       show(ready);
       return;
     }
+    const modelPath = this.weaponProfiles[weaponId].model;
     this.loadModel(weaponId, modelPath).then(show, (err) => {
       console.error(`[ViewmodelSystem] Failed to load ${modelPath}:`, err);
     });
+  }
+
+  /** Rig Studio: turns the active gun's model a quarter turn, for one that does not point its barrel along -Z. */
+  public turnModel(): void {
+    const profile = this.profile;
+    profile.modelYaw = ((profile.modelYaw ?? 0) + Math.PI / 2) % (Math.PI * 2);
+    this.reloadModel(this.activeWeaponId);
+  }
+
+  private reloadModel(id: string): void {
+    this.weaponModels.get(id)?.group.removeFromParent();
+    this.weaponModels.delete(id);
+    this.weaponLoads.delete(id);
+    if (id === this.activeWeaponId) this.loadWeapon(id);
   }
 
   public getBone(name: string): THREE.Object3D | undefined {
     return this.bones.get(name);
   }
 
-  public getRestQuat(name: string): THREE.Quaternion | undefined {
-    return this.restQuats.get(name);
+  /** The active gun's whole pose. Edit it in place, then call `applyProfile()`. */
+  public get profile(): WeaponProfile {
+    return this.working ?? this.restProfile;
   }
 
-  /** Capture all bones whose rotation differs from rest as `[rx, ry, rz]` Euler deltas (radians). */
-  public captureAllBoneDeltas(): Record<string, [number, number, number]> {
-    const out: Record<string, [number, number, number]> = {};
-    for (const [name, bone] of this.bones.entries()) {
-      const rest = this.restQuats.get(name);
-      if (!rest) continue;
-      const dq = rest.clone().invert().multiply(bone.quaternion);
-      const e = new THREE.Euler().setFromQuaternion(dq, 'YXZ');
-      if (Math.abs(e.x) + Math.abs(e.y) + Math.abs(e.z) > 0.002) {
-        out[name] = [Number(e.x.toFixed(4)), Number(e.y.toFixed(4)), Number(e.z.toFixed(4))];
-      }
-    }
+  /** The active gun as it is saved. While a clip is shown, `profile` is the pose at its playhead instead. */
+  public get restProfile(): WeaponProfile {
+    return this.weaponProfiles[this.activeWeaponId];
+  }
+
+  // --- Clips ---
+
+  private getCompiled(id: ClipId): CompiledClip | null {
+    const clip = this.restProfile.clips?.[id];
+    if (!clip) return null;
+    const key = `${this.activeWeaponId}/${id}`;
+    let out = this.compiled.get(key);
+    if (!out) this.compiled.set(key, (out = compileClip(clip, this.restProfile)));
     return out;
   }
 
-  /** Capture live bone deltas into `savedBoneDeltas` so exiting Rig Studio preserves every joint. */
-  public commitLiveBones(): void {
-    this.savedBoneDeltas.clear();
-    const all = this.captureAllBoneDeltas();
-    for (const [name, delta] of Object.entries(all)) {
-      this.savedBoneDeltas.set(name, delta);
-    }
+  /** Call after editing a clip. */
+  public clipsChanged(): void {
+    this.compiled.clear();
   }
 
-  public getPoseSlots(weaponId = this.activeWeaponId): PoseSlotId[] {
-    const p = this.weaponProfiles[weaponId]?.poses;
-    if (!p) return [];
-    return Object.keys(p) as PoseSlotId[];
+  /** The parts of the active gun that can move. */
+  public getParts(): PartId[] {
+    const m = this.activeModel;
+    if (!m) return [];
+    const out: PartId[] = [];
+    if (m.shutter || m.bolt) out.push('bolt');
+    if (m.hinge) out.push('hinge');
+    if (m.magazine.length) out.push('magazine');
+    if (m.trigger) out.push('trigger');
+    return out;
   }
 
-  public hasPose(slot: PoseSlotId, weaponId = this.activeWeaponId): boolean {
-    return Boolean(this.weaponProfiles[weaponId]?.poses?.[slot]);
+  /** How far a part is out right now, 0 to 1. */
+  public partAmount(id: PartId): number {
+    const { act, pose } = this;
+    if (!Number.isNaN(pose.parts[id])) return pose.parts[id];
+    if (id === 'hinge') return act.open;
+    if (id === 'magazine') return act.mag / MAGAZINE_TRAVEL;
+    if (id === 'trigger') return act.trigger / TRIGGER_TURN;
+    return this.activeModel?.bolt ? act.bolt : act.shutter / SHUTTER_TRAVEL;
   }
 
-  /** Capture the current gun transform + ALL modified bones into a named keyframe pose slot. */
-  public keyPose(slot: PoseSlotId): void {
-    this.syncWeaponFitFromRig();
-    this.commitLiveBones();
-    const profile = this.weaponProfiles[this.activeWeaponId];
-    if (!profile) return;
-    if (!profile.poses) profile.poses = {};
-    const wfCopy = Object.fromEntries(
-      Object.entries(this.weaponFit).map(([k, v]) => [k, Number((v as number).toFixed(4))])
-    ) as unknown as WeaponFitConfig;
-    const bonesCopy = this.captureAllBoneDeltas();
-    profile.poses[slot] = { weaponFit: wfCopy, bones: bonesCopy };
-
-    // Keep base profile synced when keying `idle`
-    if (slot === 'idle') {
-      profile.weaponFit = structuredClone(wfCopy);
-      profile.bones = structuredClone(bonesCopy);
-    }
+  public get magazineHeld(): boolean {
+    return this.pose.held;
   }
 
-  /** Load a named pose slot onto the live rig for editing in Rig Studio. */
-  public loadPose(slot: PoseSlotId): boolean {
-    const profile = this.weaponProfiles[this.activeWeaponId];
-    if (!profile) return false;
-    const pose = profile.poses?.[slot];
-    const source: PoseKeyframe = pose ?? profile.poses?.idle ?? { weaponFit: profile.weaponFit, bones: profile.bones };
-
-    Object.assign(this.weaponFit, source.weaponFit);
-    this.weaponAnchor.position.set(this.weaponFit.offsetX, this.weaponFit.offsetY, this.weaponFit.offsetZ);
-    this.weaponAnchor.rotation.set(this.weaponFit.rotX, this.weaponFit.rotY, this.weaponFit.rotZ, 'YXZ');
-    this.weaponAnchor.scale.setScalar(this.weaponFit.scale);
-
-    this.savedBoneDeltas.clear();
-    for (const [name, bone] of this.bones.entries()) {
-      const rest = this.restQuats.get(name);
-      if (!rest) continue;
-      const d = source.bones[name];
-      if (d) {
-        this.savedBoneDeltas.set(name, [...d] as [number, number, number]);
-        this.tmpEuler.set(d[0], d[1], d[2], 'YXZ');
-        this.tmpQuat.setFromEuler(this.tmpEuler);
-        bone.quaternion.copy(rest).multiply(this.tmpQuat);
-      } else {
-        bone.quaternion.copy(rest);
+  /** Rig Studio: shows a clip at `t`. The pose there can be edited through `profile`, then read with `readGunKey` and `readHandKey`. */
+  public showClip(id: ClipId, t: number): void {
+    const rest = this.restProfile;
+    const clip = this.getCompiled(id);
+    const pose = this.pose;
+    const { clips: _clips, ...own } = rest;
+    const working: WeaponProfile = (this.working = structuredClone(own));
+    if (clip) {
+      sampleClip(clip, t, pose);
+      const { gun } = working;
+      gun.pos = [pose.gun[0], pose.gun[1], pose.gun[2]];
+      gun.rot = toTriple(this.tmpQuat.fromArray(pose.gun, 3));
+      for (const side of SIDES) {
+        const from = pose[side];
+        working.hands[side].onGun = pose.onGun[side];
+        working.hands[side].elbow = from[7];
+        this.writeWrist(side, this.wristPos.fromArray(from), this.wristQuat.fromArray(from, 3));
+        HAND_BONES[side].forEach((name, i) => {
+          working.bones[name] = [from[JOINTS_AT + i * 3], from[JOINTS_AT + 1 + i * 3], from[JOINTS_AT + 2 + i * 3]];
+        });
       }
     }
-    return Boolean(pose);
+    this.action = 'none';
+    this.actionClip = null;
+    this.fadeLeft = 0;
+    this.applyProfile();
+    this.builtInMove(id, t);
+    if (clip) sampleClip(clip, t, pose);
+    this.applyParts(clip ? pose : null);
   }
 
-  /** Blend smoothly between the `idle` base pose and a keyed action peak pose (`blend`: 0..1). */
-  private applyBlendedKeyframe(slot: PoseSlotId, blend: number): boolean {
-    const profile = this.weaponProfiles[this.activeWeaponId];
-    const target = profile?.poses?.[slot];
-    if (!target) return false;
-    const base: PoseKeyframe = profile?.poses?.idle ?? { weaponFit: profile.weaponFit, bones: profile.bones };
+  public leaveClip(): void {
+    if (!this.working) return;
+    this.working = null;
+    this.applyProfile();
+    this.builtInMove('none', 0);
+    this.applyParts(null);
+  }
 
-    const wfA = base.weaponFit;
-    const wfB = target.weaponFit;
-    this.weaponAnchor.position.set(
-      THREE.MathUtils.lerp(wfA.offsetX, wfB.offsetX, blend),
-      THREE.MathUtils.lerp(wfA.offsetY, wfB.offsetY, blend),
-      THREE.MathUtils.lerp(wfA.offsetZ, wfB.offsetZ, blend)
+  /** The gun's place now, as a key. Null when it is at rest. */
+  public readGunKey(): GunKey | null {
+    const { gun } = this.profile;
+    const rest = this.restProfile.gun;
+    const turn = setQuat(new THREE.Quaternion(), gun.rot).multiply(setQuat(new THREE.Quaternion(), rest.rot).invert());
+    const pos = gun.pos.map((n, i) => n - rest.pos[i]) as Triple;
+    if (Math.hypot(...pos) < 1e-5 && Math.abs(turn.w) > 1 - 1e-9) return null;
+    return { pos, rot: toTriple(turn) };
+  }
+
+  public readHandKey(side: Side): HandKey | null {
+    const { hands, bones } = this.profile;
+    const rest = this.restProfile;
+    const hand = hands[side];
+    const home = rest.hands[side];
+    const turn = setQuat(new THREE.Quaternion(), hand.rot).angleTo(setQuat(new THREE.Quaternion(), home.rot));
+    const move = Math.hypot(...hand.pos.map((n, i) => n - home.pos[i])) * (hand.onGun ? rest.gun.scale : 1);
+    const same = (name: string): boolean => [0, 1, 2].every((i) => Math.abs((bones[name]?.[i] ?? 0) - (rest.bones[name]?.[i] ?? 0)) < 1e-5);
+    if (hand.onGun === home.onGun && move < 1e-5 && turn < 1e-4 && Math.abs(hand.elbow - home.elbow) < 1e-5 && HAND_BONES[side].every(same)) return null;
+    const joints: Record<string, Triple> = {};
+    for (const name of HAND_BONES[side]) if (bones[name]?.some((n) => n !== 0)) joints[name] = [...bones[name]];
+    return { ...structuredClone(hand), bones: joints };
+  }
+
+  /** The built-in move as a clip, to start from. `seconds`: how long the game gives this move. */
+  public bakeClip(id: ClipId, seconds: number, recoil: number): Clip {
+    this.leaveClip();
+    this.fireKick = recoil;
+    const model = this.activeModel;
+    if (id === 'equip') {
+      Object.assign(this.act, { x: 0, z: 0, yaw: 0, lift: 0, swing: 0, ...LOWERED });
+      return { length: EQUIP_SEC, gun: [{ t: 0, at: this.bakeKey().gun }] };
+    }
+    const kick = Math.min(KICK_SEC, seconds);
+    const length = id === 'melee' ? MELEE_SEC : id === 'reload' || model?.bolt ? seconds : kick;
+    const times = id === 'reload' ? [0.12, 0.3, 0.5, 0.7, 0.88]
+      : id === 'melee' ? [0.13, 0.26, 0.33, 0.42, 0.55, 0.75]
+      : [0, 0.2, 0.45, 0.75].map((t) => (t * kick) / length);
+    if (id === 'fire' && model?.bolt) times.push(0.45, 0.6, 0.75);
+    const clip: Clip = { length, gun: [], parts: {} };
+    const left: Key<HandKey>[] = [];
+    for (const t of times.sort((a, b) => a - b)) {
+      this.builtInMove(id, id === 'fire' ? Math.min(1, (t * length) / kick) : t);
+      if (id === 'fire' && model?.bolt) this.rockForBolt(this.boltAt(t));
+      const key = this.bakeKey();
+      clip.gun!.push({ t, at: key.gun });
+      if (id === 'reload' && !this.restProfile.hands.L.onGun) left.push({ t, at: key.left });
+    }
+    if (left.length) clip.L = left;
+    const parts = this.getParts();
+    const put = (part: PartId, keys: Array<[number, number]>): void => {
+      if (parts.includes(part)) clip.parts![part] = keys.map(([t, at]): PartKey => ({ t, at, ease: 'smooth' }));
+    };
+    if (id === 'fire') {
+      put('bolt', model?.bolt ? [[0.3, 0], [0.6, 1], [0.9, 0]] : [[0, 0.87], [0.35, 0.33], [0.7, 0.06]]);
+      put('trigger', [[0.5, 1]]);
+    } else if (id === 'reload') {
+      put('magazine', [[0.15, 0], [0.4, 1], [0.65, 0]]);
+      put('hinge', [[0.05, 0], [0.25, 1], [0.72, 1], [0.9, 0]]);
+      put('bolt', [[0.68, 0], [0.815, 1], [0.95, 0]]);
+      clip.sounds = [{ t: 0, id: 'player:reload' }, { t: 0.95, id: 'player:reload_end' }];
+    }
+    this.builtInMove('none', 0);
+    this.poseDirty = true;
+    this.poseArms(null, 0, 0);
+    return clip;
+  }
+
+  /** The gun and the left hand where `act` puts them. That offset sits outside the arms, so it is brought inside. */
+  private bakeKey(): { gun: GunKey; left: HandKey } {
+    const { act } = this;
+    this.poseDirty = true;
+    this.poseArms(null, 0, 0);
+    this.modelAnchor.updateMatrix();
+    const offset = new THREE.Matrix4().compose(
+      new THREE.Vector3(act.x, act.y, act.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(act.pitch, act.yaw, act.roll, 'YXZ')), this.unitScale
     );
-    this.weaponAnchor.scale.setScalar(THREE.MathUtils.lerp(wfA.scale, wfB.scale, blend));
-    this.tmpEuler.set(wfA.rotX, wfA.rotY, wfA.rotZ, 'YXZ');
-    this.tmpQuatA.setFromEuler(this.tmpEuler);
-    this.tmpEuler.set(wfB.rotX, wfB.rotY, wfB.rotZ, 'YXZ');
-    this.tmpQuatB.setFromEuler(this.tmpEuler);
-    this.weaponAnchor.quaternion.slerpQuaternions(this.tmpQuatA, this.tmpQuatB, blend);
-
-    // Slerp every bone present in either base or target pose
-    const boneNames = new Set<string>([...Object.keys(base.bones), ...Object.keys(target.bones)]);
-    for (const name of boneNames) {
-      const bone = this.bones.get(name);
-      const rest = this.restQuats.get(name);
-      if (!bone || !rest) continue;
-      const dA = base.bones[name];
-      const dB = target.bones[name];
-      if (dA) {
-        this.tmpEuler.set(dA[0], dA[1], dA[2], 'YXZ');
-        this.tmpQuatA.copy(rest).multiply(this.tmpQuat.setFromEuler(this.tmpEuler));
-      } else {
-        this.tmpQuatA.copy(rest);
-      }
-      if (dB) {
-        this.tmpEuler.set(dB[0], dB[1], dB[2], 'YXZ');
-        this.tmpQuatB.copy(rest).multiply(this.tmpQuat.setFromEuler(this.tmpEuler));
-      } else {
-        this.tmpQuatB.copy(rest);
-      }
-      bone.quaternion.slerpQuaternions(this.tmpQuatA, this.tmpQuatB, blend);
-    }
-    return true;
-  }
-
-  private saveActiveIntoProfiles(): void {
-    // Outside Rig Studio the live rig may be halfway through a reload, so only the studio reads it back
-    if (this.studioMode) {
-      this.syncWeaponFitFromRig();
-      this.commitLiveBones();
-    }
-    const w = this.weaponFit;
-    const prev = this.weaponProfiles[this.activeWeaponId];
-    this.weaponProfiles[this.activeWeaponId] = {
-      ...prev,
-      model: prev?.model ?? `/models/${this.activeWeaponId}.glb`,
-      targetLength: prev?.targetLength ?? 24,
-      muzzle: [
-        Number(this.muzzleAnchor.position.x.toFixed(3)),
-        Number(this.muzzleAnchor.position.y.toFixed(3)),
-        Number(this.muzzleAnchor.position.z.toFixed(3)),
-      ],
-      weaponFit: Object.fromEntries(
-        Object.entries(w).map(([k, v]) => [k, Number((v as number).toFixed(4))])
-      ) as unknown as WeaponFitConfig,
-      bones: this.studioMode ? this.captureAllBoneDeltas() : Object.fromEntries(this.savedBoneDeltas),
-      ...(prev?.poses ? { poses: structuredClone(prev.poses) } : {}),
-    };
-  }
-
-  /** Export the complete multi-weapon rig state (arms framing + ALL weapon profiles). */
-  public exportFullRig(): SavedRigData {
-    this.saveActiveIntoProfiles();
-    const c = this.config;
+    offset.premultiply(this.modelAnchor.matrix.clone().invert()).multiply(this.modelAnchor.matrix);
+    const turn = new THREE.Quaternion();
+    offset.decompose(new THREE.Vector3(), turn, new THREE.Vector3());
+    const rest = this.restProfile;
+    const pos = this.gunPos.clone().applyMatrix4(offset).sub(new THREE.Vector3().fromArray(rest.gun.pos));
+    const rot = turn.clone().multiply(this.gunQuat).multiply(setQuat(new THREE.Quaternion(), rest.gun.rot).invert());
+    const wrist = new THREE.Vector3();
+    const wristQ = new THREE.Quaternion();
+    this.solvers?.L.readWrist(wrist, wristQ);
+    const bones: Record<string, Triple> = {};
+    for (const name of HAND_BONES.L) if (rest.bones[name]) bones[name] = [...rest.bones[name]];
     return {
-      activeWeapon: this.activeWeaponId,
-      viewmodel: {
-        offsetX: Number(c.offsetX.toFixed(4)),
-        offsetY: Number(c.offsetY.toFixed(4)),
-        offsetZ: Number(c.offsetZ.toFixed(4)),
-        rotX: Number(c.rotX.toFixed(4)),
-        rotY: Number(c.rotY.toFixed(4)),
-        rotZ: Number(c.rotZ.toFixed(4)),
-        scale: Number(c.scale.toFixed(4)),
-        fov: Number(c.fov.toFixed(1)),
-        idleSway: Number(c.idleSway.toFixed(3)),
-        walkBob: Number(c.walkBob.toFixed(3)),
-        lookSway: Number(c.lookSway.toFixed(3)),
-      },
-      weapons: structuredClone(this.weaponProfiles),
+      gun: { pos: pos.toArray(), rot: toTriple(rot) },
+      left: { onGun: false, pos: wrist.applyMatrix4(offset).toArray(), rot: toTriple(wristQ.premultiply(turn)), elbow: rest.hands.L.elbow, bones },
     };
   }
 
-  /**
-   * Read the live modelAnchor, weaponAnchor transform, and bone rotations back into
-   * `config` / `weaponFit` after dragging gizmos in Rig Studio (`F3`).
-   */
-  public syncWeaponFitFromRig(): WeaponFitConfig {
-    // Sync Arms Root framing from modelAnchor
-    this.config.offsetX = this.modelAnchor.position.x;
-    this.config.offsetY = this.modelAnchor.position.y;
-    this.config.offsetZ = this.modelAnchor.position.z;
-    const mEuler = new THREE.Euler().setFromQuaternion(this.modelAnchor.quaternion, 'YXZ');
-    this.config.rotX = mEuler.x;
-    this.config.rotY = mEuler.y;
-    this.config.rotZ = mEuler.z;
-    this.config.scale = this.modelAnchor.scale.x;
-
-    const wf = this.weaponFit;
-    wf.offsetX = this.weaponAnchor.position.x;
-    wf.offsetY = this.weaponAnchor.position.y;
-    wf.offsetZ = this.weaponAnchor.position.z;
-    const wEuler = new THREE.Euler().setFromQuaternion(this.weaponAnchor.quaternion, 'YXZ');
-    wf.rotX = wEuler.x;
-    wf.rotY = wEuler.y;
-    wf.rotZ = wEuler.z;
-    wf.scale = this.weaponAnchor.scale.x;
-
-    const readDeltaEuler = (name: string): THREE.Euler | null => {
-      const bone = this.bones.get(name);
-      const rest = this.restQuats.get(name);
-      if (!bone || !rest) return null;
-      const dq = rest.clone().invert().multiply(bone.quaternion);
-      return new THREE.Euler().setFromQuaternion(dq, 'YXZ');
-    };
-
-    const rArm = readDeltaEuler('R_arm_024');
-    if (rArm) {
-      wf.rArmPitch = rArm.x;
-      wf.rArmYaw = rArm.y;
-      wf.rArmRoll = rArm.z;
-    }
-    const rElbow = readDeltaEuler('R_elbow_025');
-    if (rElbow) {
-      wf.rElbowPitch = rElbow.x;
-    }
-    const lArm = readDeltaEuler('L_arm_01');
-    if (lArm) {
-      wf.lArmDrop = lArm.x;
-    }
-    return { ...wf };
+  public setProfile(weaponId: string, profile: WeaponProfile): void {
+    const yaw = this.weaponProfiles[weaponId]?.modelYaw;
+    this.weaponProfiles[weaponId] = profile;
+    this.compiled.clear();
+    if (yaw !== profile.modelYaw) this.reloadModel(weaponId);
   }
 
-  public rotateBoneAdditive(name: string, rx: number, ry: number, rz: number): void {
-    const bone = this.bones.get(name);
-    const rest = this.restQuats.get(name);
-    if (!bone || !rest) return;
-    this.tmpEuler.set(rx, ry, rz, 'YXZ');
-    this.tmpQuat.setFromEuler(this.tmpEuler);
-    bone.quaternion.copy(rest).multiply(this.tmpQuat);
+  public getProfile(weaponId: string): WeaponProfile | undefined {
+    return this.weaponProfiles[weaponId];
   }
 
-  /** Reset a single bone back to its authored rest quaternion (or clear from saved deltas). */
-  public resetBone(name: string): void {
-    const bone = this.bones.get(name);
-    const rest = this.restQuats.get(name);
-    if (bone && rest) {
-      bone.quaternion.copy(rest);
+  public getSolver(side: Side): ArmSolver | null {
+    return this.solvers?.[side] ?? null;
+  }
+
+  public getRest(boneName: string): THREE.Quaternion | undefined {
+    return this.restQuats.get(boneName);
+  }
+
+  /** An action is playing, so the pose on screen is not the one being edited. */
+  public get busy(): boolean {
+    return this.action !== 'none';
+  }
+
+  /** What a click in Rig Studio can hit, measured in the pose shown now. */
+  public pickables(): THREE.Object3D[] {
+    for (const mesh of this.armMeshes) {
+      Object.assign(mesh, { boundingSphere: null, boundingBox: null }); // three.js keeps those of the first pose
     }
-    this.savedBoneDeltas.delete(name);
+    return this.activeModel ? [...this.armMeshes, this.activeModel.group] : this.armMeshes;
   }
 
-  /** Restore a full snapshot of arms framing + active weapon transform/muzzle + all bones (Undo/Redo). */
-  public applyRigSnapshot(data: SavedRigData): void {
-    Object.assign(this.config, data.viewmodel);
-    this.applyConfig();
+  /** The lowest point of the active gun near (x, z), within `reach`. In the gun's units. */
+  public gunUnderside(x: number, z: number, reach: number): number {
+    let low = Infinity;
+    const p = new THREE.Vector3();
+    this.weaponAnchor.updateWorldMatrix(true, false);
+    const inv = this.weaponAnchor.matrixWorld.clone().invert();
+    this.activeModel?.group.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.updateWorldMatrix(true, false);
+      const at = mesh.geometry.attributes.position;
+      const toGun = inv.clone().multiply(mesh.matrixWorld);
+      for (let i = 0; i < at.count; i++) {
+        p.fromBufferAttribute(at, i).applyMatrix4(toGun);
+        if (Math.abs(p.z - z) < reach * 2 && Math.abs(p.x - x) < reach) low = Math.min(low, p.y);
+      }
+    });
+    return Number.isFinite(low) ? low : 0;
+  }
 
-    const profile = data.weapons[this.activeWeaponId];
-    if (!profile) return;
+  /** Neutral, bright light for posing. The number of lights stays the same, so nothing recompiles. */
+  public withStudioLight(room: THREE.Texture, draw: () => void): void {
+    const { ambientLight: a, hemiLight: h, beaconLight: b, sunLight: s, scene } = this;
+    const lights = [a, h, b, s].map((l) => ({ l, color: l.color.clone(), intensity: l.intensity, pos: l.position.clone() }));
+    const ground = h.groundColor.clone();
+    const env = scene.environmentIntensity;
+    const world = scene.environment;
+    scene.environment = room; // dark metal shows only what it reflects
+    for (const { l } of lights) l.color.setHex(0xffffff);
+    h.groundColor.setHex(0x8a8a90);
+    a.intensity = 0.3;
+    h.intensity = 1.2;
+    b.intensity = 2.4;
+    b.position.set(-2, 3, 2.5);
+    s.intensity = 1.2;
+    s.position.set(3, 1, -1);
+    scene.environmentIntensity = 0.7;
+    draw();
+    for (const { l, color, intensity, pos } of lights) {
+      l.color.copy(color);
+      l.intensity = intensity;
+      l.position.copy(pos);
+    }
+    h.groundColor.copy(ground);
+    scene.environmentIntensity = env;
+    scene.environment = world;
+  }
 
-    Object.assign(this.weaponFit, profile.weaponFit);
-    this.weaponAnchor.position.set(this.weaponFit.offsetX, this.weaponFit.offsetY, this.weaponFit.offsetZ);
-    this.weaponAnchor.rotation.set(this.weaponFit.rotX, this.weaponFit.rotY, this.weaponFit.rotZ, 'YXZ');
-    this.weaponAnchor.scale.setScalar(this.weaponFit.scale);
-    this.muzzleAnchor.position.set(profile.muzzle[0], profile.muzzle[1], profile.muzzle[2]);
+  /** Shows the active profile: gun, muzzle and every joint. The arms follow on the next update. */
+  public applyProfile(): void {
+    const { gun, muzzle, bones } = this.profile;
+    this.gunPos.fromArray(gun.pos);
+    setQuat(this.gunQuat, gun.rot);
+    this.weaponAnchor.position.copy(this.gunPos);
+    this.weaponAnchor.quaternion.copy(this.gunQuat);
+    this.weaponAnchor.scale.setScalar(gun.scale);
+    this.muzzleAnchor.position.fromArray(muzzle);
+    for (const [name, bone] of this.bones) {
+      const rest = this.restQuats.get(name)!;
+      const delta = bones[name];
+      if (delta) bone.quaternion.copy(rest).multiply(setQuat(this.tmpQuat, delta));
+      else bone.quaternion.copy(rest);
+    }
+    writeRest(this.rest, this.profile);
+    if (this.studioMode && !this.working) this.compiled.clear();
+    this.poseDirty = true;
+    this.poseArms(null, 0, 0);
+  }
 
-    this.savedBoneDeltas.clear();
-    for (const [name, bone] of this.bones.entries()) {
-      const rest = this.restQuats.get(name);
-      if (!rest) continue;
-      const d = profile.bones[name];
-      if (d) {
-        this.savedBoneDeltas.set(name, [...d] as [number, number, number]);
-        this.tmpEuler.set(d[0], d[1], d[2], 'YXZ');
-        this.tmpQuat.setFromEuler(this.tmpEuler);
-        bone.quaternion.copy(rest).multiply(this.tmpQuat);
-      } else {
-        bone.quaternion.copy(rest);
+  private basePose(bone: THREE.Object3D, out: THREE.Quaternion): THREE.Quaternion {
+    out.copy(this.restQuats.get(bone.name)!);
+    const delta = this.profile.bones[bone.name];
+    return delta ? out.multiply(setQuat(this.tmpQuat, delta)) : out;
+  }
+
+  /** Where the profile puts a wrist, in `modelAnchor`'s space. */
+  public readWrist(side: Side, pos: THREE.Vector3, quat: THREE.Quaternion): void {
+    const { gun, hands } = this.profile;
+    const hand = hands[side];
+    pos.fromArray(hand.pos);
+    setQuat(quat, hand.rot);
+    if (!hand.onGun) return;
+    pos.multiplyScalar(gun.scale).applyQuaternion(this.gunQuat).add(this.gunPos);
+    quat.premultiply(this.gunQuat);
+  }
+
+  /** The reverse of `readWrist`: stores it on the gun, or in the arms' space for a free hand. */
+  public writeWrist(side: Side, pos: THREE.Vector3, quat: THREE.Quaternion): void {
+    const { gun, hands } = this.profile;
+    const hand = hands[side];
+    const p = this.tmpPos.copy(pos);
+    const q = this.tmpQuatA.copy(quat);
+    if (hand.onGun) {
+      const inv = this.tmpQuatB.copy(setQuat(this.tmpQuat, gun.rot)).invert();
+      p.sub(this.tmpDir.fromArray(gun.pos)).applyQuaternion(inv).divideScalar(gun.scale);
+      q.premultiply(inv);
+    }
+    hand.pos = p.toArray();
+    hand.rot = toTriple(q);
+  }
+
+  /** Bends both arms to their hands: at rest, in a clip, or swung by a built-in move, with the gun in the right hand. */
+  private poseArms(clip: CompiledClip | null, t: number, dt: number): void {
+    const solvers = this.solvers;
+    if (!solvers) return;
+    const { lift, swing } = this.act;
+    const moving = clip !== null || this.fadeLeft > 0 || lift > 0.001 || Math.abs(swing) > 0.001;
+    if (!moving && !this.armsSwung && !this.poseDirty) return;
+    this.armsSwung = moving;
+    this.poseDirty = false;
+    const { pose } = this;
+    if (clip) sampleClip(clip, t, pose);
+    else pose.copy(this.rest);
+    if (this.fadeLeft > 0) {
+      this.fadeLeft = Math.max(0, this.fadeLeft - dt);
+      pose.blendFrom(this.fadeFrom, THREE.MathUtils.smoothstep(1 - this.fadeLeft / this.fadeSec, 0, 1));
+    }
+    this.gunPos.fromArray(pose.gun);
+    this.gunQuat.fromArray(pose.gun, 3);
+
+    const pos = this.wristPos.fromArray(pose.R);
+    const quat = this.wristQuat.fromArray(pose.R, 3);
+    solvers.R.solve(pos, quat, pose.R[7]);
+    const swung = Math.abs(swing) > 0.001;
+    if (swung) {
+      this.bones.get(ARM_BONES.R.arm)!.quaternion.multiply(
+        this.tmpQuat.setFromEuler(this.tmpEuler.set(swing * -0.55, swing * 0.45, 0, 'YXZ')));
+      this.bones.get(ARM_BONES.R.elbow)!.quaternion.multiply(
+        this.tmpQuat.setFromEuler(this.tmpEuler.set(swing * -0.25, 0, 0, 'YXZ')));
+      // The gun keeps its place in the hand
+      this.tmpQuatA.copy(quat).invert();
+      this.gunPos.sub(pos).applyQuaternion(this.tmpQuatA);
+      this.gunQuat.premultiply(this.tmpQuatA);
+      solvers.R.readWrist(pos, quat);
+      this.gunPos.applyQuaternion(quat).add(pos);
+      this.gunQuat.premultiply(quat);
+    }
+    this.weaponAnchor.position.copy(this.gunPos);
+    this.weaponAnchor.quaternion.copy(this.gunQuat);
+
+    if (swung) this.readWrist('L', pos, quat);
+    else {
+      pos.fromArray(pose.L);
+      quat.fromArray(pose.L, 3);
+    }
+    solvers.L.solve(pos, quat, pose.L[7]);
+    if (lift > 0.001 && !this.profile.hands.L.onGun) {
+      this.bones.get(ARM_BONES.L.arm)!.quaternion.multiply(
+        this.tmpQuat.setFromEuler(this.tmpEuler.set(-lift * 0.55, lift * -0.28, lift * -0.15, 'YXZ')));
+      this.bones.get(ARM_BONES.L.elbow)!.quaternion.multiply(
+        this.tmpQuat.setFromEuler(this.tmpEuler.set(lift * -0.45, 0, 0, 'YXZ')));
+    }
+
+    for (const side of SIDES) {
+      const names = HAND_BONES[side];
+      for (let i = 0; i < names.length; i++) {
+        const k = JOINTS_AT + i * 3;
+        this.tmpQuat.setFromEuler(this.tmpEuler.set(pose[side][k], pose[side][k + 1], pose[side][k + 2], 'YXZ'));
+        this.bones.get(names[i])!.quaternion.copy(this.restQuats.get(names[i])!).multiply(this.tmpQuat);
       }
     }
   }
 
-  /** Apply heavy one-handed trench pistol stance & grip curl to the skeleton bones. */
-  public applyPose(leftReloadLift = 0, meleeSwing = 0): void {
-    if (!this.loaded) return;
-    const wf = this.weaponFit;
-
-    // 1. Start from exact authored rest pose for all saved/controlled bones
-    for (const [name, delta] of this.savedBoneDeltas.entries()) {
-      this.rotateBoneAdditive(name, delta[0], delta[1], delta[2]);
+  /** Moves bolt, barrels, magazine and trigger. A part the clip leaves alone keeps its built-in motion. */
+  private applyParts(clip: PoseSample | null): void {
+    const model = this.activeModel;
+    if (!model) return;
+    const { act } = this;
+    const at = (id: PartId, builtIn: number, full = 1): number => (clip && !Number.isNaN(clip.parts[id]) ? clip.parts[id] * full : builtIn);
+    if (model.shutter) model.shutter.obj.position.y = model.shutter.restY - at('bolt', act.shutter, SHUTTER_TRAVEL);
+    if (model.trigger) model.trigger.obj.rotation.x = model.trigger.restRotX - at('trigger', act.trigger, TRIGGER_TURN);
+    if (model.bolt) model.bolt.obj.position.copy(model.bolt.rest).addScaledVector(model.bolt.travel, at('bolt', act.bolt));
+    if (model.hinge) model.hinge.pivot.rotation.x = model.hinge.angle * at('hinge', act.open);
+    const out = at('magazine', act.mag, MAGAZINE_TRAVEL);
+    const held = clip !== null && clip.held;
+    if (held) {
+      this.tmpMat.compose(this.tmpPos.copy(clip.heldPos).divideScalar(this.restProfile.gun.scale), clip.heldQuat, this.unitScale);
     }
-
-    // 2. If a bone is NOT explicitly posed in savedBoneDeltas, apply fallback defaults
-    if (!this.savedBoneDeltas.has('R_arm_024')) {
-      this.rotateBoneAdditive('R_arm_024', wf.rArmPitch, wf.rArmYaw, wf.rArmRoll);
-    }
-    if (!this.savedBoneDeltas.has('R_elbow_025')) {
-      this.rotateBoneAdditive('R_elbow_025', wf.rElbowPitch, 0, 0);
-    }
-
-    // Layer transient melee swing cleanly on top of whatever R_arm / R_elbow pose is saved
-    if (Math.abs(meleeSwing) > 0.001) {
-      const rArm = this.bones.get('R_arm_024');
-      if (rArm) {
-        this.tmpEuler.set(meleeSwing * -0.55, meleeSwing * 0.45, 0, 'YXZ');
-        this.tmpQuat.setFromEuler(this.tmpEuler);
-        rArm.quaternion.multiply(this.tmpQuat);
-      }
-      const rElbow = this.bones.get('R_elbow_025');
-      if (rElbow) {
-        this.tmpEuler.set(meleeSwing * -0.25, 0, 0, 'YXZ');
-        this.tmpQuat.setFromEuler(this.tmpEuler);
-        rElbow.quaternion.multiply(this.tmpQuat);
-      }
-    }
-
-    // Right hand fingers: only apply blanket rGripCurl to fingers not explicitly saved in Rig Studio
-    const curl = wf.rGripCurl;
-    for (const name of RIGHT_GRIP_FINGERS) {
-      if (!this.savedBoneDeltas.has(name)) this.rotateBoneAdditive(name, curl, 0, -0.04);
-    }
-    for (const name of RIGHT_TRIGGER_FINGER) {
-      if (!this.savedBoneDeltas.has(name)) this.rotateBoneAdditive(name, curl * 0.45, 0, 0);
-    }
-    for (const name of RIGHT_THUMB) {
-      if (!this.savedBoneDeltas.has(name)) this.rotateBoneAdditive(name, curl * 0.42, 0.12, 0.15);
-    }
-
-    // Left arm: fallback drop when not explicitly saved, plus transient reload lift
-    if (!this.savedBoneDeltas.has('L_arm_01')) {
-      const lPitch = wf.lArmDrop * (1 - leftReloadLift) - leftReloadLift * 0.35;
-      this.rotateBoneAdditive('L_arm_01', lPitch, leftReloadLift * -0.28, leftReloadLift * -0.15);
-    } else if (leftReloadLift > 0.001) {
-      const lArm = this.bones.get('L_arm_01');
-      if (lArm) {
-        this.tmpEuler.set(-leftReloadLift * 0.55, leftReloadLift * -0.28, leftReloadLift * -0.15, 'YXZ');
-        this.tmpQuat.setFromEuler(this.tmpEuler);
-        lArm.quaternion.multiply(this.tmpQuat);
-      }
-    }
-    if (!this.savedBoneDeltas.has('L_elbow_02')) {
-      this.rotateBoneAdditive('L_elbow_02', leftReloadLift * -0.45, 0, 0);
-    } else if (leftReloadLift > 0.001) {
-      const lElbow = this.bones.get('L_elbow_02');
-      if (lElbow) {
-        this.tmpEuler.set(leftReloadLift * -0.45, 0, 0, 'YXZ');
-        this.tmpQuat.setFromEuler(this.tmpEuler);
-        lElbow.quaternion.multiply(this.tmpQuat);
-      }
+    for (const part of model.magazine) {
+      const { obj } = part;
+      obj.position.copy(part.rest).addScaledVector(part.travel, out);
+      obj.quaternion.copy(part.quat);
+      obj.scale.copy(part.scale);
+      if (!held) continue;
+      this.tmpMatB.compose(obj.position, obj.quaternion, obj.scale);
+      this.tmpMatB.premultiply(part.toGun).premultiply(this.tmpMat).premultiply(part.fromGun);
+      this.tmpMatB.decompose(obj.position, obj.quaternion, obj.scale);
     }
   }
 
-  public applyWeaponFit(): void {
-    const wf = this.weaponFit;
-    this.weaponAnchor.position.set(wf.offsetX, wf.offsetY, wf.offsetZ);
-    this.weaponAnchor.rotation.set(wf.rotX, wf.rotY, wf.rotZ, 'YXZ');
-    this.weaponAnchor.scale.setScalar(wf.scale);
-    this.applyPose();
+  /** Everything the studio saves: the shared framing and every gun's profile. */
+  public exportFullRig(): SavedRigData {
+    const { visible: _visible, ...framing } = this.config;
+    const round = (_key: string, v: unknown): unknown => (typeof v === 'number' ? Number(v.toFixed(5)) : v);
+    return JSON.parse(JSON.stringify({ activeWeapon: this.activeWeaponId, viewmodel: framing, weapons: this.weaponProfiles }, round));
   }
 
   public applyAtmosphere(_preset: AtmospherePresetId): void {
@@ -953,16 +1018,34 @@ export class ViewmodelSystem {
     this.camera.updateProjectionMatrix();
   }
 
-  /** `interval`: seconds between shots, so fast guns finish the kick in time. `kick` scales it. */
-  public playFire(worldCamera?: THREE.PerspectiveCamera, interval = 0.22, kick = 1): void {
-    this.action = 'fire';
+  private begin(action: ClipId, duration: number): void {
+    const clip = this.getCompiled(action);
+    if (clip || this.actionClip) {
+      this.fadeFrom.copy(this.pose);
+      this.fadeSec = this.fadeLeft = Math.min(action === 'fire' ? FIRE_BLEND_SEC : BLEND_SEC, duration * 0.25);
+    }
+    if (action === 'equip') this.fadeLeft = 0;
+    this.action = action;
+    this.actionClip = clip;
     this.actionTimer = 0;
-    this.actionDuration = Math.min(0.22, interval);
-    this.fireKick = kick;
+    this.actionDuration = duration;
+  }
+
+  /** The muzzle flash alone, for previews. */
+  public flash(): void {
     this.muzzleFlashTimer = 0.055;
     this.muzzleFlashMesh.visible = true;
     this.muzzleFlashMesh.rotation.y = Math.random() * Math.PI * 2;
     this.muzzleLight.intensity = 6.5;
+  }
+
+  /** `interval`: seconds between shots, so fast guns finish the move in time. `kick` scales the built-in one. */
+  public playFire(worldCamera?: THREE.PerspectiveCamera, interval = 0.22, kick = 1): void {
+    this.begin('fire', Math.min(this.getCompiled('fire')?.length ?? KICK_SEC, interval));
+    this.fireKick = kick;
+    this.boltTimer = 0;
+    this.boltDuration = interval;
+    this.flash();
 
     if (worldCamera) {
       worldCamera.getWorldDirection(this.tmpDir);
@@ -975,11 +1058,10 @@ export class ViewmodelSystem {
   }
 
   public playReload(worldCamera?: THREE.PerspectiveCamera, duration = 1.15): void {
-    this.action = 'reload';
-    this.actionTimer = 0;
-    this.actionDuration = duration;
-    this.lastReloadNotified = false;
-    if (worldCamera) {
+    this.begin('reload', duration);
+    // A clip with its own sounds replaces the built-in ones
+    this.lastReloadNotified = !!this.actionClip?.sounds.length;
+    if (worldCamera && !this.lastReloadNotified) {
       audioBus.emit('player:reload', {
         weapon: this.activeWeaponId,
         phase: 'start',
@@ -989,9 +1071,7 @@ export class ViewmodelSystem {
   }
 
   public playMelee(worldCamera?: THREE.PerspectiveCamera): void {
-    this.action = 'melee';
-    this.actionTimer = 0;
-    this.actionDuration = 0.42;
+    this.begin('melee', this.getCompiled('melee')?.length ?? MELEE_SEC);
     if (worldCamera) {
       audioBus.emit('player:melee', {
         position: { x: worldCamera.position.x, y: worldCamera.position.y, z: worldCamera.position.z },
@@ -1085,105 +1165,40 @@ export class ViewmodelSystem {
 
     const dashKickZ = movement.isDashing ? -0.055 : 0;
 
-    // --- 5. Action Animations (Fire / Reload / Melee Bash) ---
-    let actX = 0;
-    let actY = 0;
-    let actZ = 0;
-    let actPitch = 0;
-    let actYaw = 0;
-    let actRoll = 0;
-    let shutterKick = 0;
-    let triggerPull = 0;
-    let magDrop = 0;
-    let leftReloadLift = 0;
-    let meleeSwing = 0;
-
-    let usedKeyframe = false;
+    // --- 5. Action Animations (Fire / Reload / Melee Bash / Equip) ---
+    const { act } = this;
+    const clip = this.action === 'none' ? null : this.actionClip;
+    let t = 0;
     if (this.action !== 'none') {
+      const before = this.actionTimer / this.actionDuration;
       this.actionTimer += dt;
-      const t = Math.min(1, this.actionTimer / this.actionDuration);
-
-      if (this.action === 'fire') {
-        const kick = Math.sin(t * Math.PI);
-        const sharp = Math.pow(1 - t, 2.2);
-        shutterKick = sharp * 5.2;
-        triggerPull = kick * 0.35;
-        if (this.applyBlendedKeyframe('fire_peak', sharp)) {
-          usedKeyframe = true;
-        } else {
-          actZ = 0.068 * sharp * this.fireKick;
-          actY = 0.02 * kick * this.fireKick;
-          actPitch = 0.16 * sharp * this.fireKick;
-        }
-      } else if (this.action === 'reload') {
-        const env = Math.sin(t * Math.PI);
-        if (t > 0.15 && t < 0.65) {
-          const mt = (t - 0.15) / 0.5;
-          magDrop = Math.sin(mt * Math.PI) * 14.0;
-        }
-        if (t > 0.68 && t < 0.95) {
-          const rt = (t - 0.68) / 0.27;
-          shutterKick = Math.sin(rt * Math.PI) * 6.0;
-        }
-        if (this.applyBlendedKeyframe('reload_mid', env)) {
-          usedKeyframe = true;
-        } else {
-          const twist = Math.sin(t * Math.PI * 2);
-          actY = -0.075 * env;
-          actX = -0.03 * env;
-          actPitch = -0.22 * env;
-          actRoll = 0.24 * env + twist * 0.06;
-          actYaw = -0.14 * env;
-          leftReloadLift = env;
-        }
-        if (t >= 0.98 && !this.lastReloadNotified) {
-          this.lastReloadNotified = true;
-          audioBus.emit('player:reload', {
-            weapon: this.activeWeaponId,
-            phase: 'end',
-            position: { x: worldCamera.position.x, y: worldCamera.position.y, z: worldCamera.position.z },
-          });
-        }
-      } else if (this.action === 'melee') {
-        const blend = t < 0.28 ? t / 0.28 : Math.sin(Math.pow((t - 0.28) / 0.72, 0.45) * Math.PI);
-        if (this.applyBlendedKeyframe('melee_peak', t < 0.26 ? 0.2 * (t / 0.26) : blend)) {
-          usedKeyframe = true;
-        } else if (t < 0.26) {
-          const w = t / 0.26;
-          actX = 0.08 * w;
-          actZ = 0.065 * w;
-          actY = -0.025 * w;
-          actYaw = -0.28 * w;
-          actRoll = -0.18 * w;
-          meleeSwing = -0.4 * w;
-        } else {
-          const p = (t - 0.26) / 0.74;
-          const thrust = Math.sin(Math.pow(p, 0.45) * Math.PI);
-          actX = 0.08 * (1 - p) - 0.12 * thrust;
-          actZ = 0.065 * (1 - p) - 0.2 * thrust;
-          actPitch = 0.1 * thrust;
-          actYaw = 0.42 * thrust;
-          actRoll = 0.22 * thrust;
-          meleeSwing = thrust;
-        }
-      }
-
-      if (t >= 1) {
-        this.action = 'none';
-        if (usedKeyframe) this.loadPose('idle');
+      t = Math.min(1, this.actionTimer / this.actionDuration);
+      if (clip) {
+        for (const s of clip.sounds) if (s.t <= t && (s.t > before || (s.t === 0 && before === 0))) this.playFoley(s.id, worldCamera);
       }
     }
-
-    // Apply animated bone pose + real weapon sub-mesh offsets
-    if (this.loaded && !usedKeyframe) {
-      this.applyPose(leftReloadLift, meleeSwing);
+    this.builtInMove(this.action, t);
+    if (this.action === 'reload' && t >= 0.98 && !this.lastReloadNotified) {
+      this.lastReloadNotified = true;
+      audioBus.emit('player:reload', {
+        weapon: this.activeWeaponId,
+        phase: 'end',
+        position: { x: worldCamera.position.x, y: worldCamera.position.y, z: worldCamera.position.z },
+      });
     }
-    const model = this.activeModel;
-    if (model) {
-      if (model.shutter) model.shutter.obj.position.y = model.shutter.restY - shutterKick;
-      if (model.trigger) model.trigger.obj.rotation.x = model.trigger.restRotX - triggerPull;
-      for (const part of model.magazine) part.obj.position.copy(part.rest).addScaledVector(part.travel, magDrop);
+    // Bolt: up and back after the kick, then home before the next shot
+    if (this.activeModel?.bolt && this.action !== 'reload' && this.boltTimer < this.boltDuration) {
+      this.boltTimer += dt;
+      this.rockForBolt(this.boltAt(this.boltTimer / this.boltDuration));
     }
+    // A clip moves the gun and hands itself
+    if (clip) act.x = act.y = act.z = act.pitch = act.yaw = act.roll = act.lift = act.swing = 0;
+    if (t >= 1) {
+      this.action = 'none';
+      this.actionClip = null;
+    }
+    this.poseArms(clip, t, dt);
+    this.applyParts(clip ? this.pose : null);
 
     const sprintTarget = movement.isSprinting && this.action === 'none' ? 1 : 0;
     const raiseRate = 1 / Math.max(0.03, movement.gunRaiseTime || 0.15);
@@ -1192,20 +1207,91 @@ export class ViewmodelSystem {
     } else {
       this.sprintBlend = Math.max(0, this.sprintBlend - dt * raiseRate);
     }
-    const sprintDropY = -this.sprintBlend * 0.16;
-    const sprintPitch = -this.sprintBlend * 0.42;
-    const sprintRoll = -this.sprintBlend * 0.22;
+    const sprintDropY = this.sprintBlend * LOWERED.y;
+    const sprintPitch = this.sprintBlend * LOWERED.pitch;
+    const sprintRoll = this.sprintBlend * LOWERED.roll;
 
     this.animPivot.position.set(
-      this.swayX + breatheX + bobX + actX,
-      this.swayY + breatheY + bobY + airLagY + this.landDip * 0.35 - this.crouchBlend * 0.055 + sprintDropY + actY,
-      dashKickZ + actZ
+      this.swayX + breatheX + bobX + act.x,
+      this.swayY + breatheY + bobY + airLagY + this.landDip * 0.35 - this.crouchBlend * 0.055 + sprintDropY + act.y,
+      dashKickZ + act.z
     );
     this.animPivot.rotation.set(
-      bobPitch + this.landDip * 0.45 + actPitch + sprintPitch + this.swayY * 0.35,
-      actYaw,
-      this.rollCurrent + actRoll + sprintRoll,
+      bobPitch + this.landDip * 0.45 + act.pitch + sprintPitch + this.swayY * 0.35,
+      act.yaw,
+      this.rollCurrent + act.roll + sprintRoll,
       'YXZ'
     );
+  }
+
+  /** Plays a sound marker. Second sounds of an event and foley have their own folders. */
+  public playFoley(sound: string, worldCamera: THREE.Camera): void {
+    const { x, y, z } = worldCamera.position;
+    audioBus.emit('player:foley', { weapon: this.activeWeaponId, sound, position: { x, y, z } });
+  }
+
+  private boltAt(t: number): number {
+    return Math.sin(THREE.MathUtils.clamp((t - 0.3) / 0.6, 0, 1) * Math.PI);
+  }
+
+  private rockForBolt(back: number): void {
+    const { act } = this;
+    act.bolt = back;
+    act.pitch += 0.09 * back;
+    act.roll += 0.16 * back;
+    act.y -= 0.02 * back;
+  }
+
+  /** Fills `act` with a built-in move at `t`. */
+  private builtInMove(action: ActionType, t: number): void {
+    const { act } = this;
+    act.x = act.y = act.z = act.pitch = act.yaw = act.roll = 0;
+    act.shutter = act.trigger = act.bolt = act.mag = act.open = act.lift = act.swing = 0;
+    if (action === 'fire') {
+      const kick = Math.sin(t * Math.PI);
+      const sharp = Math.pow(1 - t, 2.2);
+      act.shutter = sharp * 5.2;
+      act.trigger = kick * TRIGGER_TURN;
+      act.z = 0.068 * sharp * this.fireKick;
+      act.y = 0.02 * kick * this.fireKick;
+      act.pitch = 0.16 * sharp * this.fireKick;
+    } else if (action === 'reload') {
+      const env = Math.sin(t * Math.PI);
+      if (t > 0.15 && t < 0.65) act.mag = Math.sin(((t - 0.15) / 0.5) * Math.PI) * MAGAZINE_TRAVEL;
+      if (t > 0.68 && t < 0.95) act.shutter = Math.sin(((t - 0.68) / 0.27) * Math.PI) * SHUTTER_TRAVEL;
+      act.bolt = act.shutter / SHUTTER_TRAVEL;
+      act.open = THREE.MathUtils.smoothstep(t, 0.05, 0.25) * (1 - THREE.MathUtils.smoothstep(t, 0.72, 0.9));
+      act.y = -0.075 * env;
+      act.x = -0.03 * env;
+      act.pitch = -0.22 * env;
+      act.roll = 0.24 * env + Math.sin(t * Math.PI * 2) * 0.06;
+      act.yaw = -0.14 * env;
+      act.lift = env;
+      if (this.activeModel?.hinge) {
+        // Stays up, so the open barrels can be seen
+        act.y *= 0.2;
+        act.x *= 2;
+        act.pitch *= -0.6;
+      }
+    } else if (action === 'melee') {
+      if (t < 0.26) {
+        const w = t / 0.26;
+        act.x = 0.08 * w;
+        act.z = 0.065 * w;
+        act.y = -0.025 * w;
+        act.yaw = -0.28 * w;
+        act.roll = -0.18 * w;
+        act.swing = -0.4 * w;
+      } else {
+        const p = (t - 0.26) / 0.74;
+        const thrust = Math.sin(Math.pow(p, 0.45) * Math.PI);
+        act.x = 0.08 * (1 - p) - 0.12 * thrust;
+        act.z = 0.065 * (1 - p) - 0.2 * thrust;
+        act.pitch = 0.1 * thrust;
+        act.yaw = 0.42 * thrust;
+        act.roll = 0.22 * thrust;
+        act.swing = thrust;
+      }
+    }
   }
 }

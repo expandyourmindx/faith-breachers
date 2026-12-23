@@ -45,7 +45,7 @@ interface DecalEntry {
   active: boolean;
 }
 
-const MAX_TRACERS = 12;
+const MAX_TRACERS = 32; // two shotgun shells at once
 const MAX_PARTICLES = 96;
 const MAX_DECALS = 64;
 const MAX_SHOT_DIST = 420;
@@ -315,13 +315,21 @@ export class BallisticsSystem {
     direction: THREE.Vector3,
     collisions: CollisionWorld,
     sampler: WorldSampler,
-    params: WorldParams
+    params: WorldParams,
+    range = MAX_SHOT_DIST,
+    /** For all but the first pellet of a shot. */
+    silent = false
   ): HitResult {
     const t0 = performance.now();
-    const result = detectShot(origin, direction, MAX_SHOT_DIST, collisions, sampler, params);
+    const result = detectShot(origin, direction, range, collisions, sampler, params);
     const ms = performance.now() - t0;
     this.shotTimesMs.push(ms);
     if (this.shotTimesMs.length > 60) this.shotTimesMs.shift();
+
+    if (silent) {
+      this.playShotEffects(muzzleWorldPos, result);
+      return result;
+    }
 
     // Always emit player:shot (including misses)
     audioBus.emit('player:shot', {
