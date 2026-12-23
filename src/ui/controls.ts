@@ -168,6 +168,10 @@ export class ExplorerControls {
   private slideDir = new THREE.Vector3();
   private slideStartPending = false;
   private isSlamming = false;
+  /** Highest point since leaving the ground. */
+  private peakY = 0;
+  /** Hit the ground in a slam, `drop` meters below the top of the fall. */
+  public onSlam?: (drop: number) => void;
 
   // Camera juice (head-bob, strafe roll, landing punch, micro-shake, FOV)
   private bobPhase = 0;
@@ -796,10 +800,12 @@ export class ExplorerControls {
 
     // Judge the drop by the real ground, never by the smoothed camera, which lags behind on slopes
     const wasGrounded = this.grounded;
+    this.peakY = wasGrounded ? this.camera.position.y : Math.max(this.peakY, this.camera.position.y);
     const moved = Math.hypot(this.camera.position.x - prevX, this.camera.position.z - prevZ);
     const sticks = wasGrounded && this.velocity.y <= 0 && this.lastGround - ground <= moved * STICK_SLOPE + 0.08;
     if (sticks || feetY <= ground + 0.05) {
       const impactSpeed = -this.velocity.y;
+      const drop = this.peakY - (ground + this.currentEyeHeight);
       if (!wasGrounded && impactSpeed > 3.0) {
         const wasSlam = this.isSlamming;
         this.landVel -= Math.min(18, impactSpeed * (wasSlam ? 0.85 : 0.48));
@@ -811,6 +817,7 @@ export class ExplorerControls {
           slam: wasSlam,
           position: { x: this.camera.position.x, y: ground, z: this.camera.position.z },
         });
+        if (wasSlam) this.onSlam?.(drop);
       }
       this.grounded = true;
       this.isSlamming = false;

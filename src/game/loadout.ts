@@ -1,4 +1,5 @@
 import { GameplayConfig } from './gameConfig';
+import { noPowers, OwnedPowers, PowerId } from './powers';
 import { emptyStacks, UpgradeId, UpgradeStacks } from './upgrades';
 import { starterWeapon, WeaponDrop } from './weapons';
 
@@ -7,7 +8,7 @@ export interface WeaponStats {
   fireRate: number;
   magazine: number;
   reload: number;
-  /** Damage per second while firing without pause, reloads and average crits included. */
+  /** Damage per second while firing without pause, reloads included. */
   sustainedDps: number;
 }
 
@@ -19,10 +20,9 @@ export function computeWeaponStats(cfg: GameplayConfig, drop: WeaponDrop, stacks
   const fireRate = cfg[def.fireRateKey] * (1 + stacks.fireRate * cfg.upFireRate);
   const magazine = Math.max(1, Math.round(cfg[def.magazineKey] * (1 + stacks.magazine * cfg.upMagazine)));
   const reload = cfg[def.reloadKey] / (1 + stacks.reload * cfg.upReload);
-  const crit = 1 + Math.min(1, stacks.crit * cfg.upCrit) * (cfg.critMultiplier - 1);
   return {
     damage, fireRate, magazine, reload,
-    sustainedDps: (magazine * damage * crit) / (magazine / fireRate + reload),
+    sustainedDps: (magazine * damage) / (magazine / fireRate + reload),
   };
 }
 
@@ -30,6 +30,8 @@ export function computeWeaponStats(cfg: GameplayConfig, drop: WeaponDrop, stacks
 export class Loadout {
   public weapon: WeaponDrop;
   public stacks: UpgradeStacks = emptyStacks();
+  /** The same object for the whole session, so the dev panel can edit it. */
+  public readonly powers: OwnedPowers = noPowers();
   public stats!: WeaponStats;
   public ammo = 0;
   /** Seconds left on the current reload, 0 when not reloading. */
@@ -48,13 +50,14 @@ export class Loadout {
 
   public reset(): void {
     this.stacks = emptyStacks();
+    Object.assign(this.powers, noPowers());
     this.equip(starterWeapon(this.cfg));
   }
 
   /** Recomputes the derived stats. Call after editing the config live. */
   public recompute(): void {
     this.stats = computeWeaponStats(this.cfg, this.weapon, this.stacks);
-    this.ammo = Math.min(this.ammo, this.stats.magazine);
+    this.ammo = Math.min(this.ammo, this.maxAmmo);
     this.version++;
   }
 
@@ -69,6 +72,27 @@ export class Loadout {
   public addUpgrade(id: UpgradeId): void {
     this.stacks[id]++;
     this.recompute();
+  }
+
+  public addPower(id: PowerId): void {
+    this.powers[id] = true;
+    this.recompute();
+  }
+
+  /** Harvest can load more than the magazine holds. */
+  private get maxAmmo(): number {
+    return Math.round(this.stats.magazine * (this.powers.harvest ? Math.max(1, this.cfg.harvestOverfill) : 1));
+  }
+
+  /** Harvest: one round, or that much less of the reload in progress. */
+  public loadRound(): void {
+    if (this.reloadLeft > 0) this.reloadLeft = Math.max(1e-3, this.reloadLeft - this.stats.reload / this.stats.magazine);
+    else this.ammo = Math.min(this.maxAmmo, this.ammo + 1);
+  }
+
+  /** Last Rites: true while the next round is one of the last in the magazine. */
+  public get lastRounds(): boolean {
+    return this.powers.lastRites && this.ammo <= Math.ceil(this.stats.magazine * this.cfg.lastRitesShare);
   }
 
   public tick(dt: number): void {
@@ -103,15 +127,6 @@ export class Loadout {
     return true;
   }
 
-  /** One shot's damage, crit rolled in. */
-  public rollDamage(rng: () => number = Math.random): number {
-    const crit = rng() < this.stacks.crit * this.cfg.upCrit;
-    return this.stats.damage * (crit ? this.cfg.critMultiplier : 1);
-  }
-
-  public get pierce(): number {
-    return this.stacks.pierce;
-  }
   public get bonusMaxHp(): number {
     return this.stacks.maxHp * this.cfg.upMaxHp;
   }

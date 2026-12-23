@@ -82,6 +82,13 @@ export interface AudioEventMap {
   'player:levelup': { level: number };
   /** Fired when the player takes a gun from a crate. */
   'player:swap': { weapon: string };
+  /** Fired when a melee swing pushes someone back. */
+  'player:shove': { position: Vec3Like };
+  /** Powers. Those that only throw Hosts down use `enemy:knockdown`. */
+  'power:gain': { id: string };
+  'power:last_rites': { position: Vec3Like };
+  'power:hammerfall': { position: Vec3Like; radius: number };
+  'power:return': { position: Vec3Like };
   /** Moments of a run. See runSounds.ts. */
   'portal:cross': object;
   'poi:captured': object;

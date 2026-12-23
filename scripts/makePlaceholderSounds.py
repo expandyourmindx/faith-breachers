@@ -121,6 +121,12 @@ def sounds(v):
         "player_melee": (0.6, 2, lambda: mix((noise(0.26, 900, 260, 7, 0.07, v, 2600), 1, 0))),
         "player_impact": (0.55, 3, lambda: mix((noise(0.12, 3600 * p, 300, 34, 0.0005, v), 1, 0), (tone(0.09, 240 * p, 90, 38), 0.6, 0), (noise(0.3, 1700, 500, 14, 0.02, v + 4), 0.25, 0.03))),
         "player_swap": (0.55, 1, lambda: mix((noise(0.07, 3600, 500, 45, 0.001, v), 0.7, 0), (tone(0.14, 330, 260, 24, partials=METAL), 0.8, 0.07), (noise(0.05, 6000, 1200, 65, 0.0005, 5), 0.7, 0.2))),
+        "player_shove": (0.65, 2, lambda: mix((noise(0.18, 1200 * p, 130, 20, 0.002, v), 1, 0), (tone(0.14, 150 * p, 70, 24), 0.8, 0))),
+        # Powers
+        "power_gain": (0.8, 1, lambda: mix((tone(2.2, 73.5, 73.5, 1.5, partials=BELL), 1, 0), (chord((220, 330, 494), 1.8, 0.14, 2), 0.7, 0.1))),
+        "power_last_rites": (0.8, 2, lambda: drive(mix((noise(0.4, 3200 * p, 160, 10, 0.0005, v, 500), 1, 0), (tone(0.4, 130 * p, 48, 9), 1, 0), (tone(0.5, 392 * p, 380, 8, partials=BELL), 0.35, 0)), 2)),
+        "power_hammerfall": (1.0, 1, lambda: drive(mix((tone(1.3, 70, 24, 3.5), 1, 0), (noise(1.4, 900, 30, 4, 0.001, v), 1, 0), (tone(1.2, 110, 105, 3, partials=BELL), 0.4, 0.02)), 2.2)),
+        "power_return": (0.95, 1, lambda: drive(mix((tone(1.5, 196, 190, 2.6, partials=METAL), 1, 0), (noise(0.12, 4200, 200, 28, 0.0005, v), 1, 0), (tone(0.6, 90, 40, 8), 0.8, 0)), 1.8)),
         # Movement
         "player_jump": (0.3, 2, lambda: mix((noise(0.17, 700 * p, 150, 15, 0.015, v), 1, 0))),
         "player_land": (0.5, 2, lambda: mix((tone(0.16, 110 * p, 48, 22), 1, 0), (noise(0.16, 900, 100, 24, 0.001, v), 0.7, 0))),

@@ -1164,6 +1164,16 @@ body.mode-dev #ph-vitals {
   --kind: #8fdcf2;
 }
 
+.draft-cards button.power {
+  --kind: #ffc247;
+  border-color: rgba(255, 194, 71, 0.45);
+}
+
+#ph-powers {
+  font-size: 13px;
+  color: #ffc247;
+}
+
 .draft-cards button:hover,
 .draft-cards button:focus-visible {
   background: #181a21;

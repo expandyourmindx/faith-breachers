@@ -2,7 +2,7 @@
  * Headless balance check: `npm run sim`.
  *
  * Plays whole runs with the real loadout, upgrade, XP and wave code. Only the player is a model:
- * a fixed accuracy, and Hosts that get to touch it once it cannot keep up. Use it to compare
+ * a fixed accuracy, no powers, and Hosts that get to touch it once it cannot keep up. Use it to compare
  * builds with each other, not to predict exact survival. Wheels are too rare to be modelled.
  */
 import savedGameplay from '../src/game/savedGameplay.json';
@@ -10,6 +10,7 @@ import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, scaleByLevel } from '../src/ga
 import { contactDamage, HOST_TYPES, hostTypeIndex } from '../src/game/enemyTypes';
 import { Loadout } from '../src/game/loadout';
 import { RunState } from '../src/game/runState';
+import { isPowerLevel } from '../src/game/powers';
 import { rollDraft, UpgradeDef, UpgradeId } from '../src/game/upgrades';
 import { WaveDirector } from '../src/game/waveDirector';
 import { RARITIES, rollWeapon, WEAPONS, WeaponDrop } from '../src/game/weapons';
@@ -45,7 +46,7 @@ const prefer = (order: UpgradeId[]): Policy => (o) => {
   }
   return o[0];
 };
-const DPS_ORDER: UpgradeId[] = ['damage', 'fireRate', 'crit', 'magazine', 'reload', 'pierce'];
+const DPS_ORDER: UpgradeId[] = ['damage', 'fireRate', 'magazine', 'reload'];
 
 const best: WeaponDrop = { def: WEAPONS[1], rarity: RARITIES[RARITIES.length - 1] };
 const BUILDS: Array<{ name: string; pick: Policy; crate: () => WeaponDrop | null }> = [
@@ -93,6 +94,8 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null): Result {
     if (level === cfg.maxLevel) maxTime = t;
     if (level === 2) level2 = t;
     if (level === 10) level10 = t;
+    // Powers are not modelled: the pick is simply gone
+    if (isPowerLevel(cfg, level)) return;
     const u = pick(rollDraft(cfg, gun.stacks, rng));
     if (u) gun.addUpgrade(u.id);
   });
@@ -163,15 +166,15 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null): Result {
     if (near > 0) {
       if (gun.ammo === 0) gun.startReload();
       else if (gun.tryFire() && rng() < ACCURACY) {
-        let dmg = gun.rollDamage(rng);
-        let shots = 1 + gun.pierce;
-        for (let i = 0; i < enemies.length && shots > 0; i++) {
+        let dmg = gun.stats.damage;
+        let first = true;
+        for (let i = 0; i < enemies.length && dmg > 0; i++) {
           if (enemies[i].at > t) continue;
           // Later targets need the crowd to line up
-          if (shots <= gun.pierce && rng() > Math.min(0.6, near / 30)) break;
+          if (!first && rng() > Math.min(0.6, near / 30)) break;
+          first = false;
           enemies[i].hp -= dmg;
-          dmg *= cfg.pierceFalloff;
-          shots--;
+          dmg = -enemies[i].hp;
           if (enemies[i].hp <= 0) {
             const { xp } = enemies.splice(i--, 1)[0];
             healed += gun.healPerKill;

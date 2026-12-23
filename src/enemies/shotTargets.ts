@@ -2,43 +2,50 @@ import * as THREE from 'three';
 import { WorldParams } from '../world/types';
 import { WorldSampler } from '../world/biomes';
 
-/** Anything a bullet can hit. Every enemy system offers this, so one shot can pierce through a mix of them. */
+/** Anything a bullet can hit. Every enemy system offers this, so one shot can go through a mix of them. */
 export interface ShotTargets {
-  /** Distance to the nearest body on the ray not yet struck by this `shot`, or Infinity. Remembers it for `strike`. */
-  trace(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number, shot: number): number;
-  /** Damages the body found by the last `trace`. True if it died. */
-  strike(damage: number, shot: number, sampler: WorldSampler, params: WorldParams): boolean;
+  /**
+   * Distance to the nearest body on the ray not yet struck by this `shot`, or Infinity. Remembers it for `strike`.
+   * `width` is added around the bullet, in meters.
+   */
+  trace(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number, shot: number, width: number): number;
+  /** Damages the body found by the last `trace`. Returns the damage left over if it died, or -1 if it did not. */
+  strike(damage: number, shot: number, sampler: WorldSampler, params: WorldParams): number;
 }
 
 let shotId = 0;
 
-/** Sends one bullet through everything in its way, nearest first, up to `pierce` extra bodies. Returns the kills. */
+/**
+ * Sends one bullet through everything in its way, nearest first. What a kill does not use carries on into
+ * the next body. With `tearsThrough`, everyone in line takes the full damage. Returns the kills.
+ */
 export function shootThrough(
   targets: readonly ShotTargets[],
   origin: THREE.Vector3,
   dir: THREE.Vector3,
   maxDist: number,
   damage: number,
-  pierce: number,
-  falloff: number,
+  tearsThrough: boolean,
+  width: number,
   sampler: WorldSampler,
   params: WorldParams
 ): number {
   const shot = ++shotId;
   let kills = 0;
-  for (let i = 0; i <= pierce; i++) {
+  while (damage > 0) {
     let best: ShotTargets | null = null;
     let bestT = maxDist;
     for (const target of targets) {
-      const t = target.trace(origin, dir, bestT, shot);
+      const t = target.trace(origin, dir, bestT, shot, width);
       if (t < bestT) {
         bestT = t;
         best = target;
       }
     }
     if (!best) break;
-    if (best.strike(damage, shot, sampler, params)) kills++;
-    damage *= falloff;
+    const left = best.strike(damage, shot, sampler, params);
+    if (left >= 0) kills++;
+    if (!tearsThrough) damage = left;
   }
   return kills;
 }

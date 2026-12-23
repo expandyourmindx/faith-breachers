@@ -1,7 +1,7 @@
 import { GameplayConfig, NumericKey } from './gameConfig';
 
 export type UpgradeId =
-  | 'damage' | 'fireRate' | 'crit' | 'reload' | 'magazine' | 'pierce'
+  | 'damage' | 'fireRate' | 'reload' | 'magazine'
   | 'maxHp' | 'armor' | 'speed' | 'leech' | 'dash' | 'pickup';
 
 export interface UpgradeDef {
@@ -15,12 +15,10 @@ export interface UpgradeDef {
 const pct = (v: number): string => `${Math.round(v * 100)}%`;
 
 export const UPGRADES: readonly UpgradeDef[] = [
-  { id: 'damage', name: 'Heavier Rounds', kind: 'offense', maxKey: 'upDamageMax', describe: (c) => `+${pct(c.upDamage)} damage` },
+  { id: 'damage', name: 'Heavier Rounds', kind: 'offense', maxKey: 'upDamageMax', describe: (c) => `+${pct(c.upDamage)} damage. What a kill does not need carries on into the next enemy` },
   { id: 'fireRate', name: 'Quick Action', kind: 'offense', maxKey: 'upFireRateMax', describe: (c) => `+${pct(c.upFireRate)} fire rate` },
-  { id: 'crit', name: 'Marked for Judgement', kind: 'offense', maxKey: 'upCritMax', describe: (c) => `+${pct(c.upCrit)} chance to deal ${c.critMultiplier}× damage` },
   { id: 'reload', name: 'Practised Hands', kind: 'offense', maxKey: 'upReloadMax', describe: (c) => `+${pct(c.upReload)} reload speed` },
   { id: 'magazine', name: 'Deep Magazine', kind: 'offense', maxKey: 'upMagazineMax', describe: (c) => `+${pct(c.upMagazine)} magazine size` },
-  { id: 'pierce', name: 'Through and Through', kind: 'offense', maxKey: 'upPierceMax', describe: (c) => `Shots pierce 1 more enemy, keeping ${pct(c.pierceFalloff)} damage` },
   { id: 'maxHp', name: 'Tempered Flesh', kind: 'survival', maxKey: 'upMaxHpMax', describe: (c) => `+${c.upMaxHp} max HP, healed at once` },
   { id: 'armor', name: 'Reliquary Plate', kind: 'survival', maxKey: 'upArmorMax', describe: (c) => `Take ${pct(c.upArmor)} less damage from enemies` },
   { id: 'speed', name: 'Pilgrim’s Stride', kind: 'survival', maxKey: 'upSpeedMax', describe: (c) => `+${pct(c.upSpeed)} move speed` },

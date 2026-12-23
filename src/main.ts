@@ -49,9 +49,11 @@ import { GasZone } from './game/gasZone';
 import { Loadout } from './game/loadout';
 import { PoiCaptureSystem } from './game/poiCaptures';
 import { rollDraft } from './game/upgrades';
+import { isPowerLevel, rollPowers } from './game/powers';
+import { PlayerPowers } from './player/powers';
 import { WaveDirector } from './game/waveDirector';
 import { WEAPONS } from './game/weapons';
-import { UpgradeDraft } from './ui/upgradeDraft';
+import { DraftCard, UpgradeDraft } from './ui/upgradeDraft';
 import { WeaponCard } from './ui/weaponCard';
 import { RunState } from './game/runState';
 import {
@@ -445,6 +447,7 @@ const initialEnemyCfg: ThroneAngelConfig = loadMerged(DEFAULT_THRONE_ANGEL_CONFI
 const throneAngels = new ThroneAngelSystem(scene, initialEnemyCfg);
 const hosts = new HostSystem(scene, gameplay);
 const shards = new XpShards(scene, gameplay);
+const powers = new PlayerPowers(gameplay, loadout, hosts, throneAngels);
 const shotTargets: readonly ShotTargets[] = [hosts, throneAngels];
 /** Everyone the horde can go after. One player for now; co-op adds to this list. */
 const players: readonly THREE.Vector3[] = [camera.position];
@@ -531,6 +534,7 @@ function startRun(): void {
   shards.clear();
   ballistics.clearDecalsAndTracers();
   loadout.reset();
+  powers.reset();
   applyLoadout();
   syncHeldWeapon();
   director.reset();
@@ -724,7 +728,8 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
     if (weaponCard.visible) swapWeapon();
     else if (!objectives.interact(camera.position)) swapWeapon();
   } else if (e.code === 'KeyF') {
-    if (loadout.reloadLeft === 0) viewmodel.playMelee(camera);
+    if (!reliquary.inReliquary) updateFacing();
+    if (reliquary.inReliquary || powers.melee(camera.position, throneAngels.playerFacing)) viewmodel.playMelee(camera);
   } else if (e.code === 'KeyR') reload();
 });
 
@@ -791,7 +796,10 @@ window.addEventListener('mouseup', (e: MouseEvent) => {
 });
 
 function reload(): void {
-  if (loadout.startReload()) viewmodel.playReload(camera, loadout.stats.reload);
+  const empty = loadout.ammo === 0;
+  if (!loadout.startReload()) return;
+  viewmodel.playReload(camera, loadout.stats.reload);
+  if (empty && !reliquary.inReliquary) powers.reloadedEmpty(camera.position);
 }
 
 function swapWeapon(): void {
@@ -808,14 +816,15 @@ function updateWeapon(dt: number): void {
   clickBuffer = Math.max(0, clickBuffer - dt);
   if (!isPlaying() || rigStudio.active || params.flyMode) return;
   const wantsFire = clickBuffer > 0 || (triggerHeld && loadout.weapon.def.automatic);
+  const lastRounds = loadout.lastRounds;
   if (wantsFire && loadout.tryFire()) {
     clickBuffer = 0;
-    fireShot();
+    fireShot(lastRounds);
   }
   if (loadout.isEmpty) reload();
 }
 
-function fireShot(): void {
+function fireShot(tearsThrough: boolean): void {
   const recoil = gameplay[loadout.weapon.def.recoilKey];
   controls.cancelSprint();
   viewmodel.playFire(camera, 1 / loadout.stats.fireRate, recoil);
@@ -834,21 +843,40 @@ function fireShot(): void {
   // Enemies are dormant until the crossing: shots inside the reliquary must not wake or hit them
   if (reliquary.inReliquary) return;
   throneAngels.notifyPlayerShot(camera.position);
-  const kills = shootThrough(
+  if (tearsThrough) audioBus.emit('power:last_rites', { position: camera.position });
+  creditKills(shootThrough(
     shotTargets,
     camera.position,
     shotDirTmp,
     shotHit.hit ? shotHit.distance : 300,
-    loadout.rollDamage(),
-    loadout.pierce,
-    gameplay.pierceFalloff,
+    loadout.stats.damage,
+    tearsThrough,
+    tearsThrough ? gameplay.lastRitesWidth : 0,
     sampler,
     params
-  );
-  for (let i = 0; i < kills; i++) {
+  ));
+}
+
+/** Kills by the player, whatever made them. */
+function creditKills(count: number): void {
+  for (let i = 0; i < count; i++) {
     healPlayer(loadout.healPerKill, true);
     run.addKill();
   }
+}
+powers.onKills = creditKills;
+powers.onImpact = (strength) => controls.addShake(strength);
+throneAngels.onReturnEnd = () => creditKills(1);
+controls.onSlam = (drop) => {
+  if (!reliquary.inReliquary && run.isLive) powers.slammed(camera.position, drop, sampler, params);
+};
+
+/** Where the player looks, flat. Wheels and melee both use it. */
+function updateFacing(): void {
+  camera.getWorldDirection(shotDirTmp);
+  const flat = Math.hypot(shotDirTmp.x, shotDirTmp.z) || 1;
+  throneAngels.playerFacing.x = shotDirTmp.x / flat;
+  throneAngels.playerFacing.z = shotDirTmp.z / flat;
 }
 
 function spawnPlayerWithObeliskSightline(): void {
@@ -938,6 +966,7 @@ hosts.onKilled = (x, y, z, type) => {
 shards.radiusOf = () => loadout.pickupRadius;
 shards.onCollect = (_player, value, streak) => {
   // A run of pickups climbs one semitone at a time, up to an octave
+  if (loadout.powers.harvest) loadout.loadRound();
   audioBus.emit('xp:pickup', { value, pitch: 2 ** (Math.min(streak - 1, 12) / 12) });
   run.addXp(value, gameplay);
 };
@@ -1168,6 +1197,7 @@ const devPanel = new DevPanel(gameplay, {
     if (run.phase === 'reliquary') reliquary.exitReliquary();
     spawnCrowd(count, type);
   },
+  powers: loadout.powers,
   onPullShards: () => shards.pullAll(0),
   onKillWheel: () => throneAngels.killNearest(camera.position, sampler, params),
   onSkipGasStage: () => gasZone.skipStage(),
@@ -1213,13 +1243,33 @@ function isPlaying(): boolean {
 /** Freezes the game and offers the next pending upgrade. */
 function openDraft(): void {
   pendingDrafts--;
+  const level = run.level - pendingDrafts;
+  const offer = isPowerLevel(gameplay, level) ? rollPowers(loadout.powers) : [];
+  if (offer.length > 0) {
+    const cards = offer.map((p): DraftCard => ({ name: p.name, kind: 'power', effect: p.effect, note: p.move }));
+    showDraft(`Level ${level}: choose a power`, cards, (i) => {
+      audioBus.emit('power:gain', { id: offer[i].id });
+      loadout.addPower(offer[i].id);
+    });
+    return;
+  }
   const options = rollDraft(gameplay, loadout.stacks);
   if (options.length === 0) return;
-  draft.show(run.level - pendingDrafts, options, loadout.stacks, gameplay, (u) => {
+  const cards = options.map((u): DraftCard => ({
+    name: u.name, kind: u.kind, effect: u.describe(gameplay), note: `${loadout.stacks[u.id]} of ${gameplay[u.maxKey]} taken`,
+  }));
+  showDraft(`Level ${level}`, cards, (i) => {
+    const u = options[i];
     audioBus.emit('ui:pick', {});
     loadout.addUpgrade(u.id);
     applyLoadout();
     if (u.id === 'maxHp') healPlayer(gameplay.upMaxHp);
+  });
+}
+
+function showDraft(title: string, cards: DraftCard[], onPick: (index: number) => void): void {
+  draft.show(title, cards, (i) => {
+    onPick(i);
     if (pendingDrafts > 0) openDraft();
     if (draft.open) return;
     controls.setEnabled(true);
@@ -1696,6 +1746,8 @@ function animate(now: number): void {
     const awake = hordeAwake();
     director.update(dt, run.level, run.phase === 'holdout', awake, poiCaptures.inRing);
     const spawnRate = awake ? director.spawnRate * gameplay.hostSpawnMult : 0;
+    updateFacing();
+    powers.update(dt, camera.position, throneAngels.playerFacing, movementState.isDashing);
     hosts.damageMult = director.damageMult;
     hosts.stream(dt, spawnRate, director.maxActive * gameplay.hostCapMult, runProgress(), players, sampler, params);
     hosts.update(dt, players, sampler, params, chunkManager.collisions);
@@ -1707,10 +1759,6 @@ function animate(now: number): void {
     throneAngels.maxActive = gameplay.wheelCap;
     throneAngels.ramSlots = director.ramSlots;
     throneAngels.ramInterval = director.ramInterval;
-    camera.getWorldDirection(shotDirTmp);
-    const flat = Math.hypot(shotDirTmp.x, shotDirTmp.z) || 1;
-    throneAngels.playerFacing.x = shotDirTmp.x / flat;
-    throneAngels.playerFacing.z = shotDirTmp.z / flat;
     throneAngels.leashDistance = gameplay.enemyLeashDistance;
     // Base speed, not the upgraded one: enemies must not speed up with the player
     throneAngels.update(dt, camera.position, sampler, params, controls.stats.baseSpeed);

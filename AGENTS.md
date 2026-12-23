@@ -32,7 +32,8 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/game/gameConfig.ts` | `GameplayConfig` defaults, slider definitions, `xpToNext`, `scaleByLevel` |
 | `src/game/weapons.ts` | Weapon list, rarities, crate rolls |
 | `src/game/loadout.ts` | `Loadout`: held gun, ammo, reload, upgrade stacks, `computeWeaponStats` |
-| `src/game/upgrades.ts` | Upgrade list and draft rolls |
+| `src/game/upgrades.ts` | Stat upgrade list and draft rolls |
+| `src/game/powers.ts` | Power list, the levels that offer one, power rolls |
 | `src/game/waveDirector.ts` | `WaveDirector`: level to enemy health, damage, spawn rate and cap |
 | `src/game/poiCaptures.ts` | `PoiCaptureSystem`: POI rings, crates, floating guns |
 | `src/game/enemyTypes.ts` | Table of walking enemies (Host, Tough, Quick), and crowd contact damage |
@@ -61,9 +62,10 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/world/gasBoundary.ts` | Gas visuals. Follows `GasZone.circle` and hugs the terrain |
 | `src/enemies/hostSystem.ts` | The horde: spawning, walking, contact, collapse. `HostSystem` |
 | `src/enemies/hostModel.ts` | The robed figure, built in code, and its sway/collapse shader |
-| `src/enemies/shotTargets.ts` | `shootThrough`: one bullet through any mix of enemy systems |
+| `src/enemies/shotTargets.ts` | `shootThrough`: one bullet through any mix of enemy systems, carrying leftover damage on |
 | `src/enemies/throneAngel.ts` | Wheels: patrols, rams, `startWave` |
 | `src/enemies/ramFlare.ts` | The glow that warns of a ram |
+| `src/player/powers.ts` | `PlayerPowers`: melee and what each power does. One per player |
 | `src/player/viewmodel.ts`, `ballistics.ts`, `rigStudio.ts` | Arms and weapons, hitscan, F3 rig studio |
 | `src/audio/engine.ts`, `events.ts`, `config.ts` | Buses, user volumes, `audioBus` events, volume and voices per event |
 | `src/audio/runSounds.ts` | Turns run events and menu clicks into sound events |
@@ -119,7 +121,10 @@ Five phases; stop after each for the user to test. **1 Host and 2 XP shards: bui
 
 - **Guns:** one at a time. Semi-automatic fires once per click, automatic while held. An empty magazine reloads by itself.
 - **XP:** only from shards. A kill gives none; the enemy drops one where it died, worth its `*Xp` value. Shards never expire, and above `shardMergeAt` the farthest merge without losing value. Level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build, so do not add XP bonuses.
-- **Draft:** three upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap.
+- **Draft:** most levels offer three stat upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap. A run fills about half the list, so builds differ.
+- **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Six exist: Last Rites, Empty Hand, Battering Ram, Hammerfall, Harvest, Return to Sender.
+- **Damage carries over:** what a kill does not use hits the next enemy in line, so damage is never wasted on Hosts.
+- **Kills not made by a bullet** must go through `creditKills` in `main.ts`, or they give no heal and do not count.
 - **Hosts:** walk straight at the nearest player and hurt by touch, every `contactInterval`, harder the more of them touch. Host health stays fixed so either starting gun kills in one hit; only their damage, spawn rate and cap rise with level. Contact gives no i-frames. Any left behind return ahead of the player.
 - **Wheels:** rare (`wheelShare`, `wheelCap`), fast and dead in about two shots: a priority target. Do not change their count, speed, health or rams without asking. One shot dead knocks over the Hosts around it (`HostSystem.knockDown`, `wheelBlast*`), which cannot hurt or block anyone until they get up. Health and damage rise with level. Patrols are off by default (`exploreEnemyPatrols`).
 - **Pushes** alternate with breathers, except in the holdout and inside a POI ring.
@@ -128,11 +133,15 @@ Five phases; stop after each for the user to test. **1 Host and 2 XP shards: bui
 - **Crates:** every POI except the Mega Statues. Rarity is rolled first, then a weapon allowed at that rarity.
 - **Gas:** waits, closes on the Obelisk, holds, then closes on the exit. It ignores armor and blocks on-kill healing. Enemies ignore it.
 
-`npm run sim` compares builds: random picks should mostly keep up ("time swarmed" under about 10%), and no upgrades should be overrun. Its DPS column says little about Hosts, which die in one hit. New targets come with the clock.
+The sim does not model powers. `npm run sim` compares builds: random picks should mostly keep up ("time swarmed" under about 10%), and no upgrades should be overrun. Its DPS column says little about Hosts, which die in one hit. New targets come with the clock.
 
 ### Adding a walking enemy
 
 Add a row to `HOST_TYPES` and its health, speed and damage keys with sliders in `gameConfig.ts`, then a share in `HostSystem.rollGroup`. An enemy that behaves differently gets its own system implementing `ShotTargets`, listed in `shotTargets` in `main.ts`.
+
+### Adding a power
+
+Add it to `PowerId` and `POWERS`, its numbers and sliders to `gameConfig.ts`, and its effect to `PlayerPowers` (or `Loadout` if it only changes the gun). The draft, HUD and dev panel pick it up from the list.
 
 ### Adding a weapon
 
@@ -178,7 +187,7 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 | `3` / `4` / `5` | Kill all / full HP / god mode | Dev |
 | `K` | Restart the run | Dev |
 
-Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip a gas stage, pull in every shard, kill the nearest wheel, spawn a crowd of any Host type. `window.__FAITH_RUN__` exposes the `RunState` in the console.
+Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip a gas stage, pull in every shard, kill the nearest wheel, switch each power on or off, spawn a crowd of any Host type. `window.__FAITH_RUN__` exposes the `RunState` in the console.
 
 ## Settings (`localStorage`: `fb-settings-v1`)
 
@@ -232,6 +241,9 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `holdoutWave*`, `holdoutSpawnMult`, `holdoutCapMult` | | Holdout pressure on top of the level scaling |
 | `ramSlots*`, `ramInterval*` | | Rams at once, and seconds between them |
 | `poi*`, `crate*`, `rarityWeight*`, `*DamageBonus` | | POI rings, crate odds, rarity bonuses |
+| `powerLevel*` | 5, 12, 20 | Levels that offer a power |
+| `lastRites*`, `emptyHand*`, `ramDash*`, `hammer*`, `harvest*`, `return*` | | One group per power |
+| `melee*` | | Shove with `F`: range, push, gap between swings |
 | `gas*` | | Gas timings, radii and damage |
 
 Other tuning has its own `saved*.json` beside its system. The matching `localStorage` keys are at the top of `src/main.ts`.

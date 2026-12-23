@@ -1,5 +1,6 @@
 import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { HOST_TYPES, HostTypeId } from '../game/enemyTypes';
+import { POWERS, OwnedPowers } from '../game/powers';
 import { DEFAULT_GAMEPLAY_CONFIG, GAMEPLAY_SLIDERS, GameplayConfig } from '../game/gameConfig';
 
 export interface DevPanelCallbacks {
@@ -14,6 +15,8 @@ export interface DevPanelCallbacks {
   onKillWheel: () => void;
   /** A crowd in front of the player. `type` null mixes every variant. */
   onSpawnCrowd: (count: number, type: HostTypeId | null) => void;
+  /** Which powers the player has. Edited directly. */
+  powers: OwnedPowers;
   /** Any tuning value changed. */
   onChange: () => void;
   getGodMode: () => boolean;
@@ -52,6 +55,8 @@ export class DevPanel {
     crowdFolder
       .add({ fn: () => cb.onSpawnCrowd(crowd.count, crowd.type === 'mixed' ? null : (crowd.type as HostTypeId)) }, 'fn')
       .name('Spawn crowd');
+    const powerFolder = this.gui.addFolder('Try a Power');
+    for (const p of POWERS) powerFolder.add(cb.powers, p.id).name(p.name).onChange(cb.onChange);
     this.cheats = { godMode: cb.getGodMode() };
     tests.add(this.cheats, 'godMode').name('God mode').onChange((on: boolean) => cb.setGodMode(on));
 

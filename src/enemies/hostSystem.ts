@@ -260,7 +260,7 @@ export class HostSystem implements ShotTargets {
 
   // --- Being shot ---
 
-  public trace(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number, shot: number): number {
+  public trace(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number, shot: number, width: number): number {
     this.traced = null;
     const flat = dir.x * dir.x + dir.z * dir.z;
     if (flat < 1e-6) return Infinity;
@@ -271,7 +271,7 @@ export class HostSystem implements ShotTargets {
       const rx = origin.x - h.x;
       const rz = origin.z - h.z;
       const b = rx * dir.x + rz * dir.z;
-      const r = def.radius * 1.1;
+      const r = def.radius * 1.1 + width;
       const disc = b * b - flat * (rx * rx + rz * rz - r * r);
       if (disc < 0) continue;
       const root = Math.sqrt(disc);
@@ -289,26 +289,62 @@ export class HostSystem implements ShotTargets {
     return this.traced ? best : Infinity;
   }
 
-  public strike(damage: number, shot: number): boolean {
+  public strike(damage: number, shot: number): number {
     const h = this.traced;
-    if (!h) return false;
+    if (!h) return -1;
     h.shot = shot;
     h.hp -= damage;
     h.stagger = 1;
     if (h.hp > 0) {
       audioBus.emit('enemy:hit', { position: { x: h.x, y: h.y + 1.5, z: h.z } });
-      return false;
+      return -1;
     }
     this.kill(h);
-    return true;
+    return -h.hp;
   }
 
-  /** Knocks over everyone within `radius`, spreading outwards. They do no harm until they are back up. Returns how many. */
-  public knockDown(x: number, z: number, radius: number, push: number, seconds: number): number {
+  /** Damages everyone within `radius`. Returns the kills. */
+  public hitArea(x: number, z: number, radius: number, damage: number): number {
+    let kills = 0;
+    for (const h of this.hosts) {
+      if (!h.alive) continue;
+      const r = radius + HOST_TYPES[h.type].radius;
+      if ((h.x - x) ** 2 + (h.z - z) ** 2 > r * r) continue;
+      h.hp -= damage;
+      h.stagger = 1;
+      if (h.hp > 0) continue;
+      this.kill(h);
+      kills++;
+    }
+    return kills;
+  }
+
+  /** Pushes back everyone within `range` and at least `cone` (cosine) towards (dx, dz). Returns how many. */
+  public shove(x: number, z: number, dx: number, dz: number, cone: number, range: number, push: number): number {
+    let count = 0;
+    for (const h of this.hosts) {
+      if (!h.alive) continue;
+      const hx = h.x - x;
+      const hz = h.z - z;
+      const d = Math.hypot(hx, hz) || 1e-3;
+      if (d > range + HOST_TYPES[h.type].radius || hx * dx + hz * dz < d * cone) continue;
+      h.slideX = (hx / d) * push;
+      h.slideZ = (hz / d) * push;
+      h.stagger = 1;
+      count++;
+    }
+    return count;
+  }
+
+  /**
+   * Knocks over everyone within `radius`, spreading outwards. They do no harm until they are back up. Returns how many.
+   * `onlyStanding` leaves those already down alone, for calls repeated every frame.
+   */
+  public knockDown(x: number, z: number, radius: number, push: number, seconds: number, onlyStanding = false): number {
     let count = 0;
     if (radius <= 0 || seconds <= 0) return count;
     for (const h of this.hosts) {
-      if (!h.alive) continue;
+      if (!h.alive || (onlyStanding && h.down > 0)) continue;
       const dx = h.x - x;
       const dz = h.z - z;
       const d = Math.hypot(dx, dz) || 1e-3;
@@ -443,15 +479,19 @@ export class HostSystem implements ShotTargets {
       if (down) {
         h.down -= dt;
         if (h.fall < KNOCK_FALL) h.fall = Math.min(KNOCK_FALL, h.fall + dt / KNOCK_FALL_SEC);
-        h.x += h.slideX * dt;
-        h.z += h.slideZ * dt;
-        const keep = Math.exp(-SLIDE_DRAG * dt);
-        h.slideX *= keep;
-        h.slideZ *= keep;
         h.markTime = 0;
         h.markX = h.x;
         h.markZ = h.z;
       } else if (h.fall > 0) h.fall = Math.max(0, h.fall - dt / RISE_SEC);
+      // Thrown or shoved
+      if (h.shockIn <= 0 && (h.slideX !== 0 || h.slideZ !== 0)) {
+        h.x += h.slideX * dt;
+        h.z += h.slideZ * dt;
+        const keep = Math.exp(-SLIDE_DRAG * dt);
+        const stopped = Math.abs(h.slideX) + Math.abs(h.slideZ) < 0.2;
+        h.slideX = stopped ? 0 : h.slideX * keep;
+        h.slideZ = stopped ? 0 : h.slideZ * keep;
+      }
 
       const def = HOST_TYPES[h.type];
       const pi = this.nearestPlayer(h, players);
@@ -585,7 +625,7 @@ export class HostSystem implements ShotTargets {
       const ground = Math.max(sampler.groundHeight(h.x, h.z, params), params.waterLevel);
       h.y += (ground - h.y) * (Math.abs(ground - h.y) > 3 ? 1 : settle);
       // Knocked over, it topples the way it was thrown
-      const want = down ? Math.atan2(h.slideX, h.slideZ) : Math.atan2(dirX, dirZ);
+      const want = down ? (h.slideX || h.slideZ ? Math.atan2(h.slideX, h.slideZ) : h.yaw) : Math.atan2(dirX, dirZ);
       h.yaw += Math.atan2(Math.sin(want - h.yaw), Math.cos(want - h.yaw)) * turn;
     }
     return close;
@@ -609,7 +649,7 @@ export class HostSystem implements ShotTargets {
       let count = 0;
       let strongest = 0;
       for (const h of this.hosts) {
-        if (!h.alive || h.fall > 0.5) continue;
+        if (!h.alive || h.fall > 0.5 || h.down > 0) continue;
         const def = HOST_TYPES[h.type];
         const reach = def.radius + PLAYER_RADIUS + TOUCH_REACH;
         const dx = p.x - h.x;

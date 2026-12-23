@@ -1,4 +1,5 @@
 import { GasZone } from '../game/gasZone';
+import { POWERS } from '../game/powers';
 import { Loadout } from '../game/loadout';
 import { RunState } from '../game/runState';
 
@@ -50,6 +51,7 @@ export class PlayerHud {
         <div class="ph-track ph-xp"><i data-el="xpFill"></i></div>
       </div>
       <div id="ph-weapon">
+        <div data-el="powers" id="ph-powers"></div>
         <div data-el="weaponName" id="ph-weapon-name"></div>
         <div data-el="ammo" id="ph-ammo"><span data-el="ammoNow"></span><span data-el="ammoMax"></span></div>
       </div>`;
@@ -93,6 +95,7 @@ export class PlayerHud {
       const { def, rarity } = gun.weapon;
       e.weaponName.textContent = `${rarity.name} ${def.name}`;
       e.weaponName.style.color = rarity.color;
+      e.powers.textContent = POWERS.filter((p) => gun.powers[p.id]).map((p) => p.name).join(' · ');
       e.ammoMax.textContent = `/ ${gun.stats.magazine}`;
     }
     const reloading = gun.reloadLeft > 0;
