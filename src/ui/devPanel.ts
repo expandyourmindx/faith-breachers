@@ -5,6 +5,9 @@ import { DEFAULT_GAMEPLAY_CONFIG, GAMEPLAY_SLIDERS, GameplayConfig } from '../ga
 
 export interface DevPanelCallbacks {
   onSave: () => Promise<string>;
+  onToggle: (open: boolean) => void;
+  /** Everything went back to the defaults. */
+  onReset: () => void;
   onSkipToHoldout: () => void;
   onInstantCapture: () => void;
   onRespawnBreach: () => void;
@@ -70,6 +73,7 @@ export class DevPanel {
       folder.add(config, s.key, s.min, s.max, s.step).name(s.label).onChange(cb.onChange);
     }
     folders.get('XP & Levels')?.add(config, 'killHealOn').name('Heal on kill').onChange(cb.onChange);
+    folders.get('Closing Gas')?.add(config, 'gasMainRun').name('Also in the main run');
     folders.get('Run')?.add(config, 'exploreEnemyPatrols').name('POI patrols');
 
     const saveCtl = this.gui.add({ fn: () => void this.save(saveCtl) }, 'fn').name('Save tuning');
@@ -78,6 +82,7 @@ export class DevPanel {
         {
           fn: () => {
             Object.assign(config, DEFAULT_GAMEPLAY_CONFIG);
+            cb.onReset();
             cb.onChange();
             this.refresh();
           },
@@ -101,6 +106,7 @@ export class DevPanel {
 
   public setOpen(next: boolean): void {
     this.open = next;
+    this.cb.onToggle(next);
     if (next) {
       this.refresh();
       this.gui.show();

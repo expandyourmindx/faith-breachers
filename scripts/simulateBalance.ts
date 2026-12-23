@@ -6,7 +6,7 @@
  * builds with each other, not to predict exact survival. Wheels are too rare to be modelled.
  */
 import savedGameplay from '../src/game/savedGameplay.json';
-import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, scaleByLevel } from '../src/game/gameConfig';
+import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, scaleByTime } from '../src/game/gameConfig';
 import { contactDamage, HOST_TYPES, hostTypeIndex } from '../src/game/enemyTypes';
 import { Loadout } from '../src/game/loadout';
 import { RunState } from '../src/game/runState';
@@ -27,6 +27,8 @@ const SHARD_DELAY = 5;
 const POI_TIMES = [60, 165, 270];
 const HOLDOUT_START = 540;
 const EXTRACT_SEC = 40;
+const OVERRUN_SEC = 30; // this long at the alive limit counts as overrun
+const ENDLESS_SEC = 960; // the runs that never light the altar, to find when each build breaks
 const DT = 1 / 60;
 const RUNS = 200;
 
@@ -60,10 +62,10 @@ const BUILDS: Array<{ name: string; pick: Policy; crate: () => WeaponDrop | null
 
 interface Result {
   poiSec: number; holdoutSec: number; endSec: number; kills: number; level: number; dps: number; killTimeRatio: number;
-  capShare: number; damageTaken: number; healed: number; maxTime: number; level2: number; level10: number;
+  capShare: number; overrunAt: number; damageTaken: number; healed: number; maxTime: number; level2: number; level10: number;
 }
 
-function simulate(pick: Policy, crate: () => WeaponDrop | null): Result {
+function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false): Result {
   const run = new RunState();
   run.transition('reliquary');
   run.transition('explore');
@@ -81,7 +83,9 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null): Result {
   let holdout = false;
   let holdoutLeft = 1;
   let holdoutSec = 0;
-  let runEnd = Infinity;
+  let runEnd = endless ? ENDLESS_SEC : Infinity;
+  let atCap = 0;
+  let overrunAt = 0;
   let capTime = 0;
   let maxTime = Infinity;
   let level2 = 0;
@@ -101,23 +105,22 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null): Result {
   });
   const spawn = (n: number): void => {
     for (let i = 0; i < n; i++) {
-      const p = scaleByLevel(cfg, run.level, 0, 1);
       const r = rng();
       // Tough groups are a quarter of the size
-      const type = HOST_TYPES[hostTypeIndex(r < cfg.quickShare * p ? 'quick' : r < (cfg.quickShare + cfg.toughShare / 4) * p ? 'tough' : 'host')];
+      const type = HOST_TYPES[hostTypeIndex(r < director.now.quick ? 'quick' : r < director.now.quick + director.now.tough / 4 ? 'tough' : 'host')];
       const walk = (hostSpawnMin + rng() * (hostSpawnMax - hostSpawnMin) - ENGAGE_DIST) / cfg[type.speed];
-      enemies.push({ hp: cfg[type.health], dmg: cfg[type.damage] * director.damageMult, at: t + walk, xp: cfg[type.xp] });
+      enemies.push({ hp: cfg[type.health] * director.now.health, dmg: cfg[type.damage] * director.now.damage, at: t + walk, xp: cfg[type.xp] });
     }
   };
   let t = 0;
   const charge = (kills: number): void => {
-    if (holdout) holdoutLeft -= kills / scaleByLevel(cfg, run.level, cfg.captureKillsMin, cfg.captureKillsMax);
-    else if (poiLeft > 0) poiLeft -= kills / scaleByLevel(cfg, run.level, cfg.poiKillsMin, cfg.poiKillsMax);
+    if (holdout) holdoutLeft -= kills / scaleByTime(cfg, t, cfg.captureKillsMin, cfg.captureKillsMax);
+    else if (poiLeft > 0) poiLeft -= kills / scaleByTime(cfg, t, cfg.poiKillsMin, cfg.poiKillsMax);
   };
   for (; t < runEnd; t += DT) {
     while (shards.length > 0 && shards[0].at <= t) run.addXp(shards.shift()!.xp, cfg);
-    if (t >= HOLDOUT_START && holdoutLeft > 0 && poiLeft <= 0) holdout = true;
-    director.update(DT, run.level, holdout, t > cfg.hordeStartDelay, poiLeft > 0);
+    if (!endless && t >= HOLDOUT_START && holdoutLeft > 0 && poiLeft <= 0) holdout = true;
+    director.update(DT, t, holdout, t > cfg.hordeStartDelay, poiLeft > 0);
     if (holdout) {
       holdoutSec += DT;
       holdoutLeft -= DT / cfg.captureIdleSec;
@@ -129,7 +132,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null): Result {
     if (poi < POI_TIMES.length && t >= POI_TIMES[poi] && poiLeft <= 0) {
       poi++;
       poiLeft = 1;
-      spawn(Math.round(scaleByLevel(cfg, run.level, cfg.poiWaveMin, cfg.poiWaveMax) * cfg.hostWaveMult));
+      spawn(Math.round(scaleByTime(cfg, t, cfg.poiWaveMin, cfg.poiWaveMax)));
     }
     if (poiLeft > 0) {
       poiSec += DT;
@@ -148,17 +151,20 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null): Result {
     }
     if (holdout && !holdoutWave) {
       holdoutWave = true;
-      spawn(Math.round(scaleByLevel(cfg, run.level, cfg.holdoutWaveMin, cfg.holdoutWaveMax) * cfg.hostWaveMult));
+      spawn(Math.round(scaleByTime(cfg, t, cfg.holdoutWaveMin, cfg.holdoutWaveMax)));
     }
-    const cap = director.maxActive * cfg.hostCapMult;
+    const cap = director.maxActive;
     if (t > cfg.hordeStartDelay && enemies.length < cap) {
-      spawnAcc += DT * director.spawnRate * cfg.hostSpawnMult;
+      spawnAcc += DT * director.spawnRate;
       while (spawnAcc >= 1) {
         spawnAcc--;
         spawn(1);
       }
     }
-    if (enemies.length >= cap * 0.95) capTime += DT;
+    const full = enemies.length >= cap * 0.95;
+    if (full) capTime += DT;
+    atCap = full ? atCap + DT : 0;
+    if (!overrunAt && atCap >= OVERRUN_SEC) overrunAt = t;
 
     gun.tick(DT);
     let near = 0;
@@ -202,13 +208,14 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null): Result {
   const base = new Loadout(cfg);
   return {
     poiSec: poiSec / POI_TIMES.length, holdoutSec, endSec: t, kills: run.kills, level: run.level, dps: gun.stats.sustainedDps, killTimeRatio: gun.stats.sustainedDps / base.stats.sustainedDps,
-    capShare: capTime / t, damageTaken: taken, healed: healed + gun.bonusMaxHp, maxTime: Math.min(maxTime, t), level2, level10,
+    capShare: capTime / t, overrunAt: overrunAt || t, damageTaken: taken, healed: healed + gun.bonusMaxHp, maxTime: Math.min(maxTime, t), level2, level10,
   };
 }
 
 console.log(`${RUNS} runs per build\n`);
 const rows = BUILDS.map((b) => {
   const all = Array.from({ length: RUNS }, () => simulate(b.pick, b.crate));
+  const endless = Array.from({ length: RUNS / 4 }, () => simulate(b.pick, b.crate, true));
   const avg = (k: keyof Result): number => all.reduce((s, r) => s + r[k], 0) / all.length;
   return {
     build: b.name,
@@ -222,6 +229,7 @@ const rows = BUILDS.map((b) => {
     'holdout (s)': Math.round(avg('holdoutSec')),
     'end DPS': Math.round(avg('dps')),
     'DPS vs start': `${avg('killTimeRatio').toFixed(2)}x`,
+    'overrun at (min)': Number((endless.reduce((s, r) => s + r.overrunAt, 0) / endless.length / 60).toFixed(1)),
     'time swarmed': `${Math.round(avg('capShare') * 100)}%`,
     'HP lost': Math.round(avg('damageTaken')),
     'HP gained': Math.round(avg('healed')),

@@ -1,3 +1,5 @@
+import { DEFAULT_TIMELINE } from './timeline';
+
 /**
  * Centralized gameplay tuning for the run loop. Never hardcode these numbers in systems:
  * add a key here, give it a slider in GAMEPLAY_SLIDERS, and it shows up in the Dev Mode panel.
@@ -25,15 +27,13 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   hostSpawnMin: 58, // meters from the player
   hostSpawnMax: 78,
   hostRecycleDistance: 105, // left further behind than this, they come back ahead of the player
-  // Stand-in mix until spawning runs on the clock
   hordeStartDelay: 6, // seconds after leaving the reliquary
-  hostSpawnMult: 2.5,
-  hostCapMult: 4,
-  hostWaveMult: 2.5,
-  quickShare: 0.2, // of groups at max level, rising from none at level 1
-  toughShare: 0.35,
-  wheelShare: 0.02, // of all spawns
-  wheelCap: 2,
+  // Groups come from a few directions at a time, and one side stays open
+  hostFronts: 3,
+  hostFrontGapDeg: 110, // the open side
+  hostFrontSec: 28, // seconds before the directions change
+  hostSpawnSeen: 90, // meters: spawns in plain sight are at least this far away
+  wheelShare: 0.02, // of all spawns. The timeline sets how many may be out at once
   // A wheel shot dead knocks over the Hosts around it
   wheelBlastRadius: 14, // wheels circle at `standoff` (12 m), so this also reaches whoever is crowding the player
   wheelBlastPush: 14, // m/s at the center
@@ -41,9 +41,9 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
 
   // Obelisk altar & holdout
   altarInteractRadius: 5,
-  // Kills made inside the ring fill the bar, scaled from level 1 to maxLevel. It never drains.
+  // Kills made inside the ring fill the bar, scaled from the start of the run to `rampMinutes`. It never drains.
   captureKillsMin: 60,
-  captureKillsMax: 130,
+  captureKillsMax: 300,
   captureIdleSec: 180, // seconds to fill it by standing there without a kill
   captureRing: 35,
   // Relic
@@ -138,24 +138,19 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   meleePush: 20,
   meleeCooldown: 0.55,
 
-  // Enemy scaling from level 1 to maxLevel (base health & damage live in the F1 enemy panel)
-  enemyHpMultMax: 1.77,
-  enemyDamageMultMax: 1.35,
+  // The clock: see timeline.ts
+  timeline: DEFAULT_TIMELINE,
+  rampMinutes: 10, // `Min` values below apply at the start of the run, `Max` values from this minute on
   // How many wheels may ram at once, and the seconds between rams
   ramSlotsMin: 2,
   ramSlotsMax: 3,
   ramIntervalMin: 2,
   ramIntervalMax: 1.4,
-  spawnRateMin: 0.75, // per second
-  spawnRateMax: 3,
-  aliveCapMin: 14,
-  aliveCapMax: 60,
   pushDuration: 25,
-  breatherDuration: 10,
   enemyLeashDistance: 130, // hunters left further behind than this rejoin near the player
-  // Holdout: constant push, multiplied on top of the level scaling
-  holdoutWaveMin: 6,
-  holdoutWaveMax: 20,
+  // Holdout: constant push, multiplied on top of the timeline
+  holdoutWaveMin: 15,
+  holdoutWaveMax: 50,
   holdoutSpawnMult: 1.4,
   holdoutCapMult: 1.25,
 
@@ -164,8 +159,8 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   poiKillsMin: 18,
   poiKillsMax: 50,
   poiIdleSec: 75,
-  poiWaveMin: 5,
-  poiWaveMax: 14,
+  poiWaveMin: 12,
+  poiWaveMax: 35,
   poiHeal: 25,
   crateInteractRadius: 5,
   rarityWeightCommon: 60,
@@ -177,6 +172,9 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   crateSmgWeight: 1,
 
   // Closing gas
+  gasMainRun: false, // off: it only closes during the holdout and on the exit
+  gasHoldoutDuration: 90, // seconds to close in on the Obelisk once the altar is lit
+  gasHoldoutRadius: 60, // stays outside the capture ring
   gasGrace: 180, // seconds before it starts to move
   gasCloseDuration: 300, // seconds to close in on the Obelisk
   gasHoldRadius: 240,
@@ -194,13 +192,9 @@ export type NumericKey = {
   [K in keyof GameplayConfig]: GameplayConfig[K] extends number ? K : never;
 }[keyof GameplayConfig];
 
-/** 0 at level 1, 1 at maxLevel. */
-export function levelProgress(cfg: GameplayConfig, level: number): number {
-  return Math.max(0, Math.min(1, (level - 1) / Math.max(1, cfg.maxLevel - 1)));
-}
-
-export function scaleByLevel(cfg: GameplayConfig, level: number, atLevel1: number, atMax: number): number {
-  return atLevel1 + (atMax - atLevel1) * levelProgress(cfg, level);
+/** From `atStart` to `atRamp` over the first `rampMinutes` of the run. */
+export function scaleByTime(cfg: GameplayConfig, timeSec: number, atStart: number, atRamp: number): number {
+  return atStart + (atRamp - atStart) * Math.max(0, Math.min(1, timeSec / 60 / Math.max(0.1, cfg.rampMinutes)));
 }
 
 /** XP needed to go from `level` to the next one. */
@@ -241,18 +235,16 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
   ]),
   ...folder('Host Spawning', [
     ['hordeStartDelay', 'Quiet start (s)', 0, 60, 1],
-    ['hostSpawnMult', 'Spawn rate ×', 0, 10, 0.1],
-    ['hostCapMult', 'Max alive ×', 0, 10, 0.1],
-    ['hostWaveMult', 'Wave size ×', 0, 10, 0.1],
+    ['hostFronts', 'Directions at once', 1, 6, 1],
+    ['hostFrontGapDeg', 'Open side (degrees)', 0, 300, 5],
+    ['hostFrontSec', 'Directions last (s)', 3, 180, 1],
+    ['hostSpawnSeen', 'In sight, at least (m)', 20, 100, 1],
     ['hostClusterMin', 'Group, smallest', 1, 30, 1],
     ['hostClusterMax', 'Group, largest', 1, 30, 1],
     ['hostSpawnMin', 'Nearest spawn', 20, 150, 1],
     ['hostSpawnMax', 'Farthest spawn', 20, 150, 1],
     ['hostRecycleDistance', 'Recycle distance', 80, 300, 5],
-    ['quickShare', 'Quick groups, max level', 0, 1, 0.01],
-    ['toughShare', 'Tough groups, max level', 0, 1, 0.01],
     ['wheelShare', 'Wheel share', 0, 1, 0.01],
-    ['wheelCap', 'Max wheels', 0, 60, 1],
   ]),
   ...folder('Wheel Death', [
     ['wheelBlastRadius', 'Knockdown range', 0, 40, 0.5],
@@ -339,39 +331,33 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['meleePush', 'Push (m/s)', 0, 40, 1],
     ['meleeCooldown', 'Gap (s)', 0.1, 2, 0.05],
   ]),
-  ...folder('Enemy Scaling', [
-    ['enemyHpMultMax', 'Health × at max', 1, 6, 0.01],
-    ['enemyDamageMultMax', 'Damage × at max', 1, 6, 0.01],
-    ['ramSlotsMin', 'Rams at once, level 1', 1, 20, 1],
-    ['ramSlotsMax', 'Rams at once, max', 1, 20, 1],
-    ['ramIntervalMin', 'Ram gap (s), level 1', 0, 5, 0.05],
-    ['ramIntervalMax', 'Ram gap (s), max', 0, 5, 0.05],
-    ['spawnRateMin', 'Spawns/s at level 1', 0, 10, 0.1],
-    ['spawnRateMax', 'Spawns/s at max', 0, 10, 0.1],
-    ['aliveCapMin', 'Max alive at level 1', 1, 300, 1],
-    ['aliveCapMax', 'Max alive at max', 1, 300, 1],
+  ...folder('Enemy Rhythm', [
+    ['rampMinutes', 'Start → late, minutes', 1, 30, 0.5],
+    ['ramSlotsMin', 'Rams at once, start', 1, 20, 1],
+    ['ramSlotsMax', 'Rams at once, late', 1, 20, 1],
+    ['ramIntervalMin', 'Ram gap (s), start', 0, 5, 0.05],
+    ['ramIntervalMax', 'Ram gap (s), late', 0, 5, 0.05],
     ['pushDuration', 'Push (s)', 1, 120, 1],
-    ['breatherDuration', 'Breather (s)', 0, 60, 1],
     ['enemyLeashDistance', 'Leash distance', 85, 400, 5],
   ]),
   ...folder('Obelisk Holdout', [
-    ['captureKillsMin', 'Kills, level 1', 1, 200, 1],
-    ['captureKillsMax', 'Kills, max', 1, 300, 1],
+    ['captureKillsMin', 'Kills, start', 1, 200, 1],
+    ['captureKillsMax', 'Kills, late', 1, 800, 5],
     ['captureIdleSec', 'No kills (s)', 5, 600, 5],
     ['captureRing', 'Ring radius', 4, 50, 0.5],
     ['altarInteractRadius', 'Altar [E] radius', 2.5, 12, 0.25],
-    ['holdoutWaveMin', 'Opening wave, level 1', 0, 80, 1],
-    ['holdoutWaveMax', 'Opening wave, max', 0, 80, 1],
+    ['holdoutWaveMin', 'Opening wave, start', 0, 200, 1],
+    ['holdoutWaveMax', 'Opening wave, late', 0, 200, 1],
     ['holdoutSpawnMult', 'Spawn rate ×', 0, 5, 0.05],
     ['holdoutCapMult', 'Max alive ×', 0.5, 4, 0.05],
   ]),
   ...folder('POI Crates', [
     ['poiRing', 'Ring radius', 4, 40, 0.5],
-    ['poiKillsMin', 'Kills, level 1', 1, 60, 1],
-    ['poiKillsMax', 'Kills, max', 1, 100, 1],
+    ['poiKillsMin', 'Kills, start', 1, 60, 1],
+    ['poiKillsMax', 'Kills, late', 1, 100, 1],
     ['poiIdleSec', 'No kills (s)', 5, 300, 5],
-    ['poiWaveMin', 'Wave, level 1', 0, 60, 1],
-    ['poiWaveMax', 'Wave, max', 0, 60, 1],
+    ['poiWaveMin', 'Wave, start', 0, 60, 1],
+    ['poiWaveMax', 'Wave, late', 0, 60, 1],
     ['poiHeal', 'Heal', 0, 100, 1],
     ['crateInteractRadius', '[E] radius', 2.5, 12, 0.25],
     ['rarityWeightCommon', 'Common weight', 0, 100, 1],
@@ -396,13 +382,15 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['extractionDecayMultiplier', 'Decay ×', 0, 10, 0.1],
   ]),
   ...folder('Closing Gas', [
+    ['gasHoldoutDuration', 'Holdout closing (s)', 5, 600, 5],
+    ['gasHoldoutRadius', 'Holdout radius', 40, 240, 5],
     ['gasGrace', 'Grace (s)', 0, 900, 5],
     ['gasCloseDuration', 'Closing (s)', 10, 900, 5],
     ['gasHoldRadius', 'Obelisk radius', 210, 420, 5],
     ['gasExitDuration', 'Exit closing (s)', 5, 240, 1],
     ['gasExitRadius', 'Exit radius', 6, 100, 1],
     ['gasDamageMin', 'Damage/s, start', 0, 50, 0.5],
-    ['gasDamageMax', 'Damage/s, max', 0, 50, 0.5],
+    ['gasDamageMax', 'Damage/s, late', 0, 50, 0.5],
     ['gasDamageRamp', 'Damage ramp (s)', 0.1, 30, 0.1],
     ['gasWarnDistance', 'Warning distance', 0, 100, 1],
   ]),

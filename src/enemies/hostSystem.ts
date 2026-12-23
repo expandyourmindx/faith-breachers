@@ -30,6 +30,11 @@ const WALL_GAP = 2.2;
 const WALL_FOLLOW_GAP = 5;
 const WALL_CHECK_FRAMES = 30;
 const SPAWN_TRIES = 10;
+/** Radians to either side of a front that its groups may appear in. */
+const FRONT_SPREAD = 0.3;
+/** Cosine of half the view, a little wider than the screen. */
+const VIEW_COS = 0.5;
+const SIGHT_STEPS = 8;
 const SIDESTEP_SEC = 0.7;
 /** Checked this often for progress. Stuck far from the player: it drifts through props until it is free. */
 const STUCK_SEC = 2.5;
@@ -94,7 +99,14 @@ export class HostSystem implements ShotTargets {
   public readonly model = new HostMesh(CAPACITY);
   public lastCpuMs = 0;
   public alive = 0;
+  /** From the timeline, set every frame. Health applies to new spawns only. */
   public damageMult = 1;
+  public healthMult = 1;
+  /** Share of the groups made of each variant. */
+  public quickShare = 0;
+  public toughShare = 0;
+  /** Where each player looks, flat and unit length, so nobody appears in plain sight. */
+  public readonly facings: Array<{ readonly x: number; readonly z: number }> = [];
   public onKilled?: (x: number, y: number, z: number, type: HostTypeId) => void;
   /** Contact with a player, at most once per `contactInterval`. */
   public onContact?: (player: number, damage: number) => void;
@@ -108,6 +120,10 @@ export class HostSystem implements ShotTargets {
   private spawnBudget = 0;
   private nextGroup = 0;
   private nextType = 0;
+  /** The directions groups come from right now, as angles around the player. */
+  private readonly fronts: number[] = [];
+  private frontTimer = 0;
+
   private traced: Host | null = null;
   private readonly cfg: GameplayConfig;
   private readonly contactTimers: number[] = [];
@@ -125,7 +141,7 @@ export class HostSystem implements ShotTargets {
   constructor(scene: THREE.Scene, cfg: GameplayConfig) {
     this.cfg = cfg;
     scene.add(this.model.mesh);
-    this.rollGroup(0);
+    this.rollGroup();
   }
 
   public clear(): void {
@@ -135,6 +151,8 @@ export class HostSystem implements ShotTargets {
     this.cloth = 0;
     this.spawnBudget = 0;
     this.returnSpot.uses = 0;
+    this.frontTimer = 0;
+    this.rollGroup();
     this.contactTimers.length = 0;
     this.lastX.length = 0;
     this.model.commit(0, 0);
@@ -146,12 +164,12 @@ export class HostSystem implements ShotTargets {
 
   // --- Spawning ---
 
-  /** Picks what the next group is made of. `progress` 0-1 brings in the variants. */
-  private rollGroup(progress: number): void {
+  /** Picks what the next group is made of. */
+  private rollGroup(): void {
     const c = this.cfg;
     const r = Math.random();
-    const quick = c.quickShare * progress;
-    const tough = c.toughShare * progress;
+    const quick = this.quickShare;
+    const tough = this.toughShare;
     this.nextType = hostTypeIndex(r < quick ? 'quick' : r < quick + tough ? 'tough' : 'host');
     const lo = Math.min(c.hostClusterMin, c.hostClusterMax);
     const hi = Math.max(c.hostClusterMin, c.hostClusterMax);
@@ -161,19 +179,20 @@ export class HostSystem implements ShotTargets {
   }
 
   /** Steady stream of groups at `rate` Hosts per second while fewer than `cap` are up. */
-  public stream(dt: number, rate: number, cap: number, progress: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
+  public stream(dt: number, rate: number, cap: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
+    this.frontTimer -= dt;
     if (rate <= 0 || this.alive >= Math.min(cap, MAX_HOSTS)) return;
     this.spawnBudget += dt * rate;
     if (this.spawnBudget < this.nextGroup) return;
     this.spawnBudget -= this.nextGroup;
     this.spawnGroup(this.nextType, this.nextGroup, players, sampler, params);
-    this.rollGroup(progress);
+    this.rollGroup();
   }
 
-  /** `count` Hosts at once, in groups from different directions. */
-  public spawnWave(count: number, progress: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
+  /** `count` walkers at once, in groups. */
+  public spawnWave(count: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
     while (count > 0) {
-      this.rollGroup(progress);
+      this.rollGroup();
       const n = Math.min(count, this.nextGroup);
       this.spawnGroup(this.nextType, n, players, sampler, params);
       count -= n;
@@ -193,8 +212,10 @@ export class HostSystem implements ShotTargets {
   }
 
   private spawnGroup(type: number, count: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
-    const p = players[Math.floor(Math.random() * players.length)];
-    const spot = this.pickSpot(p, Math.random() * Math.PI * 2, Math.PI, sampler);
+    if (this.frontTimer <= 0) this.rollFronts();
+    const player = Math.floor(Math.random() * players.length);
+    const front = this.fronts[Math.floor(Math.random() * this.fronts.length)];
+    const spot = this.pickSpot(players[player], player, front, FRONT_SPREAD, sampler, params);
     const spread = HOST_TYPES[type].radius * this.cfg.hostSpacing * 1.6 * Math.sqrt(count);
     const { x, z } = spot;
     for (let i = 0; i < count; i++) {
@@ -204,15 +225,46 @@ export class HostSystem implements ShotTargets {
     }
   }
 
-  /** Open ground on the spawn ring, within `spread` radians of `angle`. The returned object is reused. */
-  private pickSpot(p: THREE.Vector3, angle: number, spread: number, sampler: WorldSampler): { x: number; z: number } {
-    const { hostSpawnMin, hostSpawnMax } = this.cfg;
+  /** New directions for the groups: spread over the circle, except for one open side. */
+  private rollFronts(): void {
+    const { hostFronts, hostFrontGapDeg, hostFrontSec } = this.cfg;
+    const n = Math.max(1, Math.round(hostFronts));
+    const arc = Math.PI * 2 - Math.max(0, Math.min(300, hostFrontGapDeg)) * (Math.PI / 180);
+    const start = Math.random() * Math.PI * 2;
+    this.fronts.length = 0;
+    for (let i = 0; i < n; i++) this.fronts.push(start + (n === 1 ? 0 : (arc * i) / (n - 1)));
+    this.frontTimer = hostFrontSec * (0.75 + Math.random() * 0.5);
+  }
+
+  /** True if the player could see something rise at (x, z): in view, with no rock or hill in between. */
+  private inSight(p: THREE.Vector3, player: number, x: number, z: number, sampler: WorldSampler, params: WorldParams): boolean {
+    const f = this.facings[player];
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const d = Math.hypot(dx, dz) || 1;
+    if (f && dx * f.x + dz * f.z < d * VIEW_COS) return false;
+    if (sampler.walls && sampler.walls.blocker(p.x, p.z, x, z, 0) >= 0) return false;
+    const top = sampler.groundHeight(x, z, params) + HOST_HEIGHT;
+    for (let i = 1; i < SIGHT_STEPS; i++) {
+      const k = i / SIGHT_STEPS;
+      if (sampler.groundHeight(p.x + dx * k, p.z + dz * k, params) > p.y + (top - p.y) * k) return false;
+    }
+    return true;
+  }
+
+  /** Open ground on the spawn ring, within `spread` radians of `angle`, out of sight or far away. The returned object is reused. */
+  private pickSpot(p: THREE.Vector3, player: number, angle: number, spread: number, sampler: WorldSampler, params: WorldParams): { x: number; z: number } {
+    const { hostSpawnMin, hostSpawnMax, hostSpawnSeen } = this.cfg;
     for (let i = 0; i < SPAWN_TRIES; i++) {
       // Widens with every failed try, or a wall straight ahead would leave no choice
       const a = angle + (Math.random() * 2 - 1) * Math.min(Math.PI, spread * (1 + i * 0.35));
       const d = hostSpawnMin + Math.random() * (hostSpawnMax - hostSpawnMin);
       this.spot.x = p.x + Math.cos(a) * d;
       this.spot.z = p.z + Math.sin(a) * d;
+      if (d < hostSpawnSeen && this.inSight(p, player, this.spot.x, this.spot.z, sampler, params)) {
+        this.spot.x = p.x + Math.cos(a) * hostSpawnSeen;
+        this.spot.z = p.z + Math.sin(a) * hostSpawnSeen;
+      }
       if (!sampler.walls || sampler.walls.distance(this.spot.x, this.spot.z) > WALL_GAP * 2) break;
     }
     return this.spot;
@@ -230,7 +282,7 @@ export class HostSystem implements ShotTargets {
     h.phase = Math.random() * 100;
     h.pace = 0.88 + Math.random() * 0.24;
     h.size = 0.93 + Math.random() * 0.14;
-    h.hp = this.cfg[HOST_TYPES[type].health];
+    h.hp = this.cfg[HOST_TYPES[type].health] * this.healthMult;
     h.alive = true;
     h.fall = 1;
     h.stagger = 0;
@@ -432,11 +484,11 @@ export class HostSystem implements ShotTargets {
   }
 
   /** Too far behind to matter: comes back ahead of where the player is going, a group at a time. */
-  private recycle(h: Host, player: number, p: THREE.Vector3, sampler: WorldSampler): void {
+  private recycle(h: Host, player: number, p: THREE.Vector3, sampler: WorldSampler, params: WorldParams): void {
     const r = this.returnSpot;
     if (r.uses <= 0 || r.age > 2) {
       const moving = Math.hypot(this.headX[player], this.headZ[player]) > 2;
-      const s = this.pickSpot(p, moving ? Math.atan2(this.headZ[player], this.headX[player]) : 0, moving ? 1.1 : Math.PI, sampler);
+      const s = this.pickSpot(p, player, moving ? Math.atan2(this.headZ[player], this.headX[player]) : 0, moving ? 1.1 : Math.PI, sampler, params);
       r.x = s.x;
       r.z = s.z;
       r.uses = this.cfg.hostClusterMax;
@@ -499,7 +551,7 @@ export class HostSystem implements ShotTargets {
       let dx = p.x - h.x;
       let dz = p.z - h.z;
       if (dx * dx + dz * dz > leashSq) {
-        this.recycle(h, pi, p, sampler);
+        this.recycle(h, pi, p, sampler, params);
         dx = p.x - h.x;
         dz = p.z - h.z;
       }

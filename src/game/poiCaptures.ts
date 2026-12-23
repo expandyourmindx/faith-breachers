@@ -4,7 +4,7 @@ import { CollisionWorld } from '../world/collision';
 import { PoiCrate } from '../world/poiCrate';
 import { patchMaterialWithSharedFog } from '../world/sharedFog';
 import { WorldParams } from '../world/types';
-import { GameplayConfig, scaleByLevel } from './gameConfig';
+import { GameplayConfig, scaleByTime } from './gameConfig';
 import { RunState } from './runState';
 import { rollWeapon, WEAPONS, WeaponDrop } from './weapons';
 
@@ -222,7 +222,7 @@ export class PoiCaptureSystem {
     if (run.phase === 'holdout') return;
     for (const s of this.sites) {
       if (s.drop || Math.hypot(s.crate.position.x - x, s.crate.position.z - z) > cfg.poiRing) continue;
-      s.progress = Math.min(1, s.progress + 1 / scaleByLevel(cfg, run.level, cfg.poiKillsMin, cfg.poiKillsMax));
+      s.progress = Math.min(1, s.progress + 1 / scaleByTime(cfg, run.timeSec, cfg.poiKillsMin, cfg.poiKillsMax));
       s.crate.flashRing();
       return;
     }
@@ -244,7 +244,7 @@ export class PoiCaptureSystem {
       if (!s.drop && outdoors && run.phase !== 'holdout') {
         if (inside && !s.waveSent) {
           s.waveSent = true;
-          this.onWave?.(Math.round(scaleByLevel(cfg, run.level, cfg.poiWaveMin, cfg.poiWaveMax)));
+          this.onWave?.(Math.round(scaleByTime(cfg, run.timeSec, cfg.poiWaveMin, cfg.poiWaveMax)));
         }
         if (inside) s.progress = Math.min(1, s.progress + dt / cfg.poiIdleSec);
         if (inside || (s.progress > 0 && d < cfg.poiRing * 1.6)) {

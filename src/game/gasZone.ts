@@ -1,6 +1,6 @@
 import { GameplayConfig } from './gameConfig';
 
-export type GasStage = 'grace' | 'closing' | 'hold' | 'exit';
+export type GasStage = 'idle' | 'grace' | 'closing' | 'hold' | 'holdout' | 'exit';
 
 interface Circle {
   x: number;
@@ -9,11 +9,12 @@ interface Circle {
 }
 
 /**
- * The closing gas as pure numbers: a safe circle that waits, closes on the Obelisk, holds there,
- * then closes on the exit breach. The fixed gas wall around the map stays dangerous throughout.
+ * The closing gas as pure numbers: a safe circle. It closes on the Obelisk once the holdout starts, then on the
+ * exit breach. With `gasMainRun` it also closes slowly from the start of the run. The fixed gas wall around the
+ * map stays dangerous throughout.
  */
 export class GasZone {
-  public stage: GasStage = 'grace';
+  public stage: GasStage = 'idle';
   public readonly circle: Circle = { x: 0, z: 0, r: 0 };
   /** Seconds until the gas starts moving (grace only). */
   public countdown = 0;
@@ -24,10 +25,12 @@ export class GasZone {
   private readonly cfg: GameplayConfig;
   private readonly mapRadius: number;
   private obelisk = { x: 0, z: 0 };
+  private exit = { x: 0, z: 0 };
   private time = 0;
-  private exitFrom: Circle | null = null;
-  private exitTo = { x: 0, z: 0 };
-  private exitTime = 0;
+  /** Where the circle was when the holdout or the exit began. */
+  private readonly from: Circle = { x: 0, z: 0, r: 0 };
+  private phase: 'main' | 'holdout' | 'exit' = 'main';
+  private phaseTime = 0;
   private exposure = 0;
 
   constructor(cfg: GameplayConfig, mapRadius: number) {
@@ -39,57 +42,74 @@ export class GasZone {
   public reset(obeliskX: number, obeliskZ: number): void {
     this.obelisk = { x: obeliskX, z: obeliskZ };
     this.time = 0;
-    this.exitFrom = null;
-    this.exitTime = 0;
+    this.phase = 'main';
+    this.phaseTime = 0;
     this.exposure = 0;
     this.inside = false;
     this.moveCircle();
   }
 
+  /** The altar is lit: close on the Obelisk. */
+  public closeOnObelisk(): void {
+    this.begin('holdout');
+  }
+
   /** The relic is taken: close on the exit from wherever the gas is now. */
   public closeOnExit(x: number, z: number): void {
     // Re-rolling the exit in Dev Mode restarts the close, so widen back out to include the player's route
-    this.exitFrom = this.exitFrom
-      ? { x: this.obelisk.x, z: this.obelisk.z, r: this.cfg.gasHoldRadius }
-      : { ...this.circle };
-    this.exitTo = { x, z };
-    this.exitTime = 0;
+    const again = this.phase === 'exit';
+    this.begin('exit');
+    if (again) Object.assign(this.from, this.obelisk, { r: this.cfg.gasHoldRadius });
+    this.exit = { x, z };
+  }
+
+  private begin(phase: 'holdout' | 'exit'): void {
+    Object.assign(this.from, this.circle);
+    this.phase = phase;
+    this.phaseTime = 0;
   }
 
   /** Dev Mode: jumps to the start of the next stage. */
   public skipStage(): void {
     if (this.stage === 'grace') this.time = this.cfg.gasGrace;
     else if (this.stage === 'closing') this.time = this.cfg.gasGrace + this.cfg.gasCloseDuration;
-    else if (this.stage === 'exit') this.exitTime = this.cfg.gasExitDuration;
+    else if (this.stage === 'holdout') this.phaseTime = this.cfg.gasHoldoutDuration;
+    else if (this.stage === 'exit') this.phaseTime = this.cfg.gasExitDuration;
     this.moveCircle();
   }
 
   private moveCircle(): void {
     const { cfg, circle } = this;
-    if (this.exitFrom) {
-      this.stage = 'exit';
-      this.blend(this.exitFrom, this.exitTo, cfg.gasExitRadius, this.exitTime / Math.max(0.1, cfg.gasExitDuration));
+    if (this.phase !== 'main') {
+      this.stage = this.phase;
+      if (this.phase === 'exit') this.blend(this.exit, cfg.gasExitRadius, this.phaseTime / Math.max(0.1, cfg.gasExitDuration));
+      else this.blend(this.obelisk, cfg.gasHoldoutRadius, this.phaseTime / Math.max(0.1, cfg.gasHoldoutDuration));
       return;
     }
+    circle.x = this.from.x = 0;
+    circle.z = this.from.z = 0;
+    circle.r = this.from.r = this.mapRadius;
     this.countdown = Math.max(0, cfg.gasGrace - this.time);
+    if (!cfg.gasMainRun) {
+      this.stage = 'idle';
+      return;
+    }
     const t = (this.time - cfg.gasGrace) / Math.max(0.1, cfg.gasCloseDuration);
     this.stage = t < 0 ? 'grace' : t < 1 ? 'closing' : 'hold';
-    circle.x = 0;
-    circle.z = 0;
-    circle.r = this.mapRadius;
-    if (t > 0) this.blend({ ...circle }, this.obelisk, cfg.gasHoldRadius, t);
+    if (t > 0) this.blend(this.obelisk, cfg.gasHoldRadius, t);
   }
 
-  private blend(from: Circle, to: { x: number; z: number }, r: number, t: number): void {
+  private blend(to: { x: number; z: number }, r: number, t: number): void {
+    const { from, circle } = this;
     const k = Math.max(0, Math.min(1, t));
-    this.circle.x = from.x + (to.x - from.x) * k;
-    this.circle.z = from.z + (to.z - from.z) * k;
-    this.circle.r = from.r + (r - from.r) * k;
+    circle.x = from.x + (to.x - from.x) * k;
+    circle.z = from.z + (to.z - from.z) * k;
+    circle.r = from.r + (r - from.r) * k;
   }
 
   /** Advances the gas and returns the damage dealt to a player at (x, z) this frame. */
   public update(dt: number, x: number, z: number): number {
-    if (this.exitFrom) this.exitTime += dt;
+    if (this.phase !== 'main') this.phaseTime += dt;
     else this.time += dt;
     this.moveCircle();
 

@@ -43,9 +43,11 @@ import savedWorldParamsRaw from './world/savedWorldParams.json';
 import savedMovementRaw from './player/savedMovement.json';
 import savedAudioRaw from './audio/savedAudio.json';
 import savedGameplayRaw from './game/savedGameplay.json';
-import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, scaleByLevel, xpToNext } from './game/gameConfig';
+import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, scaleByTime, xpToNext } from './game/gameConfig';
 import { ObjectiveSystem } from './game/objectives';
 import { GasZone } from './game/gasZone';
+import { cloneTimeline } from './game/timeline';
+import { TimelineEditor } from './ui/timelineEditor';
 import { Loadout } from './game/loadout';
 import { PoiCaptureSystem } from './game/poiCaptures';
 import { rollDraft } from './game/upgrades';
@@ -134,6 +136,8 @@ const params: WorldParams = loadMerged(DEFAULT_WORLD_PARAMS, savedWorldParamsRaw
 // Player settings, gameplay tuning, and the run state machine
 const settings = new SettingsStore();
 const gameplay: GameplayConfig = loadMerged(DEFAULT_GAMEPLAY_CONFIG, savedGameplayRaw, GAMEPLAY_STORAGE_KEY);
+// Own copy: the Timeline table edits it in place
+gameplay.timeline = cloneTimeline(gameplay.timeline);
 const run = new RunState();
 window.__FAITH_RUN__ = run;
 const isDevMode = (): boolean => settings.values.mode === 'dev';
@@ -453,10 +457,6 @@ const shotTargets: readonly ShotTargets[] = [hosts, throneAngels];
 const players: readonly THREE.Vector3[] = [camera.position];
 
 /** 0 at level 1, 1 at max level. */
-function runProgress(): number {
-  return scaleByLevel(gameplay, run.level, 0, 1);
-}
-
 /** The run opens quietly: nothing walks until the delay is over, or the altar is lit. */
 function hordeAwake(): boolean {
   return run.phase !== 'explore' || run.timeSec >= gameplay.hordeStartDelay;
@@ -578,6 +578,7 @@ throneAngels.onPlayerHit = (rawDamage) => {
 
 /** Applies damage as given. Callers handle resistance, i-frames and hit feedback. */
 function damagePlayer(damage: number, silent = false): void {
+  timelineEditor.addLost(damage);
   playerHp = Math.max(0, playerHp - damage);
   hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
   if (!silent) {
@@ -935,12 +936,13 @@ objectives.onLightning = () => {
 };
 
 function sendWave(count: number): void {
-  hosts.spawnWave(Math.round(count * gameplay.hostWaveMult), runProgress(), players, sampler, params);
+  hosts.spawnWave(count, players, sampler, params);
 }
 
 run.on('phase:change', ({ to }) => {
   if (to !== 'holdout') return;
-  sendWave(Math.round(scaleByLevel(gameplay, run.level, gameplay.holdoutWaveMin, gameplay.holdoutWaveMax)));
+  gasZone.closeOnObelisk();
+  sendWave(Math.round(scaleByTime(gameplay, run.timeSec, gameplay.holdoutWaveMin, gameplay.holdoutWaveMax)));
 });
 run.on('breach:spawn', ({ x, z }) => gasZone.closeOnExit(x, z));
 run.on('player:levelup', () => {
@@ -968,6 +970,7 @@ shards.onCollect = (_player, value, streak) => {
   // A run of pickups climbs one semitone at a time, up to an octave
   if (loadout.powers.harvest) loadout.loadRound();
   audioBus.emit('xp:pickup', { value, pitch: 2 ** (Math.min(streak - 1, 12) / 12) });
+  timelineEditor.addXp(value);
   run.addXp(value, gameplay);
 };
 bindRunSounds(run);
@@ -1165,8 +1168,23 @@ const playerHud = new PlayerHud();
 const weaponCard = new WeaponCard();
 const draft = new UpgradeDraft();
 
+hosts.facings.push(throneAngels.playerFacing);
+
+const timelineEditor = new TimelineEditor({
+  config: gameplay,
+  run,
+  director,
+  alive: () => ({ walkers: hosts.alive, wheels: throneAngels.getStats().alive }),
+  onSave: saveGameplay,
+});
+
+function saveGameplay(): Promise<string> {
+  return savePanelConfig('/__gameplay-save', GAMEPLAY_STORAGE_KEY, 'savedGameplay.json', gameplay);
+}
+
 const devPanel = new DevPanel(gameplay, {
-  onSave: () => savePanelConfig('/__gameplay-save', GAMEPLAY_STORAGE_KEY, 'savedGameplay.json', gameplay),
+  onSave: saveGameplay,
+  onToggle: (open) => timelineEditor.setOpen(open),
   onSkipToHoldout: devSkipToHoldout,
   onInstantCapture: () => {
     devSkipToHoldout();
@@ -1201,6 +1219,10 @@ const devPanel = new DevPanel(gameplay, {
   onPullShards: () => shards.pullAll(0),
   onKillWheel: () => throneAngels.killNearest(camera.position, sampler, params),
   onSkipGasStage: () => gasZone.skipStage(),
+  onReset: () => {
+    gameplay.timeline = cloneTimeline(gameplay.timeline);
+    timelineEditor.rebuild();
+  },
   onChange: () => {
     loadout.recompute();
     applyLoadout();
@@ -1744,19 +1766,21 @@ function animate(now: number): void {
   hud.updateDamageFlash(frameDt);
   if (!reliquary.inReliquary && run.isLive) {
     const awake = hordeAwake();
-    director.update(dt, run.level, run.phase === 'holdout', awake, poiCaptures.inRing);
-    const spawnRate = awake ? director.spawnRate * gameplay.hostSpawnMult : 0;
+    director.update(dt, run.timeSec, run.phase === 'holdout', awake, poiCaptures.inRing);
+    const { now, spawnRate } = director;
     updateFacing();
     powers.update(dt, camera.position, throneAngels.playerFacing, movementState.isDashing);
-    hosts.damageMult = director.damageMult;
-    hosts.stream(dt, spawnRate, director.maxActive * gameplay.hostCapMult, runProgress(), players, sampler, params);
+    hosts.damageMult = now.damage;
+    hosts.healthMult = now.health;
+    hosts.quickShare = now.quick;
+    hosts.toughShare = now.tough;
+    hosts.stream(dt, spawnRate, director.maxActive, players, sampler, params);
     hosts.update(dt, players, sampler, params, chunkManager.collisions);
     shards.update(dt, players);
     if (awake && !throneAngels.hunting) throneAngels.startWave(camera.position, sampler, params, 0);
-    throneAngels.hpMult = director.hpMult;
-    throneAngels.damageMult = director.damageMult;
+    throneAngels.damageMult = now.damage;
     throneAngels.spawnRate = spawnRate * gameplay.wheelShare;
-    throneAngels.maxActive = gameplay.wheelCap;
+    throneAngels.maxActive = now.wheels;
     throneAngels.ramSlots = director.ramSlots;
     throneAngels.ramInterval = director.ramInterval;
     throneAngels.leashDistance = gameplay.enemyLeashDistance;
@@ -1845,6 +1869,7 @@ function animate(now: number): void {
   playerHudFrame.targetDistance = objectives.targetDistance;
   playerHudFrame.inZone = objectives.inZone;
   playerHud.update(run, playerHudFrame);
+  if (isDevMode()) timelineEditor.update(frameDt);
   playerHud.updateGas(gasZone, gameplay.gasWarnDistance, run.isLive && run.phase !== 'reliquary');
   playerHud.updateWeapon(loadout);
 

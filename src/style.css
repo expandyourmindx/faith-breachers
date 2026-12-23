@@ -626,8 +626,90 @@ body.in-menu #hud {
 
 /* Sit beside, not under, the F1 World Parameters panel */
 #dev-gui {
-  right: 322px;
+  right: max(0px, min(512px, calc(100vw - 330px))); /* beside the timeline table */
   z-index: 40;
+}
+
+#timeline-editor {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 41;
+  box-sizing: border-box;
+  width: 490px;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 12px;
+  background: #14100ff2;
+  border: 1px solid #3a302b;
+  border-radius: 6px;
+  color: #e6ddd4;
+  font-size: 12px;
+  pointer-events: auto;
+}
+
+#timeline-editor[hidden] {
+  display: none;
+}
+
+#timeline-editor .tl-live {
+  margin: 0 0 8px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+#timeline-editor .tl-skip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+#timeline-editor th {
+  padding: 2px 3px;
+  font-size: 11px;
+  vertical-align: bottom;
+  font-weight: 500;
+  text-align: left;
+  color: #b9aea5;
+}
+
+#timeline-editor table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 2px;
+}
+
+#timeline-editor input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  appearance: textfield;
+  padding: 3px;
+  background: #241d1a;
+  border: 1px solid #3a302b;
+  border-radius: 3px;
+  color: inherit;
+  font: inherit;
+}
+
+#timeline-editor tr.now input {
+  border-color: #c98a4a;
+}
+
+#timeline-editor td button {
+  padding: 3px 6px;
+}
+
+#timeline-editor button {
+  padding: 3px 8px;
+  background: #2e2521;
+  border: 1px solid #4a3d36;
+  border-radius: 3px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 
 /* ---------------------------------------------------------------- */
@@ -693,6 +775,13 @@ body.in-menu #hud {
 #ph-bar.on,
 #ph-bar-label.on {
   visibility: visible;
+}
+
+#ph-clock {
+  margin-top: 2px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: #b9aea5;
 }
 
 #ph-gas {

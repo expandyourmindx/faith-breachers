@@ -1,9 +1,11 @@
-import { GameplayConfig, scaleByLevel } from './gameConfig';
+import { GameplayConfig, scaleByTime } from './gameConfig';
+import { cloneTimeline, DEFAULT_TIMELINE, sampleTimeline, TimelineRow } from './timeline';
 
-/** Turns the player's level into enemy pressure: pushes, breathers, and tougher spawns. */
+/** Turns the run clock into enemy pressure: the timeline, plus pushes, breathers and the holdout. */
 export class WaveDirector {
-  public hpMult = 1;
-  public damageMult = 1;
+  /** The timeline right now. `alive` and `rate` are before the holdout and POI rules below. */
+  public readonly now: TimelineRow = cloneTimeline(DEFAULT_TIMELINE)[0];
+  /** Walkers per second, 0 during a breather. */
   public spawnRate = 0;
   public maxActive = 0;
   public ramSlots = 1;
@@ -21,30 +23,25 @@ export class WaveDirector {
   public reset(): void {
     this.pushing = true;
     this.timer = this.cfg.pushDuration;
-    this.update(0, 1, false, false);
+    this.update(0, 0, false, false);
   }
 
   /**
-   * `hunting`: enemies are after the player. The push/breather clock only runs while they are.
+   * `awake`: enemies are after the player. The push/breather rhythm only runs while they are.
    * `capturing`: the player stands in a POI ring, which needs kills, so breathers wait.
    */
-  public update(dt: number, level: number, holdout: boolean, hunting: boolean, capturing = false): void {
+  public update(dt: number, timeSec: number, holdout: boolean, awake: boolean, capturing = false): void {
     const c = this.cfg;
-    this.hpMult = scaleByLevel(c, level, 1, c.enemyHpMultMax);
-    this.damageMult = scaleByLevel(c, level, 1, c.enemyDamageMultMax);
-    this.ramSlots = Math.round(scaleByLevel(c, level, c.ramSlotsMin, c.ramSlotsMax));
-    this.ramInterval = scaleByLevel(c, level, c.ramIntervalMin, c.ramIntervalMax);
-    if (hunting) this.timer -= dt;
+    const now = sampleTimeline(c.timeline, timeSec / 60, this.now);
+    this.ramSlots = Math.round(scaleByTime(c, timeSec, c.ramSlotsMin, c.ramSlotsMax));
+    this.ramInterval = scaleByTime(c, timeSec, c.ramIntervalMin, c.ramIntervalMax);
+    if (awake) this.timer -= dt;
     if (this.timer <= 0) {
-      this.pushing = !this.pushing || c.breatherDuration <= 0;
-      this.timer = this.pushing ? c.pushDuration : c.breatherDuration;
+      this.pushing = !this.pushing || now.breather < 1;
+      this.timer = this.pushing ? c.pushDuration : now.breather;
     }
-    const active = holdout || capturing || this.pushing;
-    this.spawnRate = active
-      ? scaleByLevel(c, level, c.spawnRateMin, c.spawnRateMax) * (holdout ? c.holdoutSpawnMult : 1)
-      : 0;
-    this.maxActive = Math.round(
-      scaleByLevel(c, level, c.aliveCapMin, c.aliveCapMax) * (holdout ? c.holdoutCapMult : 1)
-    );
+    const active = awake && (holdout || capturing || this.pushing);
+    this.spawnRate = active ? now.rate * (holdout ? c.holdoutSpawnMult : 1) : 0;
+    this.maxActive = Math.round(now.alive * (holdout ? c.holdoutCapMult : 1));
   }
 }

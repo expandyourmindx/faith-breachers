@@ -5,7 +5,7 @@ import { ExitBreach, findExitBreachSpot } from '../world/exitBreach';
 import { ObeliskAltar } from '../world/obeliskAltar';
 import { SharedPropAssets } from '../world/props';
 import { WorldParams } from '../world/types';
-import { GameplayConfig, scaleByLevel } from './gameConfig';
+import { GameplayConfig, scaleByTime } from './gameConfig';
 import { RunState } from './runState';
 
 const RELIC_LIGHT = new THREE.Color('#ffb15c');
@@ -73,7 +73,7 @@ export class ObjectiveSystem {
   public addKill(): void {
     const { run, cfg } = this;
     if (run.phase !== 'holdout' || !this.inZone) return;
-    run.captureProgress = Math.min(1, run.captureProgress + 1 / scaleByLevel(cfg, run.level, cfg.captureKillsMin, cfg.captureKillsMax));
+    run.captureProgress = Math.min(1, run.captureProgress + 1 / scaleByTime(cfg, run.timeSec, cfg.captureKillsMin, cfg.captureKillsMax));
     this.altar.flashRing();
   }
 

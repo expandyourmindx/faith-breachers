@@ -393,8 +393,7 @@ export class ThroneAngelSystem implements ShotTargets {
   private pendingSpawn?: { center: THREE.Vector3; forward: THREE.Vector3; sampler: WorldSampler; params: WorldParams; count: number; forceHunt: boolean };
 
   public onStatsChange?: (alive: number, total: number, hordeState: string) => void;
-  /** Set every frame from the wave director. Health applies to new spawns only. */
-  public hpMult = 1;
+  /** Set every frame from the wave director. Health never scales: a wheel always takes the same number of shots. */
   public damageMult = 1;
   public spawnRate = 0; // per second, while hunting
   public maxActive = 0; // patrols don't count
@@ -688,7 +687,7 @@ export class ThroneAngelSystem implements ShotTargets {
       phase: phaseOffset,
       state,
       currentMult,
-      hp: this.config.maxHealth * this.hpMult,
+      hp: this.config.maxHealth,
       alive: true,
       hitFlashTimer: 0,
       patrolCenterX,
@@ -850,7 +849,7 @@ export class ThroneAngelSystem implements ShotTargets {
   public applyMaxHealthToAlive(): void {
     for (const e of this.enemies) {
       if (e.alive) {
-        e.hp = Math.min(e.hp, this.config.maxHealth * this.hpMult);
+        e.hp = Math.min(e.hp, this.config.maxHealth);
       }
     }
   }

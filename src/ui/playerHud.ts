@@ -39,6 +39,7 @@ export class PlayerHud {
     root.innerHTML = `
       <div id="ph-top">
         <div id="ph-objective"><span data-el="objective"></span><span data-el="distance"></span></div>
+        <div data-el="clock" id="ph-clock"></div>
         <div data-el="bar" id="ph-bar"><i data-el="barFill"></i></div>
         <div data-el="barLabel" id="ph-bar-label"></div>
         <div data-el="gas" id="ph-gas"></div>
@@ -72,15 +73,17 @@ export class PlayerHud {
     const warn = live && (gas.inside || gas.edgeDistance <= warnDistance);
     // One number carries everything that is displayed, so text is only built when it changes
     const value = gas.stage === 'grace' && !warn ? Math.ceil(gas.countdown) : Math.round(gas.edgeDistance);
-    const stage = !live ? 'off' : gas.inside ? 'inside' : gas.stage === 'grace' && warn ? 'edge' : gas.stage;
+    const stage = !live ? 'off' : gas.inside ? 'inside' : (gas.stage === 'grace' || gas.stage === 'idle') && warn ? 'edge' : gas.stage;
     const stageChanged = this.changed('gasStage', stage);
     if (this.changed('gasValue', value) || stageChanged) {
       const text: Record<typeof stage, string> = {
         off: '',
+        idle: '',
         inside: 'In the gas. Get out!',
         edge: `Gas ${value} m`,
         grace: `Gas closes in ${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`,
         closing: `Gas closing, ${value} m`,
+        holdout: `Gas closing, ${value} m`,
         hold: `Gas holding, ${value} m`,
         exit: `Gas closing on the exit, ${value} m`,
       };
@@ -108,6 +111,8 @@ export class PlayerHud {
   public update(run: RunState, f: PlayerHudFrame): void {
     const e = this.els;
     const holdout = run.phase === 'holdout';
+    const sec = run.isLive && run.phase !== 'reliquary' ? Math.floor(run.timeSec) : -1;
+    if (this.changed('clock', sec)) e.clock.textContent = sec < 0 ? '' : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
     const extracting = run.phase === 'extract' && run.extractProgress > 0;
 
     const objective = holdout && !f.inZone ? 'Return to the ring' : OBJECTIVE_TEXT[run.phase];

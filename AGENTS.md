@@ -29,12 +29,13 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | --- | --- |
 | `src/game/runState.ts` | `RunState`: phases, allowed transitions, events, run stats |
 | `src/game/objectives.ts` | `ObjectiveSystem`: altar, capture, relic, exit breach, extraction |
-| `src/game/gameConfig.ts` | `GameplayConfig` defaults, slider definitions, `xpToNext`, `scaleByLevel` |
+| `src/game/gameConfig.ts` | `GameplayConfig` defaults, slider definitions, `xpToNext`, `scaleByTime` |
 | `src/game/weapons.ts` | Weapon list, rarities, crate rolls |
 | `src/game/loadout.ts` | `Loadout`: held gun, ammo, reload, upgrade stacks, `computeWeaponStats` |
 | `src/game/upgrades.ts` | Stat upgrade list and draft rolls |
 | `src/game/powers.ts` | Power list, the levels that offer one, power rolls |
-| `src/game/waveDirector.ts` | `WaveDirector`: level to enemy health, damage, spawn rate and cap |
+| `src/game/timeline.ts` | The clock: the timeline table and how it blends between rows |
+| `src/game/waveDirector.ts` | `WaveDirector`: run time to spawn rate, limits, pushes and breathers |
 | `src/game/poiCaptures.ts` | `PoiCaptureSystem`: POI rings, crates, floating guns |
 | `src/game/enemyTypes.ts` | Table of walking enemies (Host, Tough, Quick), and crowd contact damage |
 | `src/game/gasZone.ts` | `GasZone`: closing circle and gas damage (no rendering) |
@@ -44,6 +45,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/ui/playerHud.ts` | HP, level/XP, ammo, objective, progress bar, gas status |
 | `src/ui/upgradeDraft.ts` | Level-up screen |
 | `src/ui/weaponCard.ts` | Pickup card beside a crate's gun |
+| `src/ui/timelineEditor.ts` | Timeline table, time skip and live run stats, beside the dev panel |
 | `src/ui/devPanel.ts` | Backquote lil-gui panel: quick tests and gameplay tuning |
 | `src/ui/hud.ts` | Telemetry, F1 world panel, crosshair, stamina/dash, flashes |
 | `src/ui/controls.ts` | First-person movement, look, pointer lock, shake |
@@ -70,7 +72,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/audio/engine.ts`, `events.ts`, `config.ts` | Buses, user volumes, `audioBus` events, volume and voices per event |
 | `src/audio/runSounds.ts` | Turns run events and menu clicks into sound events |
 
-The rule of thumb for `src/game/`: `loadout`, `upgrades`, `weapons`, `waveDirector`, `enemyTypes` and `gasZone` never import Three.js, so `scripts/simulateBalance.ts` runs the real code.
+The rule of thumb for `src/game/`: `loadout`, `upgrades`, `weapons`, `timeline`, `waveDirector`, `enemyTypes` and `gasZone` never import Three.js, so `scripts/simulateBalance.ts` runs the real code.
 
 ## Run state machine
 
@@ -110,12 +112,11 @@ Change phase only through `run.transition(to)`; invalid edges are ignored with a
 
 ## Core loop rework (in progress)
 
-Five phases; stop after each for the user to test. **1 Host and 2 XP shards: built.** 3 Wheel: the planned rework is dropped because the user likes it as it is; the knockdown on death is built. 4 The clock: scale with time, not level, from an editable table. 5 POI check.
+Five phases; stop after each for the user to test. **1 Host, 2 XP shards and 4 the clock: built.** 3 Wheel: the planned rework is dropped because the user likes it as it is; the knockdown on death is built. 5 POI check: next.
 
 - Goal: get strong faster than the world does. Early scared, middle holding your own, late ridiculous.
 - No glows, sparkles or bloom on anything new. 60 FPS on integrated graphics with hundreds of enemies.
 - Co-op comes later: new code takes a list of players, never one hardcoded player.
-- Until Phase 4, Host spawning borrows `WaveDirector` through `hostSpawnMult`, `hostCapMult` and `hostWaveMult`.
 
 ## Progression and balance
 
@@ -125,15 +126,17 @@ Five phases; stop after each for the user to test. **1 Host and 2 XP shards: bui
 - **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Six exist: Last Rites, Empty Hand, Battering Ram, Hammerfall, Harvest, Return to Sender.
 - **Damage carries over:** what a kill does not use hits the next enemy in line, so damage is never wasted on Hosts.
 - **Kills not made by a bullet** must go through `creditKills` in `main.ts`, or they give no heal and do not count.
-- **Hosts:** walk straight at the nearest player and hurt by touch, every `contactInterval`, harder the more of them touch. Host health stays fixed so either starting gun kills in one hit; only their damage, spawn rate and cap rise with level. Contact gives no i-frames. Any left behind return ahead of the player.
-- **Wheels:** rare (`wheelShare`, `wheelCap`), fast and dead in about two shots: a priority target. Do not change their count, speed, health or rams without asking. One shot dead knocks over the Hosts around it (`HostSystem.knockDown`, `wheelBlast*`), which cannot hurt or block anyone until they get up. Health and damage rise with level. Patrols are off by default (`exploreEnemyPatrols`).
-- **Pushes** alternate with breathers, except in the holdout and inside a POI ring.
+- **The clock:** the run's time drives the horde, never the player's level. Each row of `timeline` sets the limits and shares at one minute. The order is Hosts, Quicks, the wheel, Toughs. It gets harder through numbers first; health only rises after 10 minutes. Goal: still holding at 10 minutes, overwhelming by 12.
+- **Packs:** walkers come from `hostFronts` directions at a time, and one side stays open as a way out. Nobody rises in view closer than `hostSpawnSeen`.
+- **Hosts:** walk straight at the nearest player and hurt by touch, every `contactInterval`, harder the more of them touch. Either starting gun kills a Host in one hit until the timeline raises health. Contact gives no i-frames. Any left behind return ahead of the player.
+- **Wheels:** rare (`wheelShare`, and the timeline's limit), fast and dead in two shots: a priority target. Do not change their count, speed, health or rams without asking. One shot dead knocks over the Hosts around it (`HostSystem.knockDown`, `wheelBlast*`), which cannot hurt or block anyone until they get up. Damage rises with the clock, health never does. Patrols are off by default (`exploreEnemyPatrols`).
+- **Pushes** alternate with the timeline's breathers, except in the holdout and inside a POI ring.
 - **Rams:** a wheel winds up (`windupTime`), locks its aim for the last `ramLock` seconds with a white flash, lunges in a straight line, then sits stunned. Only `ramSlots` may ram at once; the others circle at `standoff`. It aims along the player's path, curves included, so changing course after the flash is the only dodge. Those values are in the F1 enemy panel (`savedEnemy.json`).
 - **Captures:** at a POI, enemies that die inside the ring fill the bar. At the Obelisk, kills made while the player stands in the ring do. Time adds a trickle, and it never drains. No objective should make the player stand still.
 - **Crates:** every POI except the Mega Statues. Rarity is rolled first, then a weapon allowed at that rarity.
-- **Gas:** waits, closes on the Obelisk, holds, then closes on the exit. It ignores armor and blocks on-kill healing. Enemies ignore it.
+- **Gas:** closes on the Obelisk once the altar is lit, then on the exit. `gasMainRun` also closes it slowly from the start; it is off. It ignores armor and blocks on-kill healing. Enemies ignore it.
 
-The sim does not model powers. `npm run sim` compares builds: random picks should mostly keep up ("time swarmed" under about 10%), and no upgrades should be overrun. Its DPS column says little about Hosts, which die in one hit. New targets come with the clock.
+The sim does not model powers. `npm run sim` compares builds: random picks should mostly keep up ("time swarmed" under about 10%), and no upgrades should be overrun. Its DPS column says little about Hosts, which die in one hit. "Overrun at" is when a build stops keeping up if it never lights the altar: aim for 10 minutes without upgrades and 11-13 with them.
 
 ### Adding a walking enemy
 
@@ -187,7 +190,7 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 | `3` / `4` / `5` | Kill all / full HP / god mode | Dev |
 | `K` | Restart the run | Dev |
 
-Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip a gas stage, pull in every shard, kill the nearest wheel, switch each power on or off, spawn a crowd of any Host type. `window.__FAITH_RUN__` exposes the `RunState` in the console.
+Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip time, skip a gas stage, pull in every shard, kill the nearest wheel, switch each power on or off, spawn a crowd of any Host type. `window.__FAITH_RUN__` exposes the `RunState` in the console.
 
 ## Settings (`localStorage`: `fb-settings-v1`)
 
@@ -213,10 +216,14 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `altarInteractRadius` | 5 | `[E]` range at the altar |
 | `host*`, `tough*`, `quick*` | | Health, speed (m/s) and damage per type; Host groups, spawn ring, spacing |
 | `contact*` | | Contact damage: gap between hits, crowd bonus and limit |
-| `quickShare`, `toughShare`, `wheelShare`, `wheelCap` | | What the horde is made of |
+| `timeline` | | The clock, one row per point in time. Edited in the table, not with sliders |
+| `rampMinutes` | 10 | When every other `Min`/`Max` pair reaches its `Max` |
+| `hostFronts`, `hostFrontGapDeg`, `hostFrontSec` | 3, 110, 28 | Directions at once, the open side, seconds until they change |
+| `hostSpawnSeen` | 90 | Closest a walker may rise in plain sight |
+| `wheelShare` | 0.02 | Wheels per walker spawned |
 | `wheelBlastRadius`, `wheelBlastPush`, `wheelBlastDown` | 14, 14, 2 | Knockdown around a dying wheel: meters, m/s, seconds. Keep the radius above the wheels' `standoff` |
 | `hordeStartDelay` | 6 | Quiet seconds after leaving the reliquary |
-| `captureKillsMin` / `captureKillsMax` | 60 / 130 | Kills in the ring to capture, level 1 to max level |
+| `captureKillsMin` / `captureKillsMax` | 60 / 300 | Kills in the ring to capture, start to late |
 | `captureIdleSec` | 180 | Seconds to capture without any kills |
 | `captureRing` | 35 | Ring size |
 | `relicPickupDelay` | 1.25 | Seconds before the relic can be taken |
@@ -235,10 +242,9 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `killHealOn`, `killHeal` | true, 0.1 | HP per kill for everyone. Blood Tithe adds to it |
 | `pistol*`, `smg*` | | Damage, shots/s, magazine, reload, recoil per gun |
 | `up<Name>`, `up<Name>Max` | | Bonus per pick, and how often it can be picked |
-| `enemy*MultMax`, `spawnRate*`, `aliveCap*` | | Enemy scaling before the `host*Mult` factors, level 1 (`Min`) to max level (`Max`) |
-| `pushDuration` / `breatherDuration` | 25 / 10 | Wave rhythm in seconds |
+| `pushDuration` | 25 | Seconds per push. Breathers are in the timeline |
 | `enemyLeashDistance` | 130 | Hunters further away rejoin near the player |
-| `holdoutWave*`, `holdoutSpawnMult`, `holdoutCapMult` | | Holdout pressure on top of the level scaling |
+| `holdoutWave*`, `holdoutSpawnMult`, `holdoutCapMult` | | Holdout pressure on top of the timeline |
 | `ramSlots*`, `ramInterval*` | | Rams at once, and seconds between them |
 | `poi*`, `crate*`, `rarityWeight*`, `*DamageBonus` | | POI rings, crate odds, rarity bonuses |
 | `powerLevel*` | 5, 12, 20 | Levels that offer a power |
