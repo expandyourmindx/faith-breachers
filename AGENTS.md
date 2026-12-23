@@ -10,6 +10,7 @@ Single source of truth for every coding agent on this repo (Antigravity/Gemini a
 - No hardcoded gameplay numbers. Tuning goes in `src/game/gameConfig.ts` and gets a slider there.
 - Target 60 FPS: no per-frame allocations, and no shader compiles during a run.
 - Run `npm run build` (`tsc && vite build`) before reporting done.
+- The GitHub repo is public. Add every new third-party model to `CREDITS.md` before committing it, and keep `Reference Images/` out of git.
 
 ## Commands
 
