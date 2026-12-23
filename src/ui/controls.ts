@@ -170,6 +170,7 @@ export class ExplorerControls {
   private isSlamming = false;
   /** Highest point since leaving the ground. */
   private peakY = 0;
+  private launchSpeed = 0;
   /** Hit the ground in a slam, `drop` meters below the top of the fall. */
   public onSlam?: (drop: number) => void;
 
@@ -438,6 +439,17 @@ export class ExplorerControls {
 
     if (this.wishDir.lengthSq() > 0) this.wishDir.normalize();
     return this.wishDir;
+  }
+
+  /** Gives one dash back. */
+  public refundDash(): void {
+    this.dashCharges = Math.min(this.maxDashes, this.dashCharges + 1);
+    if (this.dashCharges === this.maxDashes) this.dashRechargeTimer = 0;
+  }
+
+  /** From `onSlam`: straight back up, `height` meters. */
+  public launch(height: number): void {
+    this.launchSpeed = Math.sqrt(2 * this.stats.gravity * Math.max(0, height));
   }
 
   private tryDash(): void {
@@ -833,6 +845,12 @@ export class ExplorerControls {
         this.camera.position.y += (targetCamY - this.camera.position.y) * Math.min(1, dt * 16);
       } else {
         this.camera.position.y = targetCamY;
+      }
+      if (this.launchSpeed > 0) {
+        this.velocity.y = this.launchSpeed;
+        this.launchSpeed = 0;
+        this.grounded = false;
+        this.peakY = this.camera.position.y;
       }
     } else {
       this.grounded = false;

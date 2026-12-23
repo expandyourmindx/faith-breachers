@@ -39,8 +39,8 @@ export const DEFAULT_TIMELINE: TimelineRow[] = [
   { minute: 3, alive: 80, rate: 3, breather: 10, quick: 0.2, tough: 0, wheels: 1, health: 1, damage: 1.05 },
   { minute: 5, alive: 120, rate: 4.25, breather: 9, quick: 0.2, tough: 0, wheels: 1, health: 1, damage: 1.1 },
   { minute: 7, alive: 170, rate: 6, breather: 8, quick: 0.2, tough: 0.2, wheels: 2, health: 1, damage: 1.2 },
-  { minute: 10, alive: 270, rate: 9, breather: 5, quick: 0.2, tough: 0.35, wheels: 2, health: 1.1, damage: 1.35 },
-  { minute: 12, alive: 420, rate: 16, breather: 0, quick: 0.25, tough: 0.4, wheels: 2, health: 1.8, damage: 1.6 },
+  { minute: 10, alive: 300, rate: 10.5, breather: 4, quick: 0.2, tough: 0.35, wheels: 2, health: 1.2, damage: 1.4 },
+  { minute: 12, alive: 450, rate: 18, breather: 0, quick: 0.25, tough: 0.4, wheels: 2, health: 2, damage: 1.7 },
   { minute: 15, alive: 500, rate: 24, breather: 0, quick: 0.25, tough: 0.5, wheels: 2, health: 3, damage: 2.2 },
 ];
 

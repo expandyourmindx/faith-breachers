@@ -7,6 +7,7 @@ export interface DraftCard {
   effect: string;
   /** Small print at the bottom. */
   note: string;
+  warning?: string;
 }
 
 /** Level-up screen: up to three cards, pick one by click or with 1 / 2 / 3. */
@@ -16,17 +17,20 @@ export class UpgradeDraft {
   private count = 0;
   private openedAt = 0;
   private onPick: ((index: number) => void) | null = null;
+  private onBack: (() => void) | null = null;
 
   constructor() {
     this.root.id = 'draft';
     this.root.hidden = true;
     document.body.appendChild(this.root);
     this.root.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('.draft-back')) return this.back();
       const card = (e.target as HTMLElement).closest<HTMLElement>('[data-i]');
       if (card) this.pick(Number(card.dataset.i));
     });
     window.addEventListener('keydown', (e) => {
       if (!this.open || e.repeat) return;
+      if (e.code === 'KeyQ' && this.onBack) return this.back();
       const i = ['Digit1', 'Digit2', 'Digit3'].indexOf(e.code);
       if (i < 0) return;
       e.stopImmediatePropagation(); // 1-3 are also Dev Mode hotkeys
@@ -34,9 +38,11 @@ export class UpgradeDraft {
     }, true);
   }
 
-  public show(title: string, cards: DraftCard[], onPick: (index: number) => void): void {
+  /** With `onBack`, the player may leave without picking. */
+  public show(title: string, cards: DraftCard[], onPick: (index: number) => void, onBack?: () => void): void {
     this.count = cards.length;
     this.onPick = onPick;
+    this.onBack = onBack ?? null;
     this.open = true;
     this.openedAt = performance.now();
     this.root.innerHTML = `
@@ -47,9 +53,9 @@ export class UpgradeDraft {
           <span class="kbd">${i + 1}</span>
           <strong>${c.name}</strong>
           <span class="draft-effect">${c.effect}</span>
-          <span class="draft-count">${c.note}</span>
+          <span class="draft-count">${c.warning ? `<em>${c.warning}</em>` : ''}${c.note}</span>
         </button>`)
-        .join('')}</div>`;
+        .join('')}</div>${onBack ? '<button type="button" class="draft-back"><span class="kbd">Q</span> Back to the crate</button>' : ''}`;
     this.root.hidden = false;
   }
 
@@ -57,6 +63,14 @@ export class UpgradeDraft {
     this.open = false;
     this.root.hidden = true;
     this.onPick = null;
+    this.onBack = null;
+  }
+
+  private back(): void {
+    if (!this.open || performance.now() - this.openedAt < INPUT_DELAY_MS) return;
+    const cb = this.onBack;
+    this.close();
+    cb?.();
   }
 
   private pick(i: number): void {

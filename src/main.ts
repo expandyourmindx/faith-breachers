@@ -51,7 +51,7 @@ import { TimelineEditor } from './ui/timelineEditor';
 import { Loadout } from './game/loadout';
 import { PoiCaptureSystem } from './game/poiCaptures';
 import { rollDraft } from './game/upgrades';
-import { isPowerLevel, rollPowers } from './game/powers';
+import { clashWith, isPowerLevel, POWERS, rollPowers } from './game/powers';
 import { PlayerPowers } from './player/powers';
 import { WaveDirector } from './game/waveDirector';
 import { WEAPONS } from './game/weapons';
@@ -728,7 +728,8 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
   if (e.code === 'KeyE') {
     if (weaponCard.visible) swapWeapon();
     else if (!objectives.interact(camera.position)) swapWeapon();
-  } else if (e.code === 'KeyF') {
+  } else if (e.code === 'KeyQ') openEvolutions();
+  else if (e.code === 'KeyF') {
     if (!reliquary.inReliquary) updateFacing();
     if (reliquary.inReliquary || powers.melee(camera.position, throneAngels.playerFacing)) viewmodel.playMelee(camera);
   } else if (e.code === 'KeyR') reload();
@@ -817,10 +818,10 @@ function updateWeapon(dt: number): void {
   clickBuffer = Math.max(0, clickBuffer - dt);
   if (!isPlaying() || rigStudio.active || params.flyMode) return;
   const wantsFire = clickBuffer > 0 || (triggerHeld && loadout.weapon.def.automatic);
-  const lastRounds = loadout.lastRounds;
+  const tearing = loadout.tearing;
   if (wantsFire && loadout.tryFire()) {
     clickBuffer = 0;
-    fireShot(lastRounds);
+    fireShot(tearing);
   }
   if (loadout.isEmpty) reload();
 }
@@ -845,7 +846,7 @@ function fireShot(tearsThrough: boolean): void {
   if (reliquary.inReliquary) return;
   throneAngels.notifyPlayerShot(camera.position);
   if (tearsThrough) audioBus.emit('power:last_rites', { position: camera.position });
-  creditKills(shootThrough(
+  const kills = shootThrough(
     shotTargets,
     camera.position,
     shotDirTmp,
@@ -855,7 +856,12 @@ function fireShot(tearsThrough: boolean): void {
     tearsThrough ? gameplay.lastRitesWidth : 0,
     sampler,
     params
-  ));
+  );
+  creditKills(kills);
+  if (loadout.shotKilled(kills)) {
+    audioBus.emit('power:refill', {});
+    playerHud.flashAmmo();
+  }
 }
 
 /** Kills by the player, whatever made them. */
@@ -867,6 +873,12 @@ function creditKills(count: number): void {
 }
 powers.onKills = creditKills;
 powers.onImpact = (strength) => controls.addShake(strength);
+powers.onDashRefund = () => {
+  controls.refundDash();
+  hud.flashDash();
+  audioBus.emit('power:refill', {});
+};
+powers.onLaunch = (height) => controls.launch(height);
 throneAngels.onReturnEnd = () => creditKills(1);
 controls.onSlam = (drop) => {
   if (!reliquary.inReliquary && run.isLive) powers.slammed(camera.position, drop, sampler, params);
@@ -941,7 +953,7 @@ function sendWave(count: number): void {
 
 run.on('phase:change', ({ to }) => {
   if (to !== 'holdout') return;
-  gasZone.closeOnObelisk();
+  gasZone.closeOnAltar(objectives.altar.position.x, objectives.altar.position.z);
   sendWave(Math.round(scaleByTime(gameplay, run.timeSec, gameplay.holdoutWaveMin, gameplay.holdoutWaveMax)));
 });
 run.on('breach:spawn', ({ x, z }) => gasZone.closeOnExit(x, z));
@@ -1216,6 +1228,7 @@ const devPanel = new DevPanel(gameplay, {
     spawnCrowd(count, type);
   },
   powers: loadout.powers,
+  evolved: loadout.evolved,
   onPullShards: () => shards.pullAll(0),
   onKillWheel: () => throneAngels.killNearest(camera.position, sampler, params),
   onSkipGasStage: () => gasZone.skipStage(),
@@ -1262,13 +1275,28 @@ function isPlaying(): boolean {
   return run.isLive && menu.screen === 'none' && !draft.open;
 }
 
+/** What the crate in reach can do for the player's powers. */
+function evolveState(): 'ready' | 'noPower' | 'none' {
+  if (!poiCaptures.canEvolve) return 'none';
+  let owned = false;
+  for (const p of POWERS) {
+    if (!loadout.powers[p.id]) continue;
+    owned = true;
+    if (!loadout.evolved[p.id]) return 'ready';
+  }
+  return owned ? 'none' : 'noPower';
+}
+
 /** Freezes the game and offers the next pending upgrade. */
 function openDraft(): void {
   pendingDrafts--;
   const level = run.level - pendingDrafts;
   const offer = isPowerLevel(gameplay, level) ? rollPowers(loadout.powers) : [];
   if (offer.length > 0) {
-    const cards = offer.map((p): DraftCard => ({ name: p.name, kind: 'power', effect: p.effect, note: p.move }));
+    const cards = offer.map((p): DraftCard => {
+      const clash = clashWith(p, loadout.powers);
+      return { name: p.name, kind: 'power', effect: p.effect, note: p.move, warning: clash ? `Works against ${clash}` : undefined };
+    });
     showDraft(`Level ${level}: choose a power`, cards, (i) => {
       audioBus.emit('power:gain', { id: offer[i].id });
       loadout.addPower(offer[i].id);
@@ -1289,14 +1317,30 @@ function openDraft(): void {
   });
 }
 
-function showDraft(title: string, cards: DraftCard[], onPick: (index: number) => void): void {
-  draft.show(title, cards, (i) => {
-    onPick(i);
+/** At a crate that still has its prize: swap the gun inside for an evolution. */
+function openEvolutions(): void {
+  if (!poiCaptures.canEvolve) return;
+  const offer = POWERS.filter((p) => loadout.powers[p.id] && !loadout.evolved[p.id]).slice(0, 3);
+  if (offer.length === 0) return;
+  const cards = offer.map((p): DraftCard => ({ name: `${p.name} +`, kind: 'power', effect: p.evolved(gameplay), note: 'Uses up this crate' }));
+  showDraft('Evolve a power', cards, (i) => {
+    audioBus.emit('power:gain', { id: offer[i].id });
+    loadout.evolve(offer[i].id);
+    poiCaptures.spend();
+  }, true);
+}
+
+function showDraft(title: string, cards: DraftCard[], onPick: (index: number) => void, canLeave = false): void {
+  const resume = (): void => {
     if (pendingDrafts > 0) openDraft();
     if (draft.open) return;
     controls.setEnabled(true);
     void lockPointer();
-  });
+  };
+  draft.show(title, cards, (i) => {
+    onPick(i);
+    resume();
+  }, canLeave ? resume : undefined);
   triggerHeld = false;
   controls.setEnabled(false);
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1860,7 +1904,7 @@ function animate(now: number): void {
   playerHudFrame.xpToNext = run.level >= gameplay.maxLevel ? 0 : xpToNext(gameplay, run.level);
   const nearCrate = poiCaptures.nearCrate;
   weaponCard.update(
-    isPlaying() ? nearCrate?.drop ?? null : null, nearCrate?.crate.weaponPos ?? null, camera, loadout, gameplay
+    isPlaying() ? nearCrate?.drop ?? null : null, nearCrate?.crate.weaponPos ?? null, camera, loadout, gameplay, evolveState()
   );
   playerHudFrame.prompt = weaponCard.visible ? null : objectives.prompt ?? (nearCrate ? 'Swap weapon' : null);
   playerHudFrame.poiName = poiCaptures.activeSite?.name ?? null;

@@ -17,11 +17,17 @@ export class PlayerPowers {
   public onKills?: (count: number) => void;
   /** Camera shake, 0-1. */
   public onImpact?: (strength: number) => void;
+  /** Battering Ram, evolved: one dash back. */
+  public onDashRefund?: () => void;
+  /** Hammerfall, evolved: up into the air, in meters. */
+  public onLaunch?: (height: number) => void;
 
   private meleeWait = 0;
   /** Seconds left in which a ram gets knocked back. */
   private returning = 0;
-  private dashHit = false;
+  /** Hosts bowled over in this dash, and whether it has been paid back yet. */
+  private dashCount = 0;
+  private dashPaid = false;
 
   constructor(
     private readonly cfg: GameplayConfig,
@@ -33,7 +39,8 @@ export class PlayerPowers {
   public reset(): void {
     this.meleeWait = 0;
     this.returning = 0;
-    this.dashHit = false;
+    this.dashCount = 0;
+    this.dashPaid = false;
   }
 
   /** `facing` is flat and unit length. False while the last swing is not over yet. */
@@ -52,7 +59,7 @@ export class PlayerPowers {
   public reloadedEmpty(pos: THREE.Vector3): void {
     const { cfg } = this;
     if (!this.loadout.powers.emptyHand) return;
-    this.throwDown(pos, cfg.emptyHandRadius, cfg.emptyHandPush, cfg.emptyHandDown);
+    this.throwDown(pos, cfg.emptyHandRadius, cfg.emptyHandPush, cfg.emptyHandDown, this.loadout.hasEvolved('emptyHand') ? cfg.emptyHandBowlDown : 0);
     this.onImpact?.(0.3);
   }
 
@@ -66,6 +73,7 @@ export class PlayerPowers {
     this.throwDown(pos, r * cfg.hammerShock, cfg.wheelBlastPush, cfg.wheelBlastDown);
     this.onImpact?.(0.5 + (0.5 * r) / cfg.hammerMax);
     if (kills > 0) this.onKills?.(kills);
+    if (this.loadout.hasEvolved('hammerfall')) this.onLaunch?.(cfg.hammerLaunch);
   }
 
   /** Call before the enemies move, so a ram is caught before it lands. */
@@ -74,19 +82,25 @@ export class PlayerPowers {
     this.meleeWait -= dt;
     if (this.returning > 0) {
       this.returning -= dt;
-      if (this.wheels.returnRam(pos, facing.x, facing.z, RETURN_CONE, cfg.returnReach, cfg.returnSpeed, cfg.returnDistance)) {
+      if (this.wheels.returnRam(pos, facing.x, facing.z, RETURN_CONE, cfg.returnReach, cfg.returnSpeed, cfg.returnDistance, this.loadout.hasEvolved('returnToSender') ? cfg.returnPasses : 1)) {
         this.returning = 0;
         audioBus.emit('power:return', { position: pos });
         this.onImpact?.(0.8);
       }
     }
-    if (!dashing) this.dashHit = false;
-    else if (this.loadout.powers.batteringRam) {
+    if (!dashing) {
+      this.dashCount = 0;
+      this.dashPaid = false;
+    } else if (this.loadout.powers.batteringRam) {
       const n = this.hosts.knockDown(pos.x, pos.z, cfg.ramDashRadius, cfg.ramDashPush, cfg.ramDashDown, true);
-      if (n > 0 && !this.dashHit) {
-        this.dashHit = true;
+      if (n > 0 && this.dashCount === 0) {
         audioBus.emit('enemy:knockdown', { position: pos });
         this.onImpact?.(0.35);
+      }
+      this.dashCount += n;
+      if (!this.dashPaid && this.dashCount >= cfg.ramDashRefund && this.loadout.hasEvolved('batteringRam')) {
+        this.dashPaid = true;
+        this.onDashRefund?.();
       }
     }
     // Wheels on their way back mow down whatever they pass
@@ -96,7 +110,7 @@ export class PlayerPowers {
     });
   }
 
-  private throwDown(pos: THREE.Vector3, radius: number, push: number, seconds: number): void {
-    if (this.hosts.knockDown(pos.x, pos.z, radius, push, seconds) > 0) audioBus.emit('enemy:knockdown', { position: pos });
+  private throwDown(pos: THREE.Vector3, radius: number, push: number, seconds: number, bowl = 0): void {
+    if (this.hosts.knockDown(pos.x, pos.z, radius, push, seconds, false, bowl) > 0) audioBus.emit('enemy:knockdown', { position: pos });
   }
 }

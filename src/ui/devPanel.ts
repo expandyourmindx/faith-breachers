@@ -20,6 +20,8 @@ export interface DevPanelCallbacks {
   onSpawnCrowd: (count: number, type: HostTypeId | null) => void;
   /** Which powers the player has. Edited directly. */
   powers: OwnedPowers;
+  /** Which of them are evolved. Edited directly. */
+  evolved: OwnedPowers;
   /** Any tuning value changed. */
   onChange: () => void;
   getGodMode: () => boolean;
@@ -60,6 +62,14 @@ export class DevPanel {
       .name('Spawn crowd');
     const powerFolder = this.gui.addFolder('Try a Power');
     for (const p of POWERS) powerFolder.add(cb.powers, p.id).name(p.name).onChange(cb.onChange);
+    const evolveFolder = this.gui.addFolder('Evolve It');
+    for (const p of POWERS) {
+      evolveFolder.add(cb.evolved, p.id).name(`${p.name} +`).onChange((on: boolean) => {
+        if (on) cb.powers[p.id] = true;
+        cb.onChange();
+        this.refresh();
+      });
+    }
     this.cheats = { godMode: cb.getGodMode() };
     tests.add(this.cheats, 'godMode').name('God mode').onChange((on: boolean) => cb.setGodMode(on));
 

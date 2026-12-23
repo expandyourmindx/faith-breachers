@@ -23,6 +23,8 @@ const KNOCK_FALL_SEC = 0.28;
 const KNOCK_FALL = 0.88;
 const SHOCK_SPEED = 32;
 const SLIDE_DRAG = 4;
+/** Share of its speed that a thrown Host passes on to the one it hits. */
+const BOWL_KEEP = 0.7;
 const PLAYER_RADIUS = 1;
 const TOUCH_REACH = 0.3;
 const TOUCH_HEIGHT = 3;
@@ -67,6 +69,8 @@ interface Host {
   shockIn: number;
   down: number;
   slideX: number;
+  /** Thrown so hard that it knocks over whoever it hits, for this many seconds. 0 if not. */
+  bowl: number;
   slideZ: number;
   clothTime: number;
   sideX: number;
@@ -290,6 +294,7 @@ export class HostSystem implements ShotTargets {
     h.down = 0;
     h.slideX = 0;
     h.slideZ = 0;
+    h.bowl = 0;
     h.clothTime = 0;
     h.sideX = 0;
     h.sideZ = 0;
@@ -391,8 +396,9 @@ export class HostSystem implements ShotTargets {
   /**
    * Knocks over everyone within `radius`, spreading outwards. They do no harm until they are back up. Returns how many.
    * `onlyStanding` leaves those already down alone, for calls repeated every frame.
+   * `bowl`: those thrown knock over whoever they hit, for that many seconds.
    */
-  public knockDown(x: number, z: number, radius: number, push: number, seconds: number, onlyStanding = false): number {
+  public knockDown(x: number, z: number, radius: number, push: number, seconds: number, onlyStanding = false, bowl = 0): number {
     let count = 0;
     if (radius <= 0 || seconds <= 0) return count;
     for (const h of this.hosts) {
@@ -405,6 +411,7 @@ export class HostSystem implements ShotTargets {
       h.slideX = (dx / d) * v;
       h.slideZ = (dz / d) * v;
       h.shockIn = Math.max(1e-3, d / SHOCK_SPEED);
+      h.bowl = bowl;
       h.down = seconds * (0.85 + Math.random() * 0.3);
       count++;
     }
@@ -543,6 +550,7 @@ export class HostSystem implements ShotTargets {
         const stopped = Math.abs(h.slideX) + Math.abs(h.slideZ) < 0.2;
         h.slideX = stopped ? 0 : h.slideX * keep;
         h.slideZ = stopped ? 0 : h.slideZ * keep;
+        if (stopped) h.bowl = 0;
       }
 
       const def = HOST_TYPES[h.type];
@@ -604,6 +612,14 @@ export class HostSystem implements ShotTargets {
             const dSq = ex * ex + ez * ez;
             if (dSq >= room * room || dSq < 1e-12) continue;
             const d = Math.sqrt(dSq);
+            // Skittles: only those ahead of it go down, thrown on with what is left of the speed
+            if (h.bowl > 0 && h.shockIn <= 0 && o.alive && o.down <= 0 && -(ex * h.slideX + ez * h.slideZ) > 0) {
+              o.down = h.bowl * (0.85 + Math.random() * 0.3);
+              o.shockIn = 0;
+              o.slideX = h.slideX * BOWL_KEEP;
+              o.slideZ = h.slideZ * BOWL_KEEP;
+              o.bowl = h.bowl;
+            }
             const squeeze = 1 - d / room;
             sepX += (ex / d) * squeeze;
             sepZ += (ez / d) * squeeze;

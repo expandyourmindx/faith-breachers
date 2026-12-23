@@ -27,7 +27,11 @@ interface Site {
   active: boolean;
   progress: number;
   waveSent: boolean;
+  /** Captured: the ring is over, whatever is left in the crate. */
+  done: boolean;
   drop: WeaponDrop | null;
+  /** The gun it opened with. While that is still inside, the crate can evolve a power instead. */
+  prize: WeaponDrop | null;
 }
 
 /** POI capture rings, weapon crates and the guns inside them. */
@@ -51,7 +55,7 @@ export class PoiCaptureSystem {
     for (let i = 0; i < MAX_SITES; i++) {
       const crate = new PoiCrate();
       scene.add(crate.group);
-      this.sites.push({ crate, name: '', active: false, progress: 0, waveSent: false, drop: null });
+      this.sites.push({ crate, name: '', active: false, progress: 0, waveSent: false, done: false, drop: null, prize: null });
     }
     run.on('phase:change', ({ to }) => {
       if (to === 'reliquary') this.reset();
@@ -104,7 +108,9 @@ export class PoiCaptureSystem {
     for (const s of this.sites) {
       s.progress = 0;
       s.waveSent = false;
+      s.done = false;
       s.drop = null;
+      s.prize = null;
       s.crate.close();
     }
     for (const d of this.displays.values()) d.visible = false;
@@ -192,12 +198,28 @@ export class PoiCaptureSystem {
     return taken;
   }
 
+  /** The crate in reach still has its prize: take the gun, or evolve a power. */
+  public get canEvolve(): boolean {
+    const s = this.nearCrate;
+    return s !== null && s.drop !== null && s.drop === s.prize;
+  }
+
+  /** Uses the crate in reach up for an evolution. */
+  public spend(): void {
+    const s = this.nearCrate;
+    if (!s) return;
+    s.drop = null;
+    s.prize = null;
+    s.crate.spend();
+    this.nearCrate = null;
+  }
+
   /** Dev Mode: opens the closest closed crate and returns where it is. */
   public openNearest(p: THREE.Vector3): THREE.Vector3 | null {
     let best: Site | null = null;
     let bestD = Infinity;
     for (const s of this.sites) {
-      if (!s.active || s.drop) continue;
+      if (!s.active || s.done) continue;
       const d = Math.hypot(s.crate.position.x - p.x, s.crate.position.z - p.z);
       if (d < bestD) {
         bestD = d;
@@ -210,7 +232,8 @@ export class PoiCaptureSystem {
 
   private capture(site: Site): void {
     site.progress = 1;
-    site.drop = rollWeapon(this.cfg);
+    site.done = true;
+    site.drop = site.prize = rollWeapon(this.cfg);
     site.crate.openWith(site.drop.rarity.color);
     this.run.emit('poi:captured', { name: site.name });
     this.onCaptured?.(site.drop);
@@ -221,7 +244,7 @@ export class PoiCaptureSystem {
     const { run, cfg } = this;
     if (run.phase === 'holdout') return;
     for (const s of this.sites) {
-      if (s.drop || Math.hypot(s.crate.position.x - x, s.crate.position.z - z) > cfg.poiRing) continue;
+      if (!s.active || s.done || Math.hypot(s.crate.position.x - x, s.crate.position.z - z) > cfg.poiRing) continue;
       s.progress = Math.min(1, s.progress + 1 / scaleByTime(cfg, run.timeSec, cfg.poiKillsMin, cfg.poiKillsMax));
       s.crate.flashRing();
       return;
@@ -241,7 +264,7 @@ export class PoiCaptureSystem {
       const d = Math.hypot(s.crate.position.x - p.x, s.crate.position.z - p.z);
       const inside = outdoors && d <= cfg.poiRing;
       // The Obelisk holdout is its own fight; no ring nearby should distract from it
-      if (!s.drop && outdoors && run.phase !== 'holdout') {
+      if (!s.done && outdoors && run.phase !== 'holdout') {
         if (inside && !s.waveSent) {
           s.waveSent = true;
           this.onWave?.(Math.round(scaleByTime(cfg, run.timeSec, cfg.poiWaveMin, cfg.poiWaveMax)));

@@ -92,16 +92,22 @@ export class PlayerHud {
     if (this.changed('gasWarn', warn)) this.els.gas.classList.toggle('warning', warn);
   }
 
+  /** Last Rites filled the magazine: the count jumps. */
+  public flashAmmo(): void {
+    this.els.ammoNow.animate([{ transform: 'scale(1.7)', color: '#ffffff' }, { transform: 'scale(1)' }], { duration: 380, easing: 'ease-out' });
+  }
+
   public updateWeapon(gun: Loadout): void {
     const e = this.els;
     if (this.changed('gunVersion', gun.version)) {
       const { def, rarity } = gun.weapon;
       e.weaponName.textContent = `${rarity.name} ${def.name}`;
       e.weaponName.style.color = rarity.color;
-      e.powers.textContent = POWERS.filter((p) => gun.powers[p.id]).map((p) => p.name).join(' · ');
+      e.powers.textContent = POWERS.filter((p) => gun.powers[p.id]).map((p) => (gun.hasEvolved(p.id) ? `${p.name} +` : p.name)).join(' · ');
       e.ammoMax.textContent = `/ ${gun.stats.magazine}`;
     }
     const reloading = gun.reloadLeft > 0;
+    if (this.changed('tearing', !reloading && gun.ammo > 0 && gun.tearing)) e.ammo.classList.toggle('tearing', !reloading && gun.ammo > 0 && gun.tearing);
     if (this.changed('ammo', reloading ? -1 : gun.ammo)) {
       e.ammoNow.textContent = reloading ? 'Reloading' : String(gun.ammo);
       e.ammo.classList.toggle('low', reloading || gun.ammo <= gun.stats.magazine * 0.25);

@@ -22,6 +22,7 @@ export class WeaponCard {
   private readonly dir = new THREE.Vector3();
   private shownDrop: WeaponDrop | null = null;
   private shownVersion = -1;
+  private shownHint = '';
   private width = 0;
   private height = 0;
   private lastX = NaN;
@@ -33,7 +34,7 @@ export class WeaponCard {
     document.getElementById('hud')!.appendChild(this.root);
   }
 
-  private render(drop: WeaponDrop, loadout: Loadout, cfg: GameplayConfig): void {
+  private render(drop: WeaponDrop, loadout: Loadout, cfg: GameplayConfig, hint: string): void {
     const next = computeWeaponStats(cfg, drop, loadout.stacks);
     const held = loadout.stats;
     const { def, rarity } = drop;
@@ -54,11 +55,12 @@ export class WeaponCard {
       <p>${def.automatic ? 'Automatic' : 'Semi-automatic'}${bonus > 0 ? ` · +${Math.round(bonus * 100)}% damage` : ''}</p>
       <table><thead><tr><td></td><td>This</td><td></td><td>Yours</td></tr></thead><tbody>${rows}</tbody></table>
       <div class="wc-total ${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}"><span>Overall</span><b>${verdict}</b></div>
-      <footer><span class="kbd">E</span> Swap</footer>`;
+      <footer><span class="kbd">E</span> Swap</footer>${hint}`;
   }
 
   public update(
-    drop: WeaponDrop | null, worldPos: THREE.Vector3 | null, camera: THREE.PerspectiveCamera, loadout: Loadout, cfg: GameplayConfig
+    drop: WeaponDrop | null, worldPos: THREE.Vector3 | null, camera: THREE.PerspectiveCamera, loadout: Loadout, cfg: GameplayConfig,
+    evolve: 'ready' | 'noPower' | 'none'
   ): void {
     let on = false;
     if (drop && worldPos) {
@@ -70,10 +72,14 @@ export class WeaponCard {
       this.root.hidden = !on;
     }
     if (!on || !drop || !worldPos) return;
-    if (drop !== this.shownDrop || loadout.version !== this.shownVersion) {
+    const hint =
+      evolve === 'ready' ? '<footer class="wc-evolve"><span class="kbd">Q</span> Evolve a power instead</footer>'
+      : evolve === 'noPower' ? '<footer class="wc-hint">Come back with a power to evolve it here</footer>' : '';
+    if (drop !== this.shownDrop || loadout.version !== this.shownVersion || hint !== this.shownHint) {
+      this.shownHint = hint;
       this.shownDrop = drop;
       this.shownVersion = loadout.version;
-      this.render(drop, loadout, cfg);
+      this.render(drop, loadout, cfg, hint);
       this.width = this.root.offsetWidth;
       this.height = this.root.offsetHeight;
     }

@@ -112,7 +112,7 @@ Change phase only through `run.transition(to)`; invalid edges are ignored with a
 
 ## Core loop rework (in progress)
 
-Five phases; stop after each for the user to test. **1 Host, 2 XP shards and 4 the clock: built.** 3 Wheel: the planned rework is dropped because the user likes it as it is; the knockdown on death is built. 5 POI check: next.
+Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the clock and 5 POIs: built.** 3 Wheel: the planned rework is dropped because the user likes it as it is; the knockdown on death is built. 5 POIs: longer fights, and crates that evolve powers. Next: more guns.
 
 - Goal: get strong faster than the world does. Early scared, middle holding your own, late ridiculous.
 - No glows, sparkles or bloom on anything new. 60 FPS on integrated graphics with hundreds of enemies.
@@ -124,6 +124,8 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards and 4 t
 - **XP:** only from shards. A kill gives none; the enemy drops one where it died, worth its `*Xp` value. Shards never expire, and above `shardMergeAt` the farthest merge without losing value. Level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build, so do not add XP bonuses.
 - **Draft:** most levels offer three stat upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap. A run fills about half the list, so builds differ.
 - **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Six exist: Last Rites, Empty Hand, Battering Ram, Hammerfall, Harvest, Return to Sender.
+- **Evolutions:** a crate that still holds the gun it opened with can evolve one owned power instead (`Q`). Each power evolves once, and that uses the crate up. This is what keeps POIs worth a detour after the first good gun. Check with `loadout.hasEvolved(id)`. One that is not plain to see in the world needs a sign on the HUD: gold ammo count for rounds that go through everyone, a jump and `power:refill` for anything given back.
+- **Clashes:** Harvest keeps the magazine full, Last Rites and Empty Hand want it empty. `clashes` in `POWERS` puts a warning on the card.
 - **Damage carries over:** what a kill does not use hits the next enemy in line, so damage is never wasted on Hosts.
 - **Kills not made by a bullet** must go through `creditKills` in `main.ts`, or they give no heal and do not count.
 - **The clock:** the run's time drives the horde, never the player's level. Each row of `timeline` sets the limits and shares at one minute. The order is Hosts, Quicks, the wheel, Toughs. It gets harder through numbers first; health only rises after 10 minutes. Goal: still holding at 10 minutes, overwhelming by 12.
@@ -134,9 +136,9 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards and 4 t
 - **Rams:** a wheel winds up (`windupTime`), locks its aim for the last `ramLock` seconds with a white flash, lunges in a straight line, then sits stunned. Only `ramSlots` may ram at once; the others circle at `standoff`. It aims along the player's path, curves included, so changing course after the flash is the only dodge. Those values are in the F1 enemy panel (`savedEnemy.json`).
 - **Captures:** at a POI, enemies that die inside the ring fill the bar. At the Obelisk, kills made while the player stands in the ring do. Time adds a trickle, and it never drains. No objective should make the player stand still.
 - **Crates:** every POI except the Mega Statues. Rarity is rolled first, then a weapon allowed at that rarity.
-- **Gas:** closes on the Obelisk once the altar is lit, then on the exit. `gasMainRun` also closes it slowly from the start; it is off. It ignores armor and blocks on-kill healing. Enemies ignore it.
+- **Gas:** closes on the altar once it is lit, then on the exit. `gasMainRun` also closes it slowly from the start; it is off. It ignores armor and blocks on-kill healing. Enemies ignore it.
 
-The sim does not model powers. `npm run sim` compares builds: random picks should mostly keep up ("time swarmed" under about 10%), and no upgrades should be overrun. Its DPS column says little about Hosts, which die in one hit. "Overrun at" is when a build stops keeping up if it never lights the altar: aim for 10 minutes without upgrades and 11-13 with them.
+The sim does not model powers or evolutions. `npm run sim` compares builds: random picks should mostly keep up ("time swarmed" under about 10%), and no upgrades should be overrun. Its DPS column says little about Hosts, which die in one hit. "Overrun at" is when a build stops keeping up if it never lights the altar: aim for 10 minutes without upgrades and 11-13 with them.
 
 ### Adding a walking enemy
 
@@ -144,7 +146,7 @@ Add a row to `HOST_TYPES` and its health, speed and damage keys with sliders in 
 
 ### Adding a power
 
-Add it to `PowerId` and `POWERS`, its numbers and sliders to `gameConfig.ts`, and its effect to `PlayerPowers` (or `Loadout` if it only changes the gun). The draft, HUD and dev panel pick it up from the list.
+Add it to `PowerId` and `POWERS` with the text for its evolution, its numbers and sliders to `gameConfig.ts`, and its effect to `PlayerPowers` (or `Loadout` if it only changes the gun). The draft, HUD and dev panel pick it up from the list.
 
 ### Adding a weapon
 
@@ -181,7 +183,8 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 
 | Key | Action | Mode |
 | --- | --- | --- |
-| `E` | Activate altar, take relic | Both |
+| `E` | Activate altar, take relic, swap guns | Both |
+| `Q` | Evolve a power at a crate | Both |
 | `R` / `F` | Reload / melee | Both |
 | `Esc` | Pause and settings | Both |
 | Backquote | Run Tuning panel | Dev |
@@ -190,7 +193,7 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 | `3` / `4` / `5` | Kill all / full HP / god mode | Dev |
 | `K` | Restart the run | Dev |
 
-Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip time, skip a gas stage, pull in every shard, kill the nearest wheel, switch each power on or off, spawn a crowd of any Host type. `window.__FAITH_RUN__` exposes the `RunState` in the console.
+Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip time, skip a gas stage, pull in every shard, kill the nearest wheel, switch each power and evolution on or off, spawn a crowd of any Host type. `window.__FAITH_RUN__` exposes the `RunState` in the console.
 
 ## Settings (`localStorage`: `fb-settings-v1`)
 
@@ -249,6 +252,7 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `poi*`, `crate*`, `rarityWeight*`, `*DamageBonus` | | POI rings, crate odds, rarity bonuses |
 | `powerLevel*` | 5, 12, 20 | Levels that offer a power |
 | `lastRites*`, `emptyHand*`, `ramDash*`, `hammer*`, `harvest*`, `return*` | | One group per power |
+| `lastRitesRefillPerRound`, `emptyHandBowlDown`, `ramDashRefund`, `hammerLaunch`, `returnPasses` | 5, 1.5, 10, 7, 2 | The evolutions |
 | `melee*` | | Shove with `F`: range, push, gap between swings |
 | `gas*` | | Gas timings, radii and damage |
 

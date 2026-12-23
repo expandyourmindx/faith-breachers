@@ -144,6 +144,9 @@ interface EnemyInstance {
   ramDuration: number;
   ramRest: number;
   returnSpeed: number;
+  /** Trips left through the horde, and seconds in which walls do not stop it. */
+  returnPasses: number;
+  returnFree: number;
   /** 1 or -1: which way it circles while waiting for its turn. */
   orbitDir: number;
   /** Rock wall it is going around (-1 for none), and which way: 1 or -1. */
@@ -707,6 +710,8 @@ export class ThroneAngelSystem implements ShotTargets {
       ramDuration: 0,
       ramRest: 0,
       returnSpeed: 0,
+      returnPasses: 0,
+      returnFree: 0,
       orbitDir: Math.random() < 0.5 ? 1 : -1,
       wall: -1,
       wallSide: 1,
@@ -946,9 +951,9 @@ export class ThroneAngelSystem implements ShotTargets {
 
   /**
    * Return to Sender: a wheel in mid-ram within `reach`, at least `cone` (cosine) towards (dx, dz), is sent flying
-   * along (dx, dz) and shatters at the end. True if one was caught.
+   * along (dx, dz) and shatters at the end of its last pass. Between passes it turns back to the player. True if one was caught.
    */
-  public returnRam(from: THREE.Vector3, dx: number, dz: number, cone: number, reach: number, speed: number, distance: number): boolean {
+  public returnRam(from: THREE.Vector3, dx: number, dz: number, cone: number, reach: number, speed: number, distance: number, passes: number): boolean {
     for (const e of this.enemies) {
       if (!e.alive || e.state !== 'attack' || e.ramDidHit) continue;
       const ex = e.x - from.x;
@@ -959,6 +964,8 @@ export class ThroneAngelSystem implements ShotTargets {
       e.headingX = dx;
       e.headingZ = dz;
       e.returnSpeed = speed;
+      e.returnPasses = passes;
+      e.returnFree = 0;
       e.ramTimer = distance / Math.max(1, speed);
       return true;
     }
@@ -1351,13 +1358,24 @@ export class ThroneAngelSystem implements ShotTargets {
         e.z += e.headingZ * e.returnSpeed * dt;
         e.yaw = Math.atan2(e.headingX, e.headingZ);
         e.ramTimer -= dt;
+        e.returnFree -= dt;
       }
 
       const atWall = this.keepOutOfWalls(e, sampler);
-      if (e.state === 'returned' && (atWall || e.ramTimer <= 0)) {
-        this.shatter(e, sampler, params);
-        this.onReturnEnd?.();
-        continue;
+      if (e.state === 'returned' && ((atWall && e.returnFree <= 0) || e.ramTimer <= 0)) {
+        if (--e.returnPasses > 0) {
+          const bx = playerPos.x - e.x;
+          const bz = playerPos.z - e.z;
+          const bd = Math.hypot(bx, bz) || 1;
+          e.headingX = bx / bd;
+          e.headingZ = bz / bd;
+          e.ramTimer = bd / Math.max(1, e.returnSpeed);
+              e.returnFree = 0.3;
+        } else {
+          this.shatter(e, sampler, params);
+          this.onReturnEnd?.();
+          continue;
+        }
       }
       if (atWall) {
         // Baited into a wall: the lunge ends right there

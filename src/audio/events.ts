@@ -89,6 +89,8 @@ export interface AudioEventMap {
   'power:last_rites': { position: Vec3Like };
   'power:hammerfall': { position: Vec3Like; radius: number };
   'power:return': { position: Vec3Like };
+  /** An evolution gave back a magazine or a dash. */
+  'power:refill': Record<string, never>;
   /** Moments of a run. See runSounds.ts. */
   'portal:cross': object;
   'poi:captured': object;

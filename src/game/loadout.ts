@@ -32,6 +32,8 @@ export class Loadout {
   public stacks: UpgradeStacks = emptyStacks();
   /** The same object for the whole session, so the dev panel can edit it. */
   public readonly powers: OwnedPowers = noPowers();
+  /** Which powers a crate has evolved. Only counts together with the power itself: use `hasEvolved`. */
+  public readonly evolved: OwnedPowers = noPowers();
   public stats!: WeaponStats;
   public ammo = 0;
   /** Seconds left on the current reload, 0 when not reloading. */
@@ -40,6 +42,8 @@ export class Loadout {
   public version = 0;
 
   private cooldown = 0;
+  /** Kills made with the Last Rites rounds of this magazine. */
+  private ritesKills = 0;
   private readonly cfg: GameplayConfig;
 
   constructor(cfg: GameplayConfig) {
@@ -51,6 +55,7 @@ export class Loadout {
   public reset(): void {
     this.stacks = emptyStacks();
     Object.assign(this.powers, noPowers());
+    Object.assign(this.evolved, noPowers());
     this.equip(starterWeapon(this.cfg));
   }
 
@@ -67,6 +72,7 @@ export class Loadout {
     this.ammo = this.stats.magazine;
     this.reloadLeft = 0;
     this.cooldown = 0;
+    this.ritesKills = 0;
   }
 
   public addUpgrade(id: UpgradeId): void {
@@ -77,6 +83,15 @@ export class Loadout {
   public addPower(id: PowerId): void {
     this.powers[id] = true;
     this.recompute();
+  }
+
+  public evolve(id: PowerId): void {
+    this.evolved[id] = true;
+    this.recompute();
+  }
+
+  public hasEvolved(id: PowerId): boolean {
+    return this.powers[id] && this.evolved[id];
   }
 
   /** Harvest can load more than the magazine holds. */
@@ -90,9 +105,29 @@ export class Loadout {
     else this.ammo = Math.min(this.maxAmmo, this.ammo + 1);
   }
 
-  /** Last Rites: true while the next round is one of the last in the magazine. */
-  public get lastRounds(): boolean {
-    return this.powers.lastRites && this.ammo <= Math.ceil(this.stats.magazine * this.cfg.lastRitesShare);
+  private get ritesRounds(): number {
+    return Math.ceil(this.stats.magazine * this.cfg.lastRitesShare);
+  }
+
+  private get inLastRounds(): boolean {
+    return this.powers.lastRites && this.ammo <= this.ritesRounds;
+  }
+
+  /** True while the next round goes through everyone: Last Rites, or a round Harvest loaded past the magazine. */
+  public get tearing(): boolean {
+    if (this.hasEvolved('harvest') && this.ammo > this.stats.magazine) return true;
+    return this.inLastRounds;
+  }
+
+  /** Call after every shot with its kills. Last Rites, evolved: true if that filled the magazine. */
+  public shotKilled(kills: number): boolean {
+    // The round is spent already, so the first of them leaves one less in the magazine
+    if (!this.hasEvolved('lastRites') || this.ammo >= this.ritesRounds) return false;
+    this.ritesKills += kills;
+    if (this.ritesKills < this.ritesRounds * this.cfg.lastRitesRefillPerRound) return false;
+    this.ritesKills = 0;
+    this.ammo = this.stats.magazine;
+    return true;
   }
 
   public tick(dt: number): void {
@@ -124,6 +159,7 @@ export class Loadout {
   public startReload(): boolean {
     if (this.reloadLeft > 0 || this.ammo >= this.stats.magazine) return false;
     this.reloadLeft = this.stats.reload;
+    this.ritesKills = 0;
     return true;
   }
 

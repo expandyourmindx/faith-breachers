@@ -150,6 +150,24 @@ const GAS_BLANKET_FRAGMENT = /* glsl */ `
   }
 `;
 
+/** Turns the square points into soft, uneven puffs, and thins them out before they fill the screen. */
+function shapeGasPuffs(shader: { vertexShader: string; fragmentShader: string }): void {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying float vNear;\nvarying float vTurn;')
+    .replace('#include <fog_vertex>', '#include <fog_vertex>\nvNear = smoothstep(5.0, 20.0, -mvPosition.z);\nvTurn = float(gl_VertexID) * 2.4;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vNear;\nvarying float vTurn;')
+    .replace(
+      '#include <map_particle_fragment>',
+      `vec2 puff = gl_PointCoord - 0.5;
+      float around = atan(puff.y, puff.x) + vTurn;
+      float edge = 0.4 + 0.06 * sin(around * 3.0) + 0.04 * sin(around * 5.0 + vTurn);
+      float body = 1.0 - smoothstep(0.0, edge, length(puff));
+      diffuseColor.a *= body * body * vNear;
+      if (diffuseColor.a < 0.004) discard;`
+    );
+}
+
 /** The gas edge the visuals follow: a safe circle, in world XZ. */
 export interface GasCircle {
   x: number;
@@ -260,11 +278,12 @@ export class GasBoundarySystem {
     pGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     const pMat = new THREE.PointsMaterial({
       color: new THREE.Color('#c2af3b'),
-      size: 2.2,
+      size: 5,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.3,
       depthWrite: false,
     });
+    pMat.onBeforeCompile = shapeGasPuffs;
     this.gasParticles = new THREE.Points(pGeo, pMat);
     this.gasParticles.frustumCulled = false;
     this.group.add(this.gasParticles);

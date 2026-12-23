@@ -9,7 +9,7 @@ interface Circle {
 }
 
 /**
- * The closing gas as pure numbers: a safe circle. It closes on the Obelisk once the holdout starts, then on the
+ * The closing gas as pure numbers: a safe circle. It closes on the altar once the holdout starts, then on the
  * exit breach. With `gasMainRun` it also closes slowly from the start of the run. The fixed gas wall around the
  * map stays dangerous throughout.
  */
@@ -25,6 +25,7 @@ export class GasZone {
   private readonly cfg: GameplayConfig;
   private readonly mapRadius: number;
   private obelisk = { x: 0, z: 0 };
+  private altar = { x: 0, z: 0 };
   private exit = { x: 0, z: 0 };
   private time = 0;
   /** Where the circle was when the holdout or the exit began. */
@@ -49,9 +50,10 @@ export class GasZone {
     this.moveCircle();
   }
 
-  /** The altar is lit: close on the Obelisk. */
-  public closeOnObelisk(): void {
+  /** The altar at (x, z) is lit: close on it, so the capture ring around it stays clear. */
+  public closeOnAltar(x: number, z: number): void {
     this.begin('holdout');
+    this.altar = { x, z };
   }
 
   /** The relic is taken: close on the exit from wherever the gas is now. */
@@ -83,7 +85,7 @@ export class GasZone {
     if (this.phase !== 'main') {
       this.stage = this.phase;
       if (this.phase === 'exit') this.blend(this.exit, cfg.gasExitRadius, this.phaseTime / Math.max(0.1, cfg.gasExitDuration));
-      else this.blend(this.obelisk, cfg.gasHoldoutRadius, this.phaseTime / Math.max(0.1, cfg.gasHoldoutDuration));
+      else this.blend(this.altar, cfg.gasHoldoutRadius, this.phaseTime / Math.max(0.1, cfg.gasHoldoutDuration));
       return;
     }
     circle.x = this.from.x = 0;

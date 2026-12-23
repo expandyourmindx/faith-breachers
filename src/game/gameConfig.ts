@@ -115,6 +115,12 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   powerLevel3: 20,
   lastRitesShare: 0.3, // of the magazine
   lastRitesWidth: 0.5, // meters added around the bullet
+  // Evolutions, from POI crates
+  lastRitesRefillPerRound: 5, // average kills. About 3 come from firing at whatever is closest, 9 from lining them up
+  emptyHandBowlDown: 1.5, // seconds that those hit by a thrown Host stay down
+  ramDashRefund: 10, // Hosts bowled over in one dash to get it back
+  hammerLaunch: 7, // meters
+  returnPasses: 2, // through the horde
   emptyHandRadius: 7,
   emptyHandPush: 18,
   emptyHandDown: 0.6,
@@ -156,8 +162,8 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
 
   // POI crates
   poiRing: 25,
-  poiKillsMin: 18,
-  poiKillsMax: 50,
+  poiKillsMin: 45,
+  poiKillsMax: 180,
   poiIdleSec: 75,
   poiWaveMin: 12,
   poiWaveMax: 35,
@@ -307,6 +313,11 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['powerLevel3', 'Third at level', 2, 30, 1],
     ['lastRitesShare', 'Last Rites: magazine share', 0, 1, 0.05],
     ['lastRitesWidth', 'Last Rites: width (m)', 0, 3, 0.1],
+    ['lastRitesRefillPerRound', 'Last Rites+: kills per round', 1, 20, 0.5],
+    ['emptyHandBowlDown', 'Empty Hand+: time down', 0.1, 5, 0.1],
+    ['ramDashRefund', 'Battering Ram+: Hosts for a dash', 1, 40, 1],
+    ['hammerLaunch', 'Hammerfall+: launch (m)', 0, 30, 0.5],
+    ['returnPasses', 'Return+: passes', 1, 5, 1],
     ['emptyHandRadius', 'Empty Hand: range', 0, 20, 0.5],
     ['emptyHandPush', 'Empty Hand: push', 0, 50, 1],
     ['emptyHandDown', 'Empty Hand: time down', 0.1, 5, 0.1],
@@ -353,8 +364,8 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
   ]),
   ...folder('POI Crates', [
     ['poiRing', 'Ring radius', 4, 40, 0.5],
-    ['poiKillsMin', 'Kills, start', 1, 60, 1],
-    ['poiKillsMax', 'Kills, late', 1, 100, 1],
+    ['poiKillsMin', 'Kills, start', 1, 200, 1],
+    ['poiKillsMax', 'Kills, late', 1, 600, 5],
     ['poiIdleSec', 'No kills (s)', 5, 300, 5],
     ['poiWaveMin', 'Wave, start', 0, 60, 1],
     ['poiWaveMax', 'Wave, late', 0, 60, 1],

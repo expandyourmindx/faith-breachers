@@ -1131,6 +1131,11 @@ export class WorldHud {
     this.portalFlashAlpha = Math.min(1, Math.max(this.portalFlashAlpha, intensity));
   }
 
+  /** A dash was given back. */
+  public flashDash(): void {
+    this.dashBarsEl.animate([{ transform: 'scaleY(1.9)', filter: 'brightness(2.4)' }, { transform: 'none', filter: 'none' }], { duration: 380, easing: 'ease-out' });
+  }
+
   private renderDashBars(maxCharges: number): void {
     if (this.lastDashBarCount === maxCharges) return;
     this.lastDashBarCount = maxCharges;
