@@ -11,6 +11,7 @@ export interface DevPanelCallbacks {
   onOpenCrate: () => void;
   onSkipGasStage: () => void;
   onPullShards: () => void;
+  onKillWheel: () => void;
   /** A crowd in front of the player. `type` null mixes every variant. */
   onSpawnCrowd: (count: number, type: HostTypeId | null) => void;
   /** Any tuning value changed. */
@@ -41,6 +42,7 @@ export class DevPanel {
     tests.add({ fn: cb.onOpenCrate }, 'fn').name('Open nearest crate');
     tests.add({ fn: cb.onSkipGasStage }, 'fn').name('Skip gas stage');
     tests.add({ fn: cb.onPullShards }, 'fn').name('Pull in every shard');
+    tests.add({ fn: cb.onKillWheel }, 'fn').name('Kill nearest wheel');
     const crowd = { count: 100, type: 'mixed' };
     const crowdFolder = this.gui.addFolder('Spawn Crowd');
     crowdFolder.add(crowd, 'count', 10, 500, 10).name('How many');

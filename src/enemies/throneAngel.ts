@@ -924,6 +924,19 @@ export class ThroneAngelSystem implements ShotTargets {
     return true;
   }
 
+  /** Dev Mode: shoots the wheel nearest to `from` dead, with everything that follows from it. */
+  public killNearest(from: THREE.Vector3, sampler: WorldSampler, params: WorldParams): void {
+    let bestD = Infinity;
+    this.traced = null;
+    for (const e of this.enemies) {
+      const d = (e.x - from.x) ** 2 + (e.z - from.z) ** 2;
+      if (!e.alive || d >= bestD) continue;
+      bestD = d;
+      this.traced = e;
+    }
+    this.strike(Infinity, -1, sampler, params);
+  }
+
   private spawnDeathRings(e: EnemyInstance, sampler: WorldSampler, params: WorldParams): void {
     const maxFalling = MAX_DEAD_RING_SETS * 4;
     const groundY = Math.max(sampler.groundHeight(e.x, e.z, params), params.waterLevel);

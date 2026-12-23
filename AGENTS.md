@@ -108,7 +108,7 @@ Change phase only through `run.transition(to)`; invalid edges are ignored with a
 
 ## Core loop rework (in progress)
 
-Five phases; stop after each for the user to test. **1 Host and 2 XP shards: built.** 3 Wheel as a rare tier 2. 4 The clock: scale with time, not level, from an editable table. 5 POI check.
+Five phases; stop after each for the user to test. **1 Host and 2 XP shards: built.** 3 Wheel: the planned rework is dropped because the user likes it as it is; the knockdown on death is built. 4 The clock: scale with time, not level, from an editable table. 5 POI check.
 
 - Goal: get strong faster than the world does. Early scared, middle holding your own, late ridiculous.
 - No glows, sparkles or bloom on anything new. 60 FPS on integrated graphics with hundreds of enemies.
@@ -121,7 +121,7 @@ Five phases; stop after each for the user to test. **1 Host and 2 XP shards: bui
 - **XP:** only from shards. A kill gives none; the enemy drops one where it died, worth its `*Xp` value. Shards never expire, and above `shardMergeAt` the farthest merge without losing value. Level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build, so do not add XP bonuses.
 - **Draft:** three upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap.
 - **Hosts:** walk straight at the nearest player and hurt by touch, every `contactInterval`, harder the more of them touch. Host health stays fixed so either starting gun kills in one hit; only their damage, spawn rate and cap rise with level. Contact gives no i-frames. Any left behind return ahead of the player.
-- **Wheels:** rare (`wheelShare`, `wheelCap`). Health and damage rise with level. Patrols are off by default (`exploreEnemyPatrols`).
+- **Wheels:** rare (`wheelShare`, `wheelCap`), fast and dead in about two shots: a priority target. Do not change their count, speed, health or rams without asking. One shot dead knocks over the Hosts around it (`HostSystem.knockDown`, `wheelBlast*`), which cannot hurt or block anyone until they get up. Health and damage rise with level. Patrols are off by default (`exploreEnemyPatrols`).
 - **Pushes** alternate with breathers, except in the holdout and inside a POI ring.
 - **Rams:** a wheel winds up (`windupTime`), locks its aim for the last `ramLock` seconds with a white flash, lunges in a straight line, then sits stunned. Only `ramSlots` may ram at once; the others circle at `standoff`. It aims along the player's path, curves included, so changing course after the flash is the only dodge. Those values are in the F1 enemy panel (`savedEnemy.json`).
 - **Captures:** at a POI, enemies that die inside the ring fill the bar. At the Obelisk, kills made while the player stands in the ring do. Time adds a trickle, and it never drains. No objective should make the player stand still.
@@ -178,7 +178,7 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 | `3` / `4` / `5` | Kill all / full HP / god mode | Dev |
 | `K` | Restart the run | Dev |
 
-Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip a gas stage, pull in every shard, spawn a crowd of any Host type. `window.__FAITH_RUN__` exposes the `RunState` in the console.
+Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip a gas stage, pull in every shard, kill the nearest wheel, spawn a crowd of any Host type. `window.__FAITH_RUN__` exposes the `RunState` in the console.
 
 ## Settings (`localStorage`: `fb-settings-v1`)
 
@@ -205,6 +205,7 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `host*`, `tough*`, `quick*` | | Health, speed (m/s) and damage per type; Host groups, spawn ring, spacing |
 | `contact*` | | Contact damage: gap between hits, crowd bonus and limit |
 | `quickShare`, `toughShare`, `wheelShare`, `wheelCap` | | What the horde is made of |
+| `wheelBlastRadius`, `wheelBlastPush`, `wheelBlastDown` | 14, 14, 2 | Knockdown around a dying wheel: meters, m/s, seconds. Keep the radius above the wheels' `standoff` |
 | `hordeStartDelay` | 6 | Quiet seconds after leaving the reliquary |
 | `captureKillsMin` / `captureKillsMax` | 60 / 130 | Kills in the ring to capture, level 1 to max level |
 | `captureIdleSec` | 180 | Seconds to capture without any kills |

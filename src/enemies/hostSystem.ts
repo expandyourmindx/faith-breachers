@@ -18,6 +18,11 @@ const FALL_SEC = 0.5;
 const CLOTH_SEC = 9;
 const SINK_SEC = 1.5;
 const STAGGER_SEC = 0.28;
+/** Knocked over: how fast they drop, how flat they lie, how fast the shock spreads (m/s), how soon the slide stops. */
+const KNOCK_FALL_SEC = 0.28;
+const KNOCK_FALL = 0.88;
+const SHOCK_SPEED = 32;
+const SLIDE_DRAG = 4;
 const PLAYER_RADIUS = 1;
 const TOUCH_REACH = 0.3;
 const TOUCH_HEIGHT = 3;
@@ -53,6 +58,11 @@ interface Host {
   /** Collapse: 1 is a heap of cloth, 0 is standing. New Hosts start at 1. */
   fall: number;
   stagger: number;
+  /** Knocked over: seconds until the shock arrives, seconds left on the ground, and the slide in m/s. */
+  shockIn: number;
+  down: number;
+  slideX: number;
+  slideZ: number;
   clothTime: number;
   sideX: number;
   sideZ: number;
@@ -224,6 +234,10 @@ export class HostSystem implements ShotTargets {
     h.alive = true;
     h.fall = 1;
     h.stagger = 0;
+    h.shockIn = 0;
+    h.down = 0;
+    h.slideX = 0;
+    h.slideZ = 0;
     h.clothTime = 0;
     h.sideX = 0;
     h.sideZ = 0;
@@ -287,6 +301,26 @@ export class HostSystem implements ShotTargets {
     }
     this.kill(h);
     return true;
+  }
+
+  /** Knocks over everyone within `radius`, spreading outwards. They do no harm until they are back up. Returns how many. */
+  public knockDown(x: number, z: number, radius: number, push: number, seconds: number): number {
+    let count = 0;
+    if (radius <= 0 || seconds <= 0) return count;
+    for (const h of this.hosts) {
+      if (!h.alive) continue;
+      const dx = h.x - x;
+      const dz = h.z - z;
+      const d = Math.hypot(dx, dz) || 1e-3;
+      if (d > radius) continue;
+      const v = push * (1 - (d / radius) * 0.6);
+      h.slideX = (dx / d) * v;
+      h.slideZ = (dz / d) * v;
+      h.shockIn = Math.max(1e-3, d / SHOCK_SPEED);
+      h.down = seconds * (0.85 + Math.random() * 0.3);
+      count++;
+    }
+    return count;
   }
 
   private kill(h: Host): void {
@@ -376,6 +410,8 @@ export class HostSystem implements ShotTargets {
     h.x = r.x + (Math.random() - 0.5) * 7;
     h.z = r.z + (Math.random() - 0.5) * 7;
     h.fall = 1;
+    h.shockIn = 0;
+    h.down = 0;
     h.wall = -1;
     h.lastWall = -1;
     h.sideTime = 0;
@@ -402,7 +438,20 @@ export class HostSystem implements ShotTargets {
         h.distSq = (near.x - h.x) ** 2 + (near.z - h.z) ** 2;
         continue;
       }
-      if (h.fall > 0) h.fall = Math.max(0, h.fall - dt / RISE_SEC);
+      if (h.shockIn > 0) h.shockIn -= dt;
+      const down = h.down > 0 && h.shockIn <= 0;
+      if (down) {
+        h.down -= dt;
+        if (h.fall < KNOCK_FALL) h.fall = Math.min(KNOCK_FALL, h.fall + dt / KNOCK_FALL_SEC);
+        h.x += h.slideX * dt;
+        h.z += h.slideZ * dt;
+        const keep = Math.exp(-SLIDE_DRAG * dt);
+        h.slideX *= keep;
+        h.slideZ *= keep;
+        h.markTime = 0;
+        h.markX = h.x;
+        h.markZ = h.z;
+      } else if (h.fall > 0) h.fall = Math.max(0, h.fall - dt / RISE_SEC);
 
       const def = HOST_TYPES[h.type];
       const pi = this.nearestPlayer(h, players);
@@ -471,14 +520,14 @@ export class HostSystem implements ShotTargets {
         }
       }
 
-      const speed = cfg[def.speed] * h.pace * (h.fall > 0.5 ? 0 : 1 - h.fall) * (1 - h.stagger * 0.8);
+      const speed = cfg[def.speed] * h.pace * (down || h.fall > 0.5 ? 0 : 1 - h.fall) * (1 - h.stagger * 0.8);
       // Far from the player they always keep shuffling, so one that is stuck never holds up a whole group
       const queue = Math.min(dist < QUEUE_RANGE ? 1 : 0.5, blocked * QUEUE_STRENGTH);
       const step = speed * (1 - queue) * dt;
       h.x += dirX * step;
       h.z += dirZ * step;
       const sepLen = Math.hypot(sepX, sepZ);
-      if (sepLen > 1e-4) {
+      if (sepLen > 1e-4 && !down) {
         const move = (Math.min(1, sepLen * 2) * cfg[def.speed] * dt) / sepLen;
         h.x += sepX * move;
         h.z += sepZ * move;
@@ -527,7 +576,7 @@ export class HostSystem implements ShotTargets {
       dz = p.z - h.z;
       const now = Math.hypot(dx, dz) || 1e-3;
       const min = def.radius + PLAYER_RADIUS;
-      if (now < min && Math.abs(p.y - 1.5 - h.y) < TOUCH_HEIGHT) {
+      if (!down && now < min && Math.abs(p.y - 1.5 - h.y) < TOUCH_HEIGHT) {
         h.x -= (dx / now) * (min - now);
         h.z -= (dz / now) * (min - now);
       }
@@ -535,7 +584,8 @@ export class HostSystem implements ShotTargets {
 
       const ground = Math.max(sampler.groundHeight(h.x, h.z, params), params.waterLevel);
       h.y += (ground - h.y) * (Math.abs(ground - h.y) > 3 ? 1 : settle);
-      const want = Math.atan2(dirX, dirZ);
+      // Knocked over, it topples the way it was thrown
+      const want = down ? Math.atan2(h.slideX, h.slideZ) : Math.atan2(dirX, dirZ);
       h.yaw += Math.atan2(Math.sin(want - h.yaw), Math.cos(want - h.yaw)) * turn;
     }
     return close;

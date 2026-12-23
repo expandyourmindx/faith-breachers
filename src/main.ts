@@ -926,6 +926,9 @@ function enemyKilled(x: number, z: number, xp: number): void {
 }
 throneAngels.onKilled = (x, y, z) => {
   audioBus.emit('enemy:kill_wheel', { position: { x, y, z } });
+  if (hosts.knockDown(x, z, gameplay.wheelBlastRadius, gameplay.wheelBlastPush, gameplay.wheelBlastDown) > 0) {
+    audioBus.emit('enemy:knockdown', { position: { x, y, z } });
+  }
   enemyKilled(x, z, gameplay.wheelXp);
 };
 hosts.onKilled = (x, y, z, type) => {
@@ -1166,6 +1169,7 @@ const devPanel = new DevPanel(gameplay, {
     spawnCrowd(count, type);
   },
   onPullShards: () => shards.pullAll(0),
+  onKillWheel: () => throneAngels.killNearest(camera.position, sampler, params),
   onSkipGasStage: () => gasZone.skipStage(),
   onChange: () => {
     loadout.recompute();

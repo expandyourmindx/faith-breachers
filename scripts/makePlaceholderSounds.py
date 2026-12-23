@@ -140,6 +140,7 @@ def sounds(v):
         "enemy_hit": (0.6, 3, lambda: mix((noise(0.09, 1900 * p, 180, 38, 0.0005, v), 1, 0), (tone(0.08, 290 * p, 130, 40), 0.6, 0))),
         "enemy_kill": (0.8, 4, lambda: mix((noise(0.1, 1700 * p, 150, 32, 0.0005, v), 1, 0), (tone(0.13, 170 * p, 60, 25), 0.8, 0), (noise(0.42, 1000, 190, 8, 0.07, v + 7), 0.55, 0.05), (tone(0.4, 300 * p, 170, 8, 0.05, ((1, 1), (1.5, 0.4), (2.02, 0.3)), wobble=0.04, wobble_hz=9), 0.25, 0.02))),
         "enemy_kill_wheel": (0.95, 1, lambda: drive(mix((tone(1.6, 233, 180, 3, partials=METAL), 1, 0), (tone(1.3, 147, 120, 3.4, partials=METAL), 0.8, 0.11), (tone(1, 311, 280, 5, partials=METAL), 0.6, 0.29), (noise(0.4, 3000, 100, 10, 0.001, v), 0.8, 0)), 1.5)),
+        "enemy_knockdown": (0.8, 2, lambda: mix((tone(0.45, 88 * p, 34, 8), 1, 0), (noise(0.7, 800 * p, 110, 5, 0.03, v), 0.9, 0.04), *[(noise(0.16, 1300, 170, 20, 0.004, v * 10 + i), 0.4, 0.12 + i * 0.07) for i in range(5)])),
         "enemy_moan": (0.55, 4, lambda: mix((tone(1.3 + v * 0.12, 104 * p, 82 * p, 1.7, 0.35, ((1, 1), (2, 0.8), (3, 0.5), (5.1, 0.25)), wobble=0.025, wobble_hz=4.5), 1, 0), (noise(1.3, 520, 170, 1.8, 0.4, v), 0.5, 0))),
         "enemy_hunt_start": (0.8, 1, lambda: mix((tone(4, 73, 72, 0.9, partials=BELL), 1, 0), (tone(2.6, 110, 104, 1, 0.5, HORN), 0.6, 0.25))),
         "enemy_sighting": (0.7, 1, lambda: mix((tone(0.8, 190, 420, 3, 0.05, METAL, 2), 1, 0))),

@@ -34,6 +34,10 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   toughShare: 0.35,
   wheelShare: 0.02, // of all spawns
   wheelCap: 2,
+  // A wheel shot dead knocks over the Hosts around it
+  wheelBlastRadius: 14, // wheels circle at `standoff` (12 m), so this also reaches whoever is crowding the player
+  wheelBlastPush: 14, // m/s at the center
+  wheelBlastDown: 2, // seconds on the ground, before they start getting up
 
   // Obelisk altar & holdout
   altarInteractRadius: 5,
@@ -226,6 +230,11 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['toughShare', 'Tough groups, max level', 0, 1, 0.01],
     ['wheelShare', 'Wheel share', 0, 1, 0.01],
     ['wheelCap', 'Max wheels', 0, 60, 1],
+  ]),
+  ...folder('Wheel Death', [
+    ['wheelBlastRadius', 'Knockdown range', 0, 40, 0.5],
+    ['wheelBlastPush', 'Push (m/s)', 0, 50, 1],
+    ['wheelBlastDown', 'Time down (s)', 0, 10, 0.1],
   ]),
   ...folder('Run', [['playerMaxHp', 'Player max HP', 1, 500, 5]]),
   ...folder('XP & Levels', [

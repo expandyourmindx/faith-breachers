@@ -73,6 +73,8 @@ export interface AudioEventMap {
   /** Fired when a robed enemy, or a wheel, dies. */
   'enemy:kill': { position: Vec3Like };
   'enemy:kill_wheel': { position: Vec3Like };
+  /** Fired once when a dying wheel knocks over the Hosts around it. */
+  'enemy:knockdown': { position: Vec3Like };
   /** Fired now and then from a Host near the player. */
   'enemy:moan': { position: Vec3Like };
   /** Fired when a shard reaches the player. `pitch` rises during a run of pickups. */
