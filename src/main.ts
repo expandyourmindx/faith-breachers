@@ -41,7 +41,7 @@ import savedEnemyRaw from './enemies/savedEnemy.json';
 import savedRenderOptsRaw from './world/savedRenderOpts.json';
 import savedWorldParamsRaw from './world/savedWorldParams.json';
 import savedMovementRaw from './player/savedMovement.json';
-import savedAudioRaw from './audio/savedAudio.json';
+import { loadSavedAudio } from './audio/savedConfig';
 import savedGameplayRaw from './game/savedGameplay.json';
 import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, scaleByTime, xpToNext } from './game/gameConfig';
 import { ObjectiveSystem } from './game/objectives';
@@ -76,7 +76,6 @@ const ENEMY_STORAGE_KEY = 'fb-enemy-saved-v2';
 const PERF_STORAGE_KEY = 'fb-perf-saved-v1';
 const WORLD_STORAGE_KEY = 'fb-world-saved-v1';
 const MOVEMENT_STORAGE_KEY = 'fb-movement-saved-v1';
-const AUDIO_STORAGE_KEY = 'fb-audio-saved-v1';
 const GAMEPLAY_STORAGE_KEY = 'fb-gameplay-saved-v1';
 
 function loadMerged<T extends object>(defaults: T, diskRaw: unknown, storageKey: string): T {
@@ -464,12 +463,7 @@ function hordeAwake(): boolean {
 throneAngels.load();
 
 // Web Audio plumbing: buses, ducking, loops, spatial listener, Sound Studio (F5)
-let savedAudioObj: unknown = savedAudioRaw;
-try {
-  const localAudio = localStorage.getItem(AUDIO_STORAGE_KEY);
-  if (localAudio) savedAudioObj = JSON.parse(localAudio);
-} catch { /* ignore */ }
-const audioEngine = new GameAudioEngine(mergeAudioConfig(createDefaultAudioConfig(), savedAudioObj));
+const audioEngine = new GameAudioEngine(mergeAudioConfig(createDefaultAudioConfig(), loadSavedAudio()));
 const spaceProbe = new AcousticSpaceProbe();
 const soundPanel = new SoundPanel(audioEngine);
 const obeliskAudioPos = new THREE.Vector3();

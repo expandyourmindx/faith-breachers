@@ -191,7 +191,7 @@ Add it to `PowerId` and `POWERS` with the text for its evolution, its numbers an
 - **To replace a placeholder:** drop your files in the folder and delete its `placeholder_*.wav`. The script skips folders that hold other files.
 - A gun with a folder `player_fire_<weapon id>` uses it; the rest share `player_fire`.
 - `player:reload_end` and `player:slam` are second sounds of `player:reload` and `player:land`.
-- Volumes: defaults in `config.ts`, tuned values in `savedAudio.json` through the F5 panel. The saved master volume is 0.02.
+- Volumes: defaults in `config.ts`, tuned values in `savedAudio.json` through the F5 panel. The saved master volume is 0.02. The file wins over the browser's copy (`savedConfig.ts`), so volumes tuned on another PC arrive with a git pull.
 - Left silent on purpose: `player:shot`, `player:sprint_stop`, `shot:*`, `world:*`.
 - Sounds only load from the dev server. A production build strips WAVs and has no manifest, so it is silent.
 
@@ -287,7 +287,7 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `melee*` | | Shove with `F`: range, push, gap between swings |
 | `gas*` | | Gas timings, radii and damage |
 
-Other tuning has its own `saved*.json` beside its system. The matching `localStorage` keys are at the top of `src/main.ts`.
+Other tuning has its own `saved*.json` beside its system. `localStorage` still wins for all of it except sound and the rig, so a pull can look as if it changed nothing. The matching `localStorage` keys are at the top of `src/main.ts`.
 
 ## Gotchas
 

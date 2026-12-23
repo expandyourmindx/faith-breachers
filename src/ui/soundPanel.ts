@@ -9,9 +9,8 @@ import {
   eventToFolder,
 } from '../audio/config';
 import { GameAudioEngine } from '../audio/engine';
+import { saveAudio } from '../audio/savedConfig';
 import { AcousticSpaceSnapshot } from '../audio/spaceProbe';
-
-const STORAGE_KEY = 'fb-audio-saved-v1';
 
 export class SoundPanel {
   public open = false;
@@ -510,21 +509,9 @@ export class SoundPanel {
   }
 
   private async save(): Promise<void> {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.engine.config));
-    } catch { /* ignore */ }
-    try {
-      const res = await fetch('/__audio-save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(this.engine.config),
-      });
-      this.dirty = false;
-      this.setStatus(res.ok ? 'Saved to savedAudio.json' : 'Saved locally (localStorage)', false);
-    } catch {
-      this.dirty = false;
-      this.setStatus('Saved locally (localStorage)', false);
-    }
+    const inProject = await saveAudio(this.engine.config);
+    this.dirty = false;
+    this.setStatus(inProject ? 'Saved to savedAudio.json' : 'Saved in this browser only', false);
   }
 
   private resetDefaults(): void {
