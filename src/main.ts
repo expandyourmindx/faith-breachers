@@ -30,6 +30,7 @@ import { BallisticsSystem, projectMuzzleToWorld } from './player/ballistics';
 import { HostSystem } from './enemies/hostSystem';
 import { shootThrough, ShotTargets } from './enemies/shotTargets';
 import { HOST_TYPES, hostTypeIndex, HostTypeId } from './game/enemyTypes';
+import { Puffs } from './world/puffs';
 import { XpShards } from './world/xpShards';
 import { bindRunSounds } from './audio/runSounds';
 import { DEFAULT_THRONE_ANGEL_CONFIG, ThroneAngelConfig, ThroneAngelSystem } from './enemies/throneAngel';
@@ -456,7 +457,8 @@ const initialEnemyCfg: ThroneAngelConfig = loadMerged(DEFAULT_THRONE_ANGEL_CONFI
 const throneAngels = new ThroneAngelSystem(scene, initialEnemyCfg);
 const hosts = new HostSystem(scene, gameplay);
 const shards = new XpShards(scene, gameplay);
-const powers = new PlayerPowers(gameplay, loadout, hosts, throneAngels);
+const puffs = new Puffs(scene);
+const powers = new PlayerPowers(gameplay, loadout, hosts, throneAngels, puffs);
 const relicStash = new RelicStash();
 const ascension = new Ascension();
 /** In the Reliquary, close enough to the war table to burn the shelf. */
@@ -561,6 +563,7 @@ function startRun(): void {
   throneAngels.clear();
   hosts.clear();
   shards.clear();
+  puffs.clear();
   ballistics.clearDecalsAndTracers();
   loadout.reset();
   powers.reset();
@@ -956,7 +959,6 @@ powers.onDashRefund = () => {
   audioBus.emit('power:refill', {});
 };
 powers.onLaunch = (height) => controls.launch(height);
-throneAngels.onReturnEnd = () => creditKills(1);
 controls.onSlam = (drop) => {
   const feather = relics.active.seraphFeather ? gameplay.seraphSlamMult : 1;
   if (!reliquary.inReliquary && run.isLive) powers.slammed(camera.position, drop * feather, sampler, params);
@@ -1070,8 +1072,9 @@ function enemyKilled(x: number, z: number, xp: number): void {
   poiCaptures.addKill(x, z);
   objectives.addKill();
 }
-throneAngels.onKilled = (x, y, z) => {
+throneAngels.onKilled = (x, y, z, age) => {
   relics.wheelKilled();
+  powers.wheelKilled(x, y, z, age, sampler.groundHeight(x, z, params), camera.position);
   audioBus.emit('enemy:kill_wheel', { position: { x, y, z } });
   if (hosts.knockDown(x, z, gameplay.wheelBlastRadius, gameplay.wheelBlastPush, gameplay.wheelBlastDown) > 0) {
     audioBus.emit('enemy:knockdown', { position: { x, y, z } });
@@ -1273,6 +1276,7 @@ const hud = new WorldHud(hudRoot, params, {
     throneAngels.clear();
     hosts.clear();
     shards.clear();
+  puffs.clear();
   },
   onPlayerRespawn: () => {
     startRun();
@@ -1428,7 +1432,7 @@ function openDraft(): void {
   if (offer.length > 0) {
     const cards = offer.map((p): DraftCard => {
       const clash = clashWith(p, loadout.powers);
-      return { name: p.name, kind: 'power', effect: p.effect, note: p.move, warning: clash ? `Works against ${clash}` : undefined };
+      return { name: p.name, kind: 'power', effect: p.effect(gameplay), note: p.move, warning: clash ? `Works against ${clash}` : undefined };
     });
     showDraft(starting ? 'Old Soldier: choose a power' : `Level ${level}: choose a power`, cards, (i) => {
       audioBus.emit('power:gain', { id: offer[i].id });
@@ -1531,6 +1535,7 @@ function returnToMenu(): void {
   throneAngels.clear();
   hosts.clear();
   shards.clear();
+  puffs.clear();
   pendingSpawnAction = null;
   hud.setCountdown(null);
   // Park the camera back in the reliquary as the menu backdrop
@@ -2005,6 +2010,7 @@ function animate(now: number): void {
 
   valleyMist.update(elapsed, camera.position, dt);
   ballistics.update(dt);
+  puffs.update(dt);
   if (playerInvulnTimer > 0) playerInvulnTimer = Math.max(0, playerInvulnTimer - dt);
   if (pendingSpawnAction) {
     pendingSpawnTimer -= dt;
@@ -2024,7 +2030,7 @@ function animate(now: number): void {
     director.update(dt, run.hordeSec, run.phase === 'holdout', awake, poiCaptures.inRing);
     const { now, spawnRate } = director;
     updateFacing();
-    powers.update(dt, camera.position, throneAngels.playerFacing, movementState.isDashing);
+    powers.update(dt, camera.position, movementState.isDashing);
     relics.update(dt, feetTmp.copy(camera.position).setY(camera.position.y - controls.stats.eyeHeight), camera.position, sampler, params);
     if (playerShield > 0) playerShield = Math.max(0, playerShield - gameplay.grailDecay * dt);
     applyDirector();
@@ -2034,7 +2040,8 @@ function animate(now: number): void {
     if (awake && !throneAngels.hunting) throneAngels.startWave(camera.position, sampler, params, 0);
     throneAngels.damageMult = now.damage;
     throneAngels.spawnRate = spawnRate * gameplay.wheelShare;
-    throneAngels.maxActive = now.wheels;
+    throneAngels.maxActive = powers.wheelLimit(now.wheels);
+    throneAngels.fuseSec = powers.wheelFuse;
     throneAngels.ramSlots = director.ramSlots;
     throneAngels.ramInterval = director.ramInterval;
     throneAngels.leashDistance = gameplay.enemyLeashDistance;

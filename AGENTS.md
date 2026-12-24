@@ -58,6 +58,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/world/relicShelf.ts` | `RelicShelf`: a player's shelf of niches, stand-in relic models, picking a niche, its `[E]` prompt |
 | `src/world/elsewhere.ts` | The Order's sunny world outside the Reliquary's windows: sky, citadel, the siege of Heaven |
 | `src/world/xpShards.ts` | XP shards: drop, float, merge, fly to the player |
+| `src/world/puffs.ts` | `Puffs`: smoke, dust and fire as chunky lumps, one draw call |
 | `src/world/obeliskAltar.ts` | Altar, capture ring, lightning, relic visuals |
 | `src/world/poiCrate.ts` | Crate, ring and beacon visuals |
 | `src/world/exitBreach.ts` | Exit placement search, portal, cyan beacon |
@@ -73,6 +74,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/enemies/shotTargets.ts` | `shootThrough`: one bullet through any mix of enemy systems, carrying leftover damage on |
 | `src/enemies/throneAngel.ts` | Wheels: patrols, rams, `startWave` |
 | `src/enemies/ramFlare.ts` | The glow that warns of a ram |
+| `src/enemies/wheelFuse.ts` | The ring that burns down around a wheel while You Die First can still blow it up |
 | `src/player/powers.ts` | `PlayerPowers`: melee and what each power does. One per player |
 | `src/player/relics.ts` | `PlayerRelics`: what each relic in effect does in a run, and `[G]`. One per player |
 | `src/player/viewmodel.ts`, `ballistics.ts` | Arms, guns and their animations; hitscan |
@@ -145,7 +147,8 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **XP:** only from shards. A kill gives none; the enemy drops one where it died, worth its `*Xp` value. Shards never expire, and above `shardMergeAt` the farthest merge without losing value. Level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build, so do not add XP bonuses. Past it, XP is lost until the exit opens.
 - **The dare** (`run.feeding`, `run.relicTier`, `relicFeed*`): once the exit is open and the player is at the max level, XP makes the relic at least Rare, then Epic, then Legendary. The gas swallows the exit's circle over `gasSqueezeSec`, so there is no room to kite and no way to stay for good. It must only count while the player could leave: when all XP past the max level fed it, waiting was simply the right thing to do and Legendary was guaranteed.
 - **Draft:** most levels offer three stat upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap. A run fills about half the list, so builds differ.
-- **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Taste My Boot's endless bounce is left in on purpose for now, for the user's friends to find; do not patch it until asked. Six exist (code ids in brackets, which keep their old names): Fall in Line (`lastRites`), Back the Fuck Up! (`emptyHand`), Make Way for Royalty (`batteringRam`), Taste My Boot (`hammerfall`), You're Worth More as Ammo (`harvest`), Return to Sender.
+- **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Taste My Boot's endless bounce is left in on purpose for now, for the user's friends to find; do not patch it until asked. Six exist (code ids in brackets, which keep their old names): Fall in Line (`lastRites`), Back the Fuck Up! (`emptyHand`), Make Way for Royalty (`batteringRam`), Taste My Boot (`hammerfall`), You're Worth More as Ammo (`harvest`), You Die First (`youDieFirst`).
+  - **You Die First:** a wheel killed within `dieFirstWindow` of spawning explodes on the Hosts around it. A wheel's `age` starts over when it is recycled. The power lets `dieFirstWheels` wheels come before the timeline has any (`PlayerPowers.wheelLimit`), the first one at once. Every wheel that appears fires `enemy:wheel_spawn`, with or without the power. Evolved, the explosion sends the next wheel at once (`callNext`), breather or not, but never past the limit.
 - **Evolutions:** a crate that still holds the gun it opened with can evolve one owned power instead (`Q`). Each power evolves once, and that uses the crate up. This is what keeps POIs worth a detour after the first good gun. Check with `loadout.hasEvolved(id)`. One that is not plain to see in the world needs a sign on the HUD: gold ammo count for rounds that go through everyone, a jump and `power:refill` for anything given back.
 - **Relics (the meta loop, like Tarkov):** each player has a shelf of relics (`RelicStash`, `localStorage` `fb-relics-v2`), with any number of copies of each. The shelf is saved up to be burned: see Ascension. A run starts in the nave, facing the player's shelf: `[E]` on a niche takes that relic, on the one in hand puts it back. The relic in hand is already in effect inside the HQ, so it can be tried. It only leaves the shelf at the crossing (`takeChosen`, in `onCrossPortal`), and nothing is chosen at the start of the next run. Extracting brings it home plus the altar's relic, which is marked `fresh` and turns in its niche until taken; dying, quitting or closing the page after the crossing loses it.
   - **Rarity** belongs to the relic and never changes: Common, Rare, Epic, Legendary. The altar rolls a rarity by `relicWeight*`, then a built relic of it. `run.relicTier` sets the lowest rarity it can be. Rarities with nothing built yet are skipped.
@@ -327,8 +330,8 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `ramSlots*`, `ramInterval*` | | Rams at once, and seconds between them |
 | `poi*`, `crate*`, `rarityWeight*`, `*DamageBonus` | | POI rings, crate odds, rarity bonuses |
 | `powerLevel*` | 5, 12, 20 | Levels that offer a power |
-| `lastRites*`, `emptyHand*`, `ramDash*`, `hammer*`, `harvest*`, `return*` | | One group per power |
-| `lastRitesRefillPerRound`, `emptyHandBowlDown`, `ramDashRefund`, `hammerLaunch`, `returnPasses` | 5, 1.5, 10, 7, 2 | The evolutions |
+| `lastRites*`, `emptyHand*`, `ramDash*`, `hammer*`, `harvest*`, `dieFirst*` | | One group per power |
+| `lastRitesRefillPerRound`, `emptyHandBowlDown`, `ramDashRefund`, `hammerLaunch` | 5, 1.5, 10, 7 | The evolutions |
 | `melee*` | | Shove with `F`: range, push, gap between swings |
 | `relicWeight*` | 55, 28, 13, 4 | Altar relic rarity odds |
 | `relicFeedRare`, `relicFeedEpic`, `relicFeedLegendary` | 150, 300, 600 | XP at the open exit for each step of the relic's lowest rarity |

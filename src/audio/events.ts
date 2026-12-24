@@ -67,6 +67,8 @@ export interface AudioEventMap {
   'enemy:alarm_spread': { position: Vec3Like; waveRadius: number; alarmedCount: number };
   /** Fired when the stare timer finishes and the horde begins hunting at once. */
   'enemy:hunt_start': { position: Vec3Like; count: number };
+  /** Fired when a wheel appears, or comes back at a new spot after falling behind. */
+  'enemy:wheel_spawn': { position: Vec3Like };
   /** Fired when a wheel starts winding up a ram, and when it lunges. */
   'enemy:windup': { position: Vec3Like };
   'enemy:lunge': { position: Vec3Like };
@@ -90,7 +92,9 @@ export interface AudioEventMap {
   'power:gain': { id: string };
   'power:last_rites': { position: Vec3Like };
   'power:hammerfall': { position: Vec3Like; radius: number };
-  'power:return': { position: Vec3Like };
+  'power:die_first': { position: Vec3Like };
+  /** Fired when the Severed Halo is thrown. */
+  'relic:halo': { position: Vec3Like };
   /** An evolution gave back a magazine or a dash. */
   'power:refill': Record<string, never>;
   /** Moments of a run. See runSounds.ts. */

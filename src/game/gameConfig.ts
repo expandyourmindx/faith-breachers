@@ -145,7 +145,6 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   emptyHandBowlDown: 1.5, // seconds that those hit by a thrown Host stay down
   ramDashRefund: 10, // Hosts bowled over in one dash to get it back
   hammerLaunch: 7, // meters
-  returnPasses: 2, // through the horde
   emptyHandRadius: 7,
   emptyHandPush: 18,
   emptyHandDown: 0.6,
@@ -158,12 +157,11 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   hammerDamage: 100,
   hammerShock: 1.6, // times the crater: everyone in here is thrown down
   harvestOverfill: 2, // times the magazine
-  returnReach: 5.5, // meters
-  returnWindow: 0.32, // seconds after pressing melee in which a ram is caught
-  returnSpeed: 46,
-  returnDistance: 55,
-  returnRadius: 3,
-  returnDamage: 100,
+  // You Die First
+  dieFirstWindow: 5, // seconds after a wheel spawns in which killing it makes it explode
+  dieFirstRadius: 14, // meters
+  dieFirstDamage: 100,
+  dieFirstWheels: 1, // wheels at once while the timeline has none yet
   // Relics. The altar rolls a rarity by these weights, then a relic of that rarity
   relicWeightCommon: 55,
   relicWeightRare: 28,
@@ -428,7 +426,6 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['emptyHandBowlDown', 'Back Up+: time down', 0.1, 5, 0.1],
     ['ramDashRefund', 'Royalty+: Hosts for a dash', 1, 40, 1],
     ['hammerLaunch', 'Boot+: launch (m)', 0, 30, 0.5],
-    ['returnPasses', 'Return+: passes', 1, 5, 1],
     ['emptyHandRadius', 'Back Up: range', 0, 20, 0.5],
     ['emptyHandPush', 'Back Up: push', 0, 50, 1],
     ['emptyHandDown', 'Back Up: time down', 0.1, 5, 0.1],
@@ -441,12 +438,10 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['hammerDamage', 'Boot: damage', 0, 500, 5],
     ['hammerShock', 'Boot: shock ×', 1, 4, 0.1],
     ['harvestOverfill', 'Ammo: most ×', 1, 5, 0.25],
-    ['returnReach', 'Return: reach', 1, 12, 0.25],
-    ['returnWindow', 'Return: window (s)', 0.05, 1, 0.01],
-    ['returnSpeed', 'Return: speed', 10, 100, 1],
-    ['returnDistance', 'Return: distance', 5, 150, 5],
-    ['returnRadius', 'Return: width', 0.5, 10, 0.25],
-    ['returnDamage', 'Return: damage', 0, 500, 5],
+    ['dieFirstWindow', 'Die First: window (s)', 0.5, 20, 0.25],
+    ['dieFirstRadius', 'Die First: explosion (m)', 0, 40, 0.5],
+    ['dieFirstDamage', 'Die First: damage', 0, 500, 5],
+    ['dieFirstWheels', 'Die First: early wheels', 0, 5, 1],
   ]),
   ...folder('Melee', [
     ['meleeRange', 'Range', 1, 12, 0.25],

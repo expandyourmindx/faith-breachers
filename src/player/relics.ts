@@ -101,7 +101,7 @@ export class PlayerRelics {
       this.haloDir.copy(dir).normalize();
       this.haloMesh.position.copy(eye).addScaledVector(this.haloDir, 1);
       this.haloMesh.visible = true;
-      audioBus.emit('power:return', { position: eye });
+      audioBus.emit('relic:halo', { position: eye });
       used = true;
     }
     if (this.active.lastTrumpet && this.trumpetCharge >= 1) {

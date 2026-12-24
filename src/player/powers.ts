@@ -5,11 +5,11 @@ import { ThroneAngelSystem } from '../enemies/throneAngel';
 import { GameplayConfig } from '../game/gameConfig';
 import { Loadout } from '../game/loadout';
 import { WorldSampler } from '../world/biomes';
+import { Puffs } from '../world/puffs';
 import { WorldParams } from '../world/types';
 
 /** How far to either side melee reaches: the cosine of the angle from where the player looks. */
 const MELEE_CONE = 0.35;
-const RETURN_CONE = 0.2;
 
 /** Melee and the powers of one player. Fall in Line and You're Worth More as Ammo only change the gun, so `Loadout` has those. */
 export class PlayerPowers {
@@ -23,22 +23,23 @@ export class PlayerPowers {
   public onLaunch?: (height: number) => void;
 
   private meleeWait = 0;
-  /** Seconds left in which a ram gets knocked back. */
-  private returning = 0;
   /** Hosts bowled over in this dash, and whether it has been paid back yet. */
   private dashCount = 0;
   private dashPaid = false;
+  /** You Die First: the wheel that comes early has been sent. */
+  private sentFirstWheel = false;
 
   constructor(
     private readonly cfg: GameplayConfig,
     private readonly loadout: Loadout,
     private readonly hosts: HostSystem,
-    private readonly wheels: ThroneAngelSystem
+    private readonly wheels: ThroneAngelSystem,
+    private readonly puffs: Puffs
   ) {}
 
   public reset(): void {
     this.meleeWait = 0;
-    this.returning = 0;
+    this.sentFirstWheel = false;
     this.dashCount = 0;
     this.dashPaid = false;
   }
@@ -48,7 +49,6 @@ export class PlayerPowers {
     if (this.meleeWait > 0) return false;
     const { cfg } = this;
     this.meleeWait = cfg.meleeCooldown;
-    if (this.loadout.powers.returnToSender) this.returning = cfg.returnWindow;
     if (this.hosts.shove(pos.x, pos.z, facing.x, facing.z, MELEE_CONE, cfg.meleeRange, cfg.meleePush) > 0) {
       audioBus.emit('player:shove', { position: pos });
     }
@@ -76,18 +76,36 @@ export class PlayerPowers {
     if (this.loadout.hasEvolved('hammerfall')) this.onLaunch?.(cfg.hammerLaunch);
   }
 
-  /** Call before the enemies move, so a ram is caught before it lands. */
-  public update(dt: number, pos: THREE.Vector3, facing: { x: number; z: number }, dashing: boolean): void {
+  /** You Die First: the most wheels at once, given what the timeline allows. The first one to come early comes right away. */
+  public wheelLimit(byClock: number): number {
+    if (!this.loadout.powers.youDieFirst) return byClock;
+    if (!this.sentFirstWheel) {
+      this.sentFirstWheel = true;
+      if (byClock === 0) this.wheels.callNext();
+    }
+    return Math.max(byClock, this.cfg.dieFirstWheels);
+  }
+
+  /** Seconds after it spawns in which killing a wheel makes it explode. 0 without the power. */
+  public get wheelFuse(): number {
+    return this.loadout.powers.youDieFirst ? this.cfg.dieFirstWindow : 0;
+  }
+
+  /** A wheel died `age` seconds after it spawned. `pos` is the player. */
+  public wheelKilled(x: number, y: number, z: number, age: number, groundY: number, pos: THREE.Vector3): void {
+    if (age >= this.wheelFuse) return;
+    const { cfg } = this;
+    this.puffs.blast(x, y, z, groundY, cfg.dieFirstRadius);
+    audioBus.emit('power:die_first', { position: { x, y, z } });
+    this.onImpact?.(Math.min(0.7, 12 / Math.max(1, Math.hypot(x - pos.x, z - pos.z))));
+    const kills = this.hosts.hitArea(x, z, cfg.dieFirstRadius, cfg.dieFirstDamage);
+    if (kills > 0) this.onKills?.(kills);
+    if (this.loadout.hasEvolved('youDieFirst')) this.wheels.callNext();
+  }
+
+  public update(dt: number, pos: THREE.Vector3, dashing: boolean): void {
     const { cfg } = this;
     this.meleeWait -= dt;
-    if (this.returning > 0) {
-      this.returning -= dt;
-      if (this.wheels.returnRam(pos, facing.x, facing.z, RETURN_CONE, cfg.returnReach, cfg.returnSpeed, cfg.returnDistance, this.loadout.hasEvolved('returnToSender') ? cfg.returnPasses : 1)) {
-        this.returning = 0;
-        audioBus.emit('power:return', { position: pos });
-        this.onImpact?.(0.8);
-      }
-    }
     if (!dashing) {
       this.dashCount = 0;
       this.dashPaid = false;
@@ -103,11 +121,6 @@ export class PlayerPowers {
         this.onDashRefund?.();
       }
     }
-    // Wheels on their way back mow down whatever they pass
-    this.wheels.forEachReturned((x, z) => {
-      const kills = this.hosts.hitArea(x, z, cfg.returnRadius, cfg.returnDamage);
-      if (kills > 0) this.onKills?.(kills);
-    });
   }
 
   private throwDown(pos: THREE.Vector3, radius: number, push: number, seconds: number, bowl = 0): void {

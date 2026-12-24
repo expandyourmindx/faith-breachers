@@ -1,14 +1,14 @@
 import type { WeaponDef } from './weapons';
 import { GameplayConfig } from './gameConfig';
 
-export type PowerId = 'lastRites' | 'emptyHand' | 'batteringRam' | 'hammerfall' | 'harvest' | 'returnToSender';
+export type PowerId = 'lastRites' | 'emptyHand' | 'batteringRam' | 'hammerfall' | 'harvest' | 'youDieFirst';
 
 export interface PowerDef {
   id: PowerId;
   name: string;
   /** What the player does to use it. */
   move: string;
-  effect: string;
+  effect: (cfg: GameplayConfig) => string;
   /** What a crate can add to it. */
   evolved: (cfg: GameplayConfig, gun: WeaponDef) => string;
   /** Powers it gets in the way of, and that get in its way. */
@@ -17,12 +17,12 @@ export interface PowerDef {
 
 /** Each gives the player a new move. What they do is in `src/player/powers.ts`. */
 export const POWERS: readonly PowerDef[] = [
-  { id: 'lastRites', name: 'Fall in Line', move: 'Empty the magazine', effect: 'The last rounds in your magazine tear through everything in line', evolved: (c, gun) => `If your last rounds kill ${c[gun.refillKillsKey ?? 'lastRitesRefillPerRound']} each on average, the magazine refills instantly`, clashes: ['harvest'] },
-  { id: 'emptyHand', name: 'Back the Fuck Up!', move: 'Reload an empty gun', effect: 'Reloading an empty gun throws back the Hosts around you', evolved: () => 'Thrown Hosts knock over everyone they hit', clashes: ['harvest'] },
-  { id: 'batteringRam', name: 'Make Way for Royalty', move: 'Dash into the crowd', effect: 'Your dash bowls over everyone in its way', evolved: (c) => `Bowl over ${c.ramDashRefund} in one dash and you get the dash back` },
-  { id: 'hammerfall', name: 'Taste My Boot', move: 'Press C in the air', effect: 'Slamming down crushes what is beneath you. The higher you fall from, the bigger the crater', evolved: () => 'Every slam launches you back up, ready to slam again' },
-  { id: 'harvest', name: "You're Worth More as Ammo", move: 'Run through shards', effect: 'Shards load your gun as you collect them, even past a full magazine', evolved: () => 'Rounds past a full magazine tear through everyone in line', clashes: ['lastRites', 'emptyHand'] },
-  { id: 'returnToSender', name: 'Return to Sender', move: 'Press F as a wheel rams you', effect: 'Knock a ramming wheel back where you look. It kills everything in its path', evolved: () => 'The wheel comes back to you and crosses the horde a second time' },
+  { id: 'lastRites', name: 'Fall in Line', move: 'Empty the magazine', effect: () => 'The last rounds in your magazine tear through everything in line', evolved: (c, gun) => `If your last rounds kill ${c[gun.refillKillsKey ?? 'lastRitesRefillPerRound']} each on average, the magazine refills instantly`, clashes: ['harvest'] },
+  { id: 'emptyHand', name: 'Back the Fuck Up!', move: 'Reload an empty gun', effect: () => 'Reloading an empty gun throws back the Hosts around you', evolved: () => 'Thrown Hosts knock over everyone they hit', clashes: ['harvest'] },
+  { id: 'batteringRam', name: 'Make Way for Royalty', move: 'Dash into the crowd', effect: () => 'Your dash bowls over everyone in its way', evolved: (c) => `Bowl over ${c.ramDashRefund} in one dash and you get the dash back` },
+  { id: 'hammerfall', name: 'Taste My Boot', move: 'Press C in the air', effect: () => 'Slamming down crushes what is beneath you. The higher you fall from, the bigger the crater', evolved: () => 'Every slam launches you back up, ready to slam again' },
+  { id: 'harvest', name: "You're Worth More as Ammo", move: 'Run through shards', effect: () => 'Shards load your gun as you collect them, even past a full magazine', evolved: () => 'Rounds past a full magazine tear through everyone in line', clashes: ['lastRites', 'emptyHand'] },
+  { id: 'youDieFirst', name: 'You Die First', move: 'Kill wheels the moment they appear', effect: (c) => `Kill a wheel within ${c.dieFirstWindow} seconds of it appearing and it explodes, killing the Hosts around it. Wheels come from the start of the run`, evolved: () => 'The explosion calls in the next wheel at once' },
 ];
 
 export type OwnedPowers = Record<PowerId, boolean>;

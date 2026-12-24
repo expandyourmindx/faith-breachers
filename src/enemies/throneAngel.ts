@@ -6,8 +6,9 @@ import { WorldSampler } from '../world/biomes';
 import { patchMaterialWithSharedFog } from '../world/sharedFog';
 import { WorldParams } from '../world/types';
 import { RamFlares } from './ramFlare';
+import { WheelFuses } from './wheelFuse';
 
-export type EnemyState = 'patrol' | 'alarm' | 'hunt' | 'windup' | 'attack' | 'recover' | 'returned';
+export type EnemyState = 'patrol' | 'alarm' | 'hunt' | 'windup' | 'attack' | 'recover';
 
 export interface ThroneAngelConfig {
   // Health & Combat
@@ -150,10 +151,8 @@ interface EnemyInstance {
   ramLocked: boolean;
   ramDuration: number;
   ramRest: number;
-  returnSpeed: number;
-  /** Trips left through the horde, and seconds in which walls do not stop it. */
-  returnPasses: number;
-  returnFree: number;
+  /** Seconds since it spawned, or came back at a new spot. */
+  age: number;
   /** 1 or -1: which way it circles while waiting for its turn. */
   orbitDir: number;
   /** Rock wall it is going around (-1 for none), and which way: 1 or -1. */
@@ -383,6 +382,7 @@ export class ThroneAngelSystem implements ShotTargets {
 
   // Scratch math (zero per-frame allocations)
   private readonly flares = new RamFlares();
+  private readonly fuses = new WheelFuses();
   private frame = 0;
   private readonly spot = { x: 0, z: 0 };
   private readonly tmpPos = new THREE.Vector3();
@@ -422,10 +422,12 @@ export class ThroneAngelSystem implements ShotTargets {
   public ramInterval = 1.5;
   /** Where the player looks, flat and unit length. Set every frame. */
   public readonly playerFacing = { x: 0, z: -1 };
-  /** Called for each wheel the player's shots kill. */
-  public onKilled?: (x: number, y: number, z: number) => void;
-  /** A wheel knocked back by the player reached the end of its flight. */
-  public onReturnEnd?: () => void;
+  /** Called for each wheel the player kills. `age` is in seconds since it spawned. */
+  public onKilled?: (x: number, y: number, z: number, age: number) => void;
+  /** You Die First: wheels this young are marked, in seconds. 0 marks none. */
+  public fuseSec = 0;
+  /** Wheels to send as soon as the limit allows, whatever the spawn rate. */
+  private called = 0;
   private ramCooldown = 0;
   private playerVX = 0;
   private playerVZ = 0;
@@ -444,7 +446,7 @@ export class ThroneAngelSystem implements ShotTargets {
   constructor(scene: THREE.Scene, config: Partial<ThroneAngelConfig> = {}) {
     this.config = { ...DEFAULT_THRONE_ANGEL_CONFIG, ...config };
     scene.add(this.group);
-    this.group.add(this.flares.mesh);
+    this.group.add(this.flares.mesh, this.fuses.mesh);
   }
 
   public load(): Promise<void> {
@@ -635,6 +637,7 @@ export class ThroneAngelSystem implements ShotTargets {
       e.headingX = hDx / hLen;
       e.headingZ = hDz / hLen;
       this.enemies.push(e);
+      if (forceHunt) this.announce(e);
     }
 
     if (forceHunt) {
@@ -725,9 +728,7 @@ export class ThroneAngelSystem implements ShotTargets {
       ramLocked: false,
       ramDuration: 0,
       ramRest: 0,
-      returnSpeed: 0,
-      returnPasses: 0,
-      returnFree: 0,
+      age: 0,
       orbitDir: Math.random() < 0.5 ? 1 : -1,
       wall: -1,
       wallSide: 1,
@@ -810,6 +811,16 @@ export class ThroneAngelSystem implements ShotTargets {
     spawned.headingX = hDx / hLen;
     spawned.headingZ = hDz / hLen;
     this.enemies.push(spawned);
+    this.announce(spawned);
+  }
+
+  private announce(e: EnemyInstance): void {
+    audioBus.emit('enemy:wheel_spawn', { position: { x: e.x, y: e.y, z: e.z } });
+  }
+
+  /** Sends one more wheel at once if `maxActive` leaves room for it. Waits for the hunt to begin, but not for room. */
+  public callNext(): void {
+    this.called = 1;
   }
 
   /**
@@ -820,7 +831,7 @@ export class ThroneAngelSystem implements ShotTargets {
     this.alarmActive = false;
     this.hordeHunting = true;
     for (const e of this.enemies) {
-      if (!e.alive || e.state === 'hunt' || e.state === 'windup' || e.state === 'attack' || e.state === 'recover' || e.state === 'returned') continue;
+      if (!e.alive || e.state === 'hunt' || e.state === 'windup' || e.state === 'attack' || e.state === 'recover') continue;
       if (Math.hypot(playerPos.x - e.x, playerPos.z - e.z) <= this.leashDistance) this.sendHunting(e, playerPos);
       else e.state = 'patrol';
     }
@@ -843,6 +854,7 @@ export class ThroneAngelSystem implements ShotTargets {
 
   public clear(): void {
     this.spawnAccum = 0;
+    this.called = 0;
     this.enemies = [];
     this.fallingRings = [];
     this.alarmActive = false;
@@ -946,7 +958,7 @@ export class ThroneAngelSystem implements ShotTargets {
   /** Killed by the player. */
   private shatter(e: EnemyInstance, sampler: WorldSampler, params: WorldParams): void {
     e.alive = false;
-    this.onKilled?.(e.x, e.y, e.z);
+    this.onKilled?.(e.x, e.y, e.z, e.age);
     this.spawnDeathRings(e, sampler, params);
     this.notifyStats();
   }
@@ -963,33 +975,6 @@ export class ThroneAngelSystem implements ShotTargets {
       kills++;
     }
     return kills;
-  }
-
-  /**
-   * Return to Sender: a wheel in mid-ram within `reach`, at least `cone` (cosine) towards (dx, dz), is sent flying
-   * along (dx, dz) and shatters at the end of its last pass. Between passes it turns back to the player. True if one was caught.
-   */
-  public returnRam(from: THREE.Vector3, dx: number, dz: number, cone: number, reach: number, speed: number, distance: number, passes: number): boolean {
-    for (const e of this.enemies) {
-      if (!e.alive || e.state !== 'attack' || e.ramDidHit) continue;
-      const ex = e.x - from.x;
-      const ez = e.z - from.z;
-      const d = Math.hypot(ex, ez);
-      if (d > reach || ex * dx + ez * dz < d * cone || Math.abs(from.y - e.y) > RAM_HIT_HEIGHT) continue;
-      e.state = 'returned';
-      e.headingX = dx;
-      e.headingZ = dz;
-      e.returnSpeed = speed;
-      e.returnPasses = passes;
-      e.returnFree = 0;
-      e.ramTimer = distance / Math.max(1, speed);
-      return true;
-    }
-    return false;
-  }
-
-  public forEachReturned(visit: (x: number, z: number) => void): void {
-    for (const e of this.enemies) if (e.alive && e.state === 'returned') visit(e.x, e.z);
   }
 
   /** Dev Mode: shoots the wheel nearest to `from` dead, with everything that follows from it. */
@@ -1111,19 +1096,21 @@ export class ThroneAngelSystem implements ShotTargets {
     let patrolSumZ = 0;
 
     // 1. Continuous spawning while hunting. The wave director sets the rate and cap from the player's level.
-    if (this.hordeHunting && this.spawnRate > 0) {
+    if (this.hordeHunting && (this.spawnRate > 0 || this.called > 0)) {
       const spawnCap = Math.min(MAX_ENEMIES, this.maxActive);
       let active = 0;
       for (const e of this.enemies) if (e.alive && e.state !== 'patrol') active++;
       if (active < spawnCap) {
         this.spawnAccum += dt * this.spawnRate;
-        while (this.spawnAccum >= 1 && active < spawnCap) {
-          this.spawnAccum -= 1;
+        while ((this.called > 0 || this.spawnAccum >= 1) && active < spawnCap) {
+          if (this.called > 0) this.called--;
+          else this.spawnAccum -= 1;
           this.spawnHunter(playerPos, sampler, params);
           active++;
           this.notifyStats();
         }
       }
+      this.called = 0;
     }
 
     // 2. Check patrol sighting. Once the hunt is on, patrols join it directly as the player reaches them
@@ -1229,11 +1216,13 @@ export class ThroneAngelSystem implements ShotTargets {
     let nextRam: EnemyInstance | null = null;
     let nextRamScore = Infinity;
     this.flares.begin();
+    this.fuses.begin();
 
     // 5. Update alive enemies & write instanced matrices
     for (let i = 0; i < eCount; i++) {
       const e = this.enemies[i];
       if (!e.alive) continue;
+      e.age += dt;
 
       // Left far behind: rejoin on the spawn ring, so outrunning the horde never empties the map
       if (e.state === 'hunt' && Math.hypot(playerPos.x - e.x, playerPos.z - e.z) > this.leashDistance) {
@@ -1244,6 +1233,9 @@ export class ThroneAngelSystem implements ShotTargets {
         e.wallBlocked = false;
         e.baseHover = Math.max(sampler.groundHeight(e.x, e.z, params), params.waterLevel) + HOVER_HEIGHT;
         this.sendHunting(e, playerPos);
+        e.age = 0;
+        e.y = e.baseHover;
+        this.announce(e);
       }
 
       const toPX = playerPos.x - e.x;
@@ -1426,31 +1418,7 @@ export class ThroneAngelSystem implements ShotTargets {
         }
       }
 
-      if (e.state === 'returned') {
-        targetMult = this.config.spinAttack * 2.5;
-        e.x += e.headingX * e.returnSpeed * dt;
-        e.z += e.headingZ * e.returnSpeed * dt;
-        e.yaw = Math.atan2(e.headingX, e.headingZ);
-        e.ramTimer -= dt;
-        e.returnFree -= dt;
-      }
-
       const atWall = this.keepOutOfWalls(e, sampler);
-      if (e.state === 'returned' && ((atWall && e.returnFree <= 0) || e.ramTimer <= 0)) {
-        if (--e.returnPasses > 0) {
-          const bx = playerPos.x - e.x;
-          const bz = playerPos.z - e.z;
-          const bd = Math.hypot(bx, bz) || 1;
-          e.headingX = bx / bd;
-          e.headingZ = bz / bd;
-          e.ramTimer = bd / Math.max(1, e.returnSpeed);
-              e.returnFree = 0.3;
-        } else {
-          this.shatter(e, sampler, params);
-          this.onReturnEnd?.();
-          continue;
-        }
-      }
       if (atWall) {
         // Baited into a wall: the lunge ends right there
         if (e.state === 'attack') this.stun(e);
@@ -1496,6 +1464,7 @@ export class ThroneAngelSystem implements ShotTargets {
         this.tmpDeltaQuat.setFromAxisAngle(FORWARD, Math.sin(e.recoverTimer * 11) * 0.45 * stunned);
         this.tmpParentQuat.multiply(this.tmpDeltaQuat);
       }
+      if (e.age < this.fuseSec) this.fuses.add(e.x, e.y, e.z, 1 - e.age / this.fuseSec);
       this.tmpPos.set(e.x, e.y, e.z);
       const isAlarm = e.state === 'alarm';
 
@@ -1543,6 +1512,7 @@ export class ThroneAngelSystem implements ShotTargets {
       aliveCount++;
     }
     this.flares.end();
+    this.fuses.end();
     if (nextRam) {
       const e = nextRam as EnemyInstance;
       e.state = 'windup';
