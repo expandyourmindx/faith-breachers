@@ -87,8 +87,10 @@ export class TimelineEditor {
   private onClick(el: HTMLElement): void {
     const { config, run } = this.deps;
     const { skip, goto: to, do: action } = el.dataset;
-    if (skip) run.timeSec += Number(skip) * 60;
-    else if (to) run.timeSec = Number(to) * 60;
+    if (skip) {
+      run.timeSec += Number(skip) * 60;
+      run.hordeSec += Number(skip) * 60;
+    } else if (to) run.timeSec = run.hordeSec = Number(to) * 60;
     else if (action === 'save') {
       void this.deps.onSave().then((text) => {
         el.textContent = text;
@@ -123,14 +125,14 @@ export class TimelineEditor {
     const alive = this.deps.alive();
     const n = director.now;
     this.stats.textContent =
-      `${Math.floor(run.timeSec / 60)}:${String(Math.floor(run.timeSec % 60)).padStart(2, '0')} · level ${run.level} · ` +
+      `${Math.floor(run.hordeSec / 60)}:${String(Math.floor(run.hordeSec % 60)).padStart(2, '0')} · level ${run.level} · ` +
       `alive ${alive.walkers} / ${director.maxActive}, wheels ${alive.wheels} / ${n.wheels} · ` +
       `${director.spawnRate > 0 ? `spawning ${director.spawnRate.toFixed(1)}/s` : 'breather'} · ` +
       `last ${WINDOW_SEC} s, per minute: ${Math.round((b.kills - a.kills) * perMin)} kills, ` +
       `${Math.round((b.xp - a.xp) * perMin)} XP, ${Math.round((b.lost - a.lost) * perMin)} HP lost`;
     const rows = this.deps.config.timeline;
     let current = 0;
-    while (current < rows.length - 1 && rows[current + 1].minute * 60 <= run.timeSec) current++;
+    while (current < rows.length - 1 && rows[current + 1].minute * 60 <= run.hordeSec) current++;
     this.body.querySelectorAll('tr').forEach((tr, i) => tr.classList.toggle('now', i === current));
   }
 }

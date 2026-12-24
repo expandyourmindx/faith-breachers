@@ -10,7 +10,7 @@ interface Circle {
 
 /**
  * The closing gas as pure numbers: a safe circle. It closes on the altar once the holdout starts, then on the
- * exit breach. With `gasMainRun` it also closes slowly from the start of the run. The fixed gas wall around the
+ * exit breach, and swallows that too once it has opened. With `gasMainRun` it also closes slowly from the start of the run. The fixed gas wall around the
  * map stays dangerous throughout.
  */
 export class GasZone {
@@ -65,6 +65,11 @@ export class GasZone {
     this.exit = { x, z };
   }
 
+  /** Seconds spent in the gas. Clears again outside it. */
+  public get exposureSec(): number {
+    return this.exposure;
+  }
+
   private begin(phase: 'holdout' | 'exit'): void {
     Object.assign(this.from, this.circle);
     this.phase = phase;
@@ -84,7 +89,12 @@ export class GasZone {
     const { cfg, circle } = this;
     if (this.phase !== 'main') {
       this.stage = this.phase;
-      if (this.phase === 'exit') this.blend(this.exit, cfg.gasExitRadius, this.phaseTime / Math.max(0.1, cfg.gasExitDuration));
+      if (this.phase === 'exit') {
+        this.blend(this.exit, cfg.gasExitRadius, this.phaseTime / Math.max(0.1, cfg.gasExitDuration));
+        // Nobody can stay for good: what is left of the circle goes too
+        const squeeze = (this.phaseTime - Math.max(cfg.gasExitDuration, cfg.exitOpenSec)) / Math.max(0.1, cfg.gasSqueezeSec);
+        if (squeeze > 0) circle.r = cfg.gasExitRadius * Math.max(0, 1 - squeeze);
+      }
       else this.blend(this.altar, cfg.gasHoldoutRadius, this.phaseTime / Math.max(0.1, cfg.gasHoldoutDuration));
       return;
     }

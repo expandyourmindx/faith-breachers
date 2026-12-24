@@ -117,8 +117,8 @@ export function getWeaponDef(id: string): WeaponDef {
   return WEAPONS.find((w) => w.id === id) ?? WEAPONS[0];
 }
 
-export function starterWeapon(cfg: GameplayConfig): WeaponDrop {
-  return { def: getWeaponDef(cfg.starterWeaponId), rarity: RARITIES[0] };
+export function starterWeapon(cfg: GameplayConfig, tier = 0): WeaponDrop {
+  return { def: getWeaponDef(cfg.starterWeaponId), rarity: RARITIES[tier] };
 }
 
 function pickWeighted<T>(items: readonly T[], weight: (item: T) => number, rng: () => number): T {
@@ -132,10 +132,11 @@ function pickWeighted<T>(items: readonly T[], weight: (item: T) => number, rng: 
   return items[0];
 }
 
-/** Rarity first, so the rarity odds stay exact whatever the weapon pool looks like. */
-export function rollWeapon(cfg: GameplayConfig, rng: () => number = Math.random): WeaponDrop {
-  const rarity = pickWeighted(RARITIES, (r) => cfg[r.weightKey], rng);
-  const tier = RARITIES.indexOf(rarity);
+/** Rarity first, so the rarity odds stay exact whatever the weapon pool looks like. `better` raises it that many steps. */
+export function rollWeapon(cfg: GameplayConfig, rng: () => number = Math.random, better = 0): WeaponDrop {
+  const rolled = RARITIES.indexOf(pickWeighted(RARITIES, (r) => cfg[r.weightKey], rng));
+  const tier = Math.min(RARITIES.length - 1, rolled + better);
+  const rarity = RARITIES[tier];
   const pool = WEAPONS.filter((w) => RARITIES.findIndex((r) => r.id === w.minRarity) <= tier);
   return { def: pickWeighted(pool, (w) => cfg[w.crateWeightKey], rng), rarity };
 }

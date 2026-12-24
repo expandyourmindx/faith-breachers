@@ -18,7 +18,7 @@ Single source of truth for every coding agent on this repo (Antigravity/Gemini a
 | --- | --- |
 | `npm run dev` | Vite dev server, including the `/__*-save` routes that write tuning JSON into `src/` |
 | `npm run build` | Type-check and bundle |
-| `npm run sim` | Headless balance check. Run it after changing weapon, upgrade, XP, enemy or crate numbers |
+| `npm run sim` | Headless balance check. Run it after changing weapon, upgrade, XP, enemy, crate or relic clock numbers. `-- builds`, `relic`, `stay` or `layers` prints one table |
 
 Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes from `three/examples/jsm/libs/lil-gui.module.min.js`, not a separate dependency.
 
@@ -36,6 +36,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/game/upgrades.ts` | Stat upgrade list and draft rolls |
 | `src/game/powers.ts` | Power list, the levels that offer one, power rolls |
 | `src/game/relics.ts` | Relic list with rarities, drop rolls, and `RelicStash`: one player's shelf and the relic they carry |
+| `src/game/ascension.ts` | `Ascension`: layers broken, boons, what a shelf is worth |
 | `src/game/timeline.ts` | The clock: the timeline table and how it blends between rows |
 | `src/game/waveDirector.ts` | `WaveDirector`: run time to spawn rate, limits, pushes and breathers |
 | `src/game/poiCaptures.ts` | `PoiCaptureSystem`: POI rings, crates, floating guns |
@@ -81,7 +82,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/audio/engine.ts`, `events.ts`, `config.ts` | Buses, user volumes, `audioBus` events, volume and voices per event |
 | `src/audio/runSounds.ts` | Turns run events and menu clicks into sound events |
 
-The rule of thumb for `src/game/`: `loadout`, `upgrades`, `weapons`, `relics`, `timeline`, `waveDirector`, `enemyTypes` and `gasZone` never import Three.js, so `scripts/simulateBalance.ts` runs the real code.
+The rule of thumb for `src/game/`: `loadout`, `upgrades`, `weapons`, `relics`, `ascension`, `timeline`, `waveDirector`, `enemyTypes` and `gasZone` never import Three.js, so `scripts/simulateBalance.ts` runs the real code.
 
 ## Run state machine
 
@@ -95,9 +96,9 @@ any live phase -> dead -> menu        any live phase -> menu
 | `menu` | Page load, Return to Menu |
 | `reliquary` | Enter the Reliquary. Resets time, kills, level, XP and progress |
 | `explore` | Player crosses the breach. The run clock starts |
-| `holdout` | `[E]` at the altar. Sends an opening wave; spawning runs without breathers |
+| `holdout` | `[E]` at the altar. The horde's clock jumps and races from here on, and the field fills; spawning runs without breathers |
 | `relic_dropped` | `captureProgress` reaches 1. Lightning strike |
-| `extract` | Relic picked up (walk-over or `[E]`). Exit breach spawns and the gas closes on it |
+| `extract` | Relic picked up (walk-over or `[E]`). The field fills again, and a sealed exit breach appears with the gas closing on it. It opens after `exitOpenSec` |
 | `victory` | `extractProgress` reaches 1 |
 | `dead` | HP reaches 0 |
 
@@ -110,8 +111,10 @@ Change phase only through `run.transition(to)`; invalid edges are ignored with a
 | `phase:change` | `{ from, to }` |
 | `player:kill` | `{ kills }` |
 | `player:levelup` | `{ level }` |
+| `relic:fed` | `{ tier }`, the altar relic's new lowest rarity |
 | `poi:captured` | `{ name }` |
-| `breach:spawn` | `{ x, y, z }` |
+| `breach:spawn` | `{ x, y, z }`, still sealed |
+| `breach:open` | `{ x, y, z }`, when it unseals |
 | `run:end` | `{ result, timeSec, kills, level }` |
 
 ### Hooks for the next pass (not implemented yet)
@@ -139,12 +142,13 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
   | Vetterli | Slow, and every round goes through everyone in line. Rewards finding the line |
 
 - **Guns that kill many at once** need their own `shardsPerRoundKey` (Harvest) and `refillKillsKey` (Last Rites+), or they never have to reload.
-- **XP:** only from shards. A kill gives none; the enemy drops one where it died, worth its `*Xp` value. Shards never expire, and above `shardMergeAt` the farthest merge without losing value. Level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build, so do not add XP bonuses.
+- **XP:** only from shards. A kill gives none; the enemy drops one where it died, worth its `*Xp` value. Shards never expire, and above `shardMergeAt` the farthest merge without losing value. Level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build, so do not add XP bonuses. Past it, XP is lost until the exit opens.
+- **The dare** (`run.feeding`, `run.relicTier`, `relicFeed*`): once the exit is open and the player is at the max level, XP makes the relic at least Rare, then Epic, then Legendary. The gas swallows the exit's circle over `gasSqueezeSec`, so there is no room to kite and no way to stay for good. It must only count while the player could leave: when all XP past the max level fed it, waiting was simply the right thing to do and Legendary was guaranteed.
 - **Draft:** most levels offer three stat upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap. A run fills about half the list, so builds differ.
 - **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Hammerfall's endless bounce is left in on purpose for now, for the user's friends to find; do not patch it until asked. Six exist: Last Rites, Empty Hand, Battering Ram, Hammerfall, Harvest, Return to Sender.
 - **Evolutions:** a crate that still holds the gun it opened with can evolve one owned power instead (`Q`). Each power evolves once, and that uses the crate up. This is what keeps POIs worth a detour after the first good gun. Check with `loadout.hasEvolved(id)`. One that is not plain to see in the world needs a sign on the HUD: gold ammo count for rounds that go through everyone, a jump and `power:refill` for anything given back.
-- **Relics (the meta loop, like Tarkov):** each player has a shelf of relics (`RelicStash`, `localStorage` `fb-relics-v2`), with any number of copies of each. A run starts in the nave, facing the player's shelf: `[E]` on a niche takes that relic, on the one in hand puts it back. The relic in hand is already in effect inside the HQ, so it can be tried. It only leaves the shelf at the crossing (`takeChosen`, in `onCrossPortal`), and nothing is chosen at the start of the next run. Extracting brings it home plus the altar's relic, which is marked `fresh` and turns in its niche until taken; dying, quitting or closing the page after the crossing loses it.
-  - **Rarity** belongs to the relic and never changes: Common, Rare, Epic, Legendary. The altar rolls a rarity by `relicWeight*`, then a built relic of it. Rarities with nothing built yet are skipped, so for now drops are only Epic or Legendary.
+- **Relics (the meta loop, like Tarkov):** each player has a shelf of relics (`RelicStash`, `localStorage` `fb-relics-v2`), with any number of copies of each. The shelf is saved up to be burned: see Ascension. A run starts in the nave, facing the player's shelf: `[E]` on a niche takes that relic, on the one in hand puts it back. The relic in hand is already in effect inside the HQ, so it can be tried. It only leaves the shelf at the crossing (`takeChosen`, in `onCrossPortal`), and nothing is chosen at the start of the next run. Extracting brings it home plus the altar's relic, which is marked `fresh` and turns in its niche until taken; dying, quitting or closing the page after the crossing loses it.
+  - **Rarity** belongs to the relic and never changes: Common, Rare, Epic, Legendary. The altar rolls a rarity by `relicWeight*`, then a built relic of it. `run.relicTier` sets the lowest rarity it can be. Rarities with nothing built yet are skipped.
   - `RELICS` lists every planned relic so a shelf can show a slot for each; `built: false` ones never drop.
   - **Co-op:** each player brings their own stash from their own machine, and gets their own `PlayerRelics`.
   - `[G]` uses every relic in effect that has a move.
@@ -153,12 +157,21 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
   - **Last Trumpet** (Legendary, `[G]`): one blast that kills Hosts and wheels within `trumpetRadius` and knocks down beyond. Starts charged; each wheel killed adds `trumpetPerWheel`.
   - **Bloodied Grail** (Legendary): healing past full HP becomes a shield (up to `grailShieldMax` times max HP, fading at `grailDecay`) that takes hits before HP. The gas goes through it. Kill heals work in the gas, level-ups no longer heal.
   - **Wheel of the Ophanim** (Epic): a dead wheel's rings can be walked over (`ophanimPickup`). Up to `ophanimMaxRings` spin around the player and hit Hosts every `ophanimTick`; each wheel's worth adds `ophanimTime` seconds, up to `ophanimMaxTime`. When time runs out they drop for good. A ring is picked up only once (`spent`, drawn darker). Rings do not hurt live wheels. The rings are the wheel system's own fallen rings (`claimRings`, `setOrbit`, `releaseRings` in `throneAngel.ts`), so they cost no extra draw calls.
-  - Next: the Reliquary hub, then the Epic, Rare and Common relics.
+  - **Pocket Testament** (Common): every `testamentCooldown` seconds one Host touch does nothing and throws back those around. **Quartermaster's Tag** (Common): the starting gun is Rare (`loadout.setStarterTier`). **Tallow Candle** (Common): pickup range times `candlePickup`. **Gas Mask Filter** (Common): `filterMult` of the gas damage for the first `filterSec` of each stay.
+  - **Pilgrim's Compass** (Rare): arrow and distance to the nearest closed crate, and the first crate is one rarity better. **Trench Rosary** (Rare): once per run a killing blow leaves 1 HP and `rosaryGrace` seconds in which nothing hurts, the gas included.
+  - Not built: Vigil Bell, Martyr's Bandolier (as written it would do almost nothing: hardly any kills happen during a reload), Crown of Thorns, Shepherd's Crook, Obelisk Shard.
 
 - **Clashes:** Harvest keeps the magazine full, Last Rites and Empty Hand want it empty. `clashes` in `POWERS` puts a warning on the card.
 - **Damage carries over:** what a kill does not use hits the next enemy in line, so damage is never wasted on Hosts.
 - **Kills not made by a bullet** must go through `creditKills` in `main.ts`, or they give no heal and do not count.
 - **The clock:** the run's time drives the horde, never the player's level. Each row of `timeline` sets the limits and shares at one minute. The order is Hosts, Quicks, the wheel, Toughs. It gets harder through numbers first; health only rises after 10 minutes. Goal: still holding at 10 minutes, overwhelming by 12.
+- **Lighting the altar wakes Heaven** (`RunState.lightAltar`, `heavenAwake`): the horde's clock jumps to `altarClockMinute` (never back) and runs `altarClockRate` times as fast until the run ends. The field fills to `altarWaveFill` of that minute's limit at once, and to `relicWaveFill` when the relic is taken. It starts at the altar, not at the relic, because the player outruns every walker in the open: with the ramp only on the escape, the user rushed out in 2:48. In the ring they have to stay and kill, and a weak gun makes the holdout longer, which costs three times over on the clock.
+- **The sim's death rates are for comparing settings only.** `-- relic` shows them by when the altar is lit; they should fall until about minute 8 and rise again at 10. It assumes walkers reach the player after `KITE_SEC`, so it overrates how deadly an escape is.
+- **Two clocks:** `run.hordeSec` drives everything that gets harder with time and is what the HUD shows; `run.timeSec` is real time, for the end screen and rates. New difficulty code reads `hordeSec`.
+- **Ascension** (`Ascension`, `localStorage` `fb-ascension-v1`): once the shelf is worth `ascendCost` + `ascendCostStep` per layer broken, `[E]` at the war table burns **every** relic and breaks one layer deeper. The user decided both rules: nothing on the shelf is kept, and dying still loses the relics carried. Many players will hoard and never carry one, so most boons must be worth taking for them.
+  - One boon per ascension, for good: **Old Soldier** (a power at the start of every run), **Open Eyes** (four choices per draft), **Second Hand** (carry two relics; `relicStash.chosen` is a list).
+  - Each layer (`run.depth`) runs the horde's clock `depthClockRate` faster and makes Common relics rarer (`depthRarity`).
+- **Next, agreed with the user:** each layer becomes its own map style, harder, with powers and relics not found above. Planned: the battlefield, the Outer Wall, the Throne with God at the end. For now every layer is the same map.
 - **Packs:** walkers come from `hostFronts` directions at a time, and one side stays open as a way out. Nobody rises in view closer than `hostSpawnSeen`.
 - **Hosts:** walk straight at the nearest player and hurt by touch, every `contactInterval`, harder the more of them touch. Either starting gun kills a Host in one hit until the timeline raises health. Contact gives no i-frames. Any left behind return ahead of the player.
 - **Wheels:** rare (`wheelShare`, and the timeline's limit), fast and dead in two shots: a priority target. Do not change their count, speed, health or rams without asking. One shot dead knocks over the Hosts around it (`HostSystem.knockDown`, `wheelBlast*`), which cannot hurt or block anyone until they get up. Damage rises with the clock, health never does. Patrols are off by default (`exploreEnemyPatrols`).
@@ -284,11 +297,14 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `wheelShare` | 0.02 | Wheels per walker spawned |
 | `wheelBlastRadius`, `wheelBlastPush`, `wheelBlastDown` | 14, 14, 2 | Knockdown around a dying wheel: meters, m/s, seconds. Keep the radius above the wheels' `standoff` |
 | `hordeStartDelay` | 6 | Quiet seconds after leaving the reliquary |
-| `captureKillsMin` / `captureKillsMax` | 60 / 300 | Kills in the ring to capture, start to late |
+| `captureKills` | 150 | Kills in the ring to capture, the same at any time |
 | `captureIdleSec` | 180 | Seconds to capture without any kills |
 | `captureRing` | 35 | Ring size |
 | `relicPickupDelay` | 1.25 | Seconds before the relic can be taken |
 | `relicPickupRadius` / `relicInteractRadius` | 3.2 / 6 | Walk-over / `[E]` range |
+| `altarClockMinute`, `altarClockRate`, `altarWaveFill` | 8, 3, 0.6 | Once the altar is lit: minute the clock jumps to, its speed, share of the field filled |
+| `relicWaveFill` | 1 | Share of the field filled when the relic is taken |
+| `exitOpenSec` | 60 | Seconds the exit stays sealed. Keep `gasExitDuration` at or below it, or the exit can open inside the gas |
 | `exitBreachMinDist` / `exitBreachMaxDist` | 120 / 200 | Exit distance from the Obelisk |
 | `exitBreachRadius` | 4.5 | Extraction zone |
 | `exitBreachClearance` | 6 | Prop-free radius around the exit |
@@ -307,7 +323,7 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `up<Name>`, `up<Name>Max` | | Bonus per pick, and how often it can be picked |
 | `pushDuration` | 25 | Seconds per push. Breathers are in the timeline |
 | `enemyLeashDistance` | 130 | Hunters further away rejoin near the player |
-| `holdoutWave*`, `holdoutSpawnMult`, `holdoutCapMult` | | Holdout pressure on top of the timeline |
+| `holdoutSpawnMult`, `holdoutCapMult` | | Holdout pressure on top of the timeline |
 | `ramSlots*`, `ramInterval*` | | Rams at once, and seconds between them |
 | `poi*`, `crate*`, `rarityWeight*`, `*DamageBonus` | | POI rings, crate odds, rarity bonuses |
 | `powerLevel*` | 5, 12, 20 | Levels that offer a power |
@@ -315,7 +331,12 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `lastRitesRefillPerRound`, `emptyHandBowlDown`, `ramDashRefund`, `hammerLaunch`, `returnPasses` | 5, 1.5, 10, 7, 2 | The evolutions |
 | `melee*` | | Shove with `F`: range, push, gap between swings |
 | `relicWeight*` | 55, 28, 13, 4 | Altar relic rarity odds |
-| `seraph*`, `halo*`, `trumpet*`, `grail*`, `ophanim*` | | One group per relic |
+| `relicFeedRare`, `relicFeedEpic`, `relicFeedLegendary` | 150, 300, 600 | XP at the open exit for each step of the relic's lowest rarity |
+| `gasSqueezeSec` | 75 | Seconds after the exit opens until the gas has swallowed its circle |
+| `testament*`, `candlePickup`, `filter*`, `rosaryGrace`, `seraph*`, `halo*`, `trumpet*`, `grail*`, `ophanim*` | | One group per relic |
+| `relicValue*` | 1, 3, 6, 15 | What each relic adds to the shelf's worth, by rarity |
+| `ascendCost`, `ascendCostStep` | 40, 20 | Shelf worth to break the next layer, and more per layer |
+| `depthClockRate`, `depthRarity` | 0.15, 0.5 | Per layer: faster clock, fewer Commons |
 | `gas*` | | Gas timings, radii and damage |
 
 Other tuning has its own `saved*.json` beside its system. `localStorage` still wins for all of it except sound and the rig, so a pull can look as if it changed nothing. The matching `localStorage` keys are at the top of `src/main.ts`.

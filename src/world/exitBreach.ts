@@ -11,6 +11,8 @@ const PORTAL_HEIGHT = 8.5;
 const BEACON_HEIGHT = 420;
 /** Keep the breach off the mustard gas perimeter. */
 const EDGE_MARGIN = 20;
+/** While sealed: an empty arch under a faint beacon, so the way there can be planned. */
+const SEALED_GLOW = 0.3;
 
 /** Relaxed step by step only when stricter terrain rules reject every candidate. */
 const SEARCH_PASSES = [
@@ -94,7 +96,7 @@ export class ExitBreach {
   private readonly ringMat = createRingMaterial('#5fdcff', 4.5);
   private readonly ring: THREE.Mesh;
   private readonly portal = new THREE.Group();
-  private readonly beaconMats: THREE.ShaderMaterial[] = [];
+  private readonly beaconMats: Array<{ mat: THREE.ShaderMaterial; opacity: number }> = [];
   private readonly up = new THREE.Vector3();
   private readonly discNormal = new THREE.Vector3(0, 0, 1);
 
@@ -138,7 +140,7 @@ export class ExitBreach {
       const col = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, BEACON_HEIGHT, 20, 1, true), mat);
       col.position.y = BEACON_HEIGHT * 0.5;
       col.renderOrder = 24;
-      this.beaconMats.push(mat);
+      this.beaconMats.push({ mat, opacity });
       this.group.add(col);
     }
   }
@@ -156,13 +158,17 @@ export class ExitBreach {
     this.group.visible = true;
   }
 
-  public update(elapsed: number, radius: number, progress: number): void {
+  public update(elapsed: number, radius: number, progress: number, open: boolean): void {
     if (!this.group.visible) return;
     this.fieldMat.uniforms.uTime.value = elapsed;
-    this.fieldMat.uniforms.uOpacity.value = 1 + progress * 0.6;
+    this.fieldMat.uniforms.uOpacity.value = open ? 1 + progress * 0.6 : 0;
     this.ringMat.uniforms.uTime.value = elapsed;
     this.ringMat.uniforms.uRadius.value = radius;
     this.ringMat.uniforms.uProgress.value = progress;
-    for (const m of this.beaconMats) m.uniforms.uTime.value = elapsed;
+    this.ringMat.uniforms.uIntensity.value = open ? 1 : SEALED_GLOW;
+    for (const { mat, opacity } of this.beaconMats) {
+      mat.uniforms.uTime.value = elapsed;
+      mat.uniforms.uOpacity.value = open ? opacity : opacity * SEALED_GLOW;
+    }
   }
 }

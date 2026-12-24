@@ -103,6 +103,7 @@ export class GameMenu {
           <p id="end-relic-effect"></p>
         </div>
         <p class="menu-carried" id="end-carried" hidden></p>
+        <p class="menu-carried" id="end-shelf"></p>
         <div class="menu-actions">
           <button type="button" class="menu-cta" id="end-return">Return to Menu</button>
         </div>
@@ -176,8 +177,8 @@ export class GameMenu {
     this.el('#set-back').textContent = screen === 'pause' ? 'Resume' : 'Back';
   }
 
-  /** What became of relics this run: the one the altar gave on a win, and the one carried in. */
-  public showEnd(s: RunSummary, relics: { found: RelicDef | null; carried: RelicDef | null; effect: string }): void {
+  /** What became of relics this run: the one the altar gave on a win, and those carried in. `shelf` says what the shelf is worth now. */
+  public showEnd(s: RunSummary, relics: { found: RelicDef | null; carried: readonly RelicDef[]; effect: string; shelf: string }): void {
     const { found, carried } = relics;
     this.el('#end-relic').hidden = !found;
     if (found) {
@@ -188,8 +189,10 @@ export class GameMenu {
       this.el('#end-relic-effect').textContent = `${relics.effect}. It waits on your shelf.`;
     }
     const carriedEl = this.el<HTMLParagraphElement>('#end-carried');
-    carriedEl.hidden = !carried;
-    if (carried) carriedEl.textContent = s.result === 'victory' ? `${carried.name} came home with you.` : `${carried.name} is lost.`;
+    carriedEl.hidden = carried.length === 0;
+    const names = carried.map((r) => r.name).join(' and ');
+    carriedEl.textContent = s.result === 'victory' ? `${names} came home with you.` : `${names} ${carried.length > 1 ? 'are' : 'is'} lost.`;
+    this.el('#end-shelf').textContent = relics.shelf;
     const m = Math.floor(s.timeSec / 60);
     const sec = Math.floor(s.timeSec % 60);
     this.el('#end-title').textContent = s.result === 'victory' ? 'Relic Extracted' : 'You Have Fallen';

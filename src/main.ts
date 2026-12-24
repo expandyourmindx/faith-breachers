@@ -43,7 +43,7 @@ import savedWorldParamsRaw from './world/savedWorldParams.json';
 import savedMovementRaw from './player/savedMovement.json';
 import { loadSavedAudio } from './audio/savedConfig';
 import savedGameplayRaw from './game/savedGameplay.json';
-import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, scaleByTime, xpToNext } from './game/gameConfig';
+import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, xpToNext } from './game/gameConfig';
 import { ObjectiveSystem } from './game/objectives';
 import { GasZone } from './game/gasZone';
 import { cloneTimeline } from './game/timeline';
@@ -51,6 +51,7 @@ import { TimelineEditor } from './ui/timelineEditor';
 import { Loadout } from './game/loadout';
 import { PoiCaptureSystem } from './game/poiCaptures';
 import { rollDraft } from './game/upgrades';
+import { Ascension, BOONS, shelfValue } from './game/ascension';
 import { clashWith, isPowerLevel, POWERS, rollPowers } from './game/powers';
 import { PlayerPowers } from './player/powers';
 import { PlayerRelics } from './player/relics';
@@ -457,13 +458,21 @@ const hosts = new HostSystem(scene, gameplay);
 const shards = new XpShards(scene, gameplay);
 const powers = new PlayerPowers(gameplay, loadout, hosts, throneAngels);
 const relicStash = new RelicStash();
+const ascension = new Ascension();
+/** In the Reliquary, close enough to the war table to burn the shelf. */
+let atWarTable = false;
 const relics = new PlayerRelics(gameplay, noRelics(), hosts, throneAngels, scene);
 /** The relic taken off the shelf for this run, at the crossing. Lost on death. */
-let carriedRelic: RelicId | null = null;
+let carriedRelics: RelicId[] = [];
 /** The relic shelf niche the player looks at, or -1. */
 let shelfNiche = -1;
 const lookDirTmp = new THREE.Vector3();
 const cellSpawnTmp = new THREE.Vector3();
+const tablePosTmp = new THREE.Vector3();
+/** Meters from the middle of the war table: half its length, and an arm. */
+const WAR_TABLE_REACH = 4;
+let tablePrompt = '';
+let hqLine = '';
 const cellLookTmp = new THREE.Vector3();
 const feetTmp = new THREE.Vector3();
 const shotTargets: readonly ShotTargets[] = [hosts, throneAngels];
@@ -497,6 +506,8 @@ const CLICK_BUFFER_SEC = 0.12;
 let triggerHeld = false;
 let clickBuffer = 0;
 let pendingDrafts = 0;
+/** Old Soldier: the power this run starts with is still to be chosen. */
+let pendingStartPower = false;
 
 function playerMaxHp(): number {
   return gameplay.playerMaxHp + loadout.bonusMaxHp;
@@ -518,6 +529,8 @@ function applyLoadout(): void {
   controls.bonusDashes = loadout.bonusDashes;
   controls.bonusAirJumps = relics.active.seraphFeather ? gameplay.seraphAirJumps : 0;
   controls.glideFall = relics.active.seraphFeather ? gameplay.seraphGlideFall : 0;
+  loadout.setStarterTier(relics.active.quartermasterTag ? 1 : 0);
+  poiCaptures.firstCrateBetter = relics.active.pilgrimCompass ? 1 : 0;
 }
 
 /** Shows the held gun's model. Also undoes a model picked for editing in Rig Studio. */
@@ -553,7 +566,9 @@ function startRun(): void {
   powers.reset();
   relics.reset();
   // Nothing leaves the shelf until the crossing; until then the relic in hand can be tried out here
-  carriedRelic = null;
+  carriedRelics = [];
+  run.depth = ascension.depth;
+  pendingStartPower = ascension.boons.oldSoldier;
   previewChosenRelic();
   syncShelf();
   playerShield = 0;
@@ -585,7 +600,7 @@ function canBeHurt(): boolean {
 
 // Has its own rhythm (`contactInterval`) and gives no i-frames, or a crowd would shield you from a wheel
 hosts.onContact = (_player, rawDamage) => {
-  if (!canBeHurt()) return;
+  if (!canBeHurt() || relics.graceLeft > 0 || relics.blockTouch(camera.position)) return;
   controls.kickCamera(0.03, 0.02);
   hud.triggerDamageFlash(0.8);
   damagePlayer(rawDamage * loadout.damageTakenMult);
@@ -601,6 +616,7 @@ throneAngels.onPlayerHit = (rawDamage) => {
 
 /** Applies damage as given. Callers handle resistance, i-frames and hit feedback. `pierce` goes past the Grail's shield. */
 function damagePlayer(damage: number, silent = false, pierce = false): void {
+  if (relics.graceLeft > 0) return;
   if (!pierce && playerShield > 0) {
     const absorbed = Math.min(playerShield, damage);
     playerShield -= absorbed;
@@ -609,6 +625,10 @@ function damagePlayer(damage: number, silent = false, pierce = false): void {
   }
   timelineEditor.addLost(damage);
   playerHp = Math.max(0, playerHp - damage);
+  if (playerHp <= 0 && relics.cheatDeath()) {
+    playerHp = 1;
+    hud.triggerPortalFlash(0.6);
+  }
   hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
   if (!silent) {
     audioBus.emit('player:damage', {
@@ -761,7 +781,10 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
 
   if (params.flyMode) return;
   if (e.code === 'KeyE') {
-    if (reliquary.inReliquary) useShelf();
+    if (reliquary.inReliquary) {
+      if (shelfNiche >= 0) useShelf();
+      else if (atWarTable) offerAscension();
+    }
     else if (weaponCard.visible) swapWeapon();
     else if (!objectives.interact(camera.position)) swapWeapon();
   } else if (e.code === 'KeyQ') openEvolutions();
@@ -991,8 +1014,8 @@ function spawnPlayerWithObeliskSightline(): void {
 
 reliquary.onCrossPortal = () => {
   // The relic in hand leaves the shelf now, and only comes back with an extraction
-  carriedRelic = relicStash.takeChosen();
-  for (const id of Object.keys(relics.active) as RelicId[]) relics.active[id] = id === carriedRelic;
+  carriedRelics = relicStash.takeChosen();
+  for (const id of Object.keys(relics.active) as RelicId[]) relics.active[id] = carriedRelics.includes(id);
   applyLoadout();
   syncShelf();
   controls.triggerFovKick(5.5);
@@ -1011,10 +1034,31 @@ function sendWave(count: number): void {
   hosts.spawnWave(count, players, sampler, params);
 }
 
+/** Puts the horde at what the director says right now. */
+function applyDirector(): void {
+  const { now } = director;
+  hosts.damageMult = now.damage;
+  hosts.healthMult = now.health;
+  hosts.quickShare = now.quick;
+  hosts.toughShare = now.tough;
+}
+
+/** Tops the horde up to `fill` of what the clock allows right now. */
+function fillField(fill: number): void {
+  // The clock may have just jumped: these must already be what walks at that minute
+  director.update(0, run.hordeSec, run.phase === 'holdout', true);
+  applyDirector();
+  sendWave(Math.round(director.now.alive * fill) - hosts.alive);
+  controls.addShake(0.8);
+}
+
 run.on('phase:change', ({ to }) => {
-  if (to !== 'holdout') return;
-  gasZone.closeOnAltar(objectives.altar.position.x, objectives.altar.position.z);
-  sendWave(Math.round(scaleByTime(gameplay, run.timeSec, gameplay.holdoutWaveMin, gameplay.holdoutWaveMax)));
+  if (to === 'holdout') {
+    gasZone.closeOnAltar(objectives.altar.position.x, objectives.altar.position.z);
+    fillField(gameplay.altarWaveFill);
+  } else if (to === 'extract') {
+    fillField(gameplay.relicWaveFill);
+  }
 });
 run.on('breach:spawn', ({ x, z }) => gasZone.closeOnExit(x, z));
 run.on('player:levelup', () => {
@@ -1038,7 +1082,7 @@ hosts.onKilled = (x, y, z, type) => {
   audioBus.emit('enemy:kill', { position: { x, y: y + 1, z } });
   enemyKilled(x, z, gameplay[HOST_TYPES[hostTypeIndex(type)].xp]);
 };
-shards.radiusOf = () => loadout.pickupRadius;
+shards.radiusOf = () => loadout.pickupRadius * (relics.active.tallowCandle ? gameplay.candlePickup : 1);
 shards.onCollect = (_player, value, streak) => {
   // A run of pickups climbs one semitone at a time, up to an octave
   if (loadout.powers.harvest) loadout.loadShard();
@@ -1305,6 +1349,11 @@ const devPanel = new DevPanel(gameplay, {
     relicStash.add(id);
     syncShelf();
   },
+  onResetAscension: () => {
+    ascension.reset();
+    run.depth = 0;
+    syncShelf();
+  },
   onEmptyShelf: () => {
     for (const id of Object.keys(relicStash.counts) as RelicId[]) relicStash.counts[id] = 0;
     relicStash.save();
@@ -1341,7 +1390,7 @@ function devSkipToHoldout(): void {
   camera.position.set(position.x + outward.x * 5, position.y + controls.stats.eyeHeight, position.z + outward.y * 5);
   controls.lookAt(position.x, position.y + 3, position.z);
   shadowDirty = true;
-  run.transition('holdout');
+  run.lightAltar(gameplay);
 }
 
 const menu = new GameMenu(settings, {
@@ -1370,21 +1419,25 @@ function evolveState(): 'ready' | 'noPower' | 'none' {
 
 /** Freezes the game and offers the next pending upgrade. */
 function openDraft(): void {
-  pendingDrafts--;
+  const starting = pendingStartPower;
+  if (starting) pendingStartPower = false;
+  else pendingDrafts--;
   const level = run.level - pendingDrafts;
-  const offer = isPowerLevel(gameplay, level) ? rollPowers(loadout.powers) : [];
+  const choices = ascension.boons.openEyes ? 4 : 3;
+  const offer = starting || isPowerLevel(gameplay, level) ? rollPowers(loadout.powers, choices) : [];
   if (offer.length > 0) {
     const cards = offer.map((p): DraftCard => {
       const clash = clashWith(p, loadout.powers);
       return { name: p.name, kind: 'power', effect: p.effect, note: p.move, warning: clash ? `Works against ${clash}` : undefined };
     });
-    showDraft(`Level ${level}: choose a power`, cards, (i) => {
+    showDraft(starting ? 'Old Soldier: choose a power' : `Level ${level}: choose a power`, cards, (i) => {
       audioBus.emit('power:gain', { id: offer[i].id });
       loadout.addPower(offer[i].id);
     });
     return;
   }
-  const options = rollDraft(gameplay, loadout.stacks);
+  if (starting) return;
+  const options = rollDraft(gameplay, loadout.stacks, Math.random, choices);
   if (options.length === 0) return;
   const cards = options.map((u): DraftCard => ({
     name: u.name, kind: u.kind, effect: u.describe(gameplay), note: `${loadout.stacks[u.id]} of ${gameplay[u.maxKey]} taken`,
@@ -1411,7 +1464,7 @@ function openEvolutions(): void {
   }, true);
 }
 
-function showDraft(title: string, cards: DraftCard[], onPick: (index: number) => void, canLeave = false): void {
+function showDraft(title: string, cards: DraftCard[], onPick: (index: number) => void, canLeave = false, backText?: string): void {
   const resume = (): void => {
     if (pendingDrafts > 0) openDraft();
     if (draft.open) return;
@@ -1421,7 +1474,7 @@ function showDraft(title: string, cards: DraftCard[], onPick: (index: number) =>
   draft.show(title, cards, (i) => {
     onPick(i);
     resume();
-  }, canLeave ? resume : undefined);
+  }, canLeave ? resume : undefined, backText);
   triggerHeld = false;
   controls.setEnabled(false);
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1489,12 +1542,17 @@ function returnToMenu(): void {
 
 function syncShelf(): void {
   reliquary.shelf.sync(relicStash.counts, relicStash.chosen, relicStash.fresh);
+  const value = shelfValue(gameplay, relicStash.counts);
+  const cost = ascension.cost(gameplay);
+  const worth = `Shelf ${value} / ${cost}`;
+  hqLine = `${ascension.depth > 0 ? `Layer ${ascension.depth + 1} · ` : ''}${worth}${value >= cost ? ' · burn it at the war table' : ''}`;
+  tablePrompt = value >= cost ? 'Burn your whole shelf and break deeper' : `Burn the shelf · needs ${cost}, worth ${value}`;
 }
 syncShelf();
 
 /** In the Reliquary, the relic the player holds is already in effect, so it can be tried out before the run. */
 function previewChosenRelic(): void {
-  for (const id of Object.keys(relics.active) as RelicId[]) relics.active[id] = id === relicStash.chosen;
+  for (const id of Object.keys(relics.active) as RelicId[]) relics.active[id] = relicStash.chosen.includes(id);
   applyLoadout();
 }
 
@@ -1511,30 +1569,48 @@ function useShelf(): void {
   if (shelfNiche < 0) return;
   const def = reliquary.shelf.relicAt(shelfNiche);
   if (relicStash.counts[def.id] <= 0) return;
-  const taking = relicStash.chosen !== def.id;
-  relicStash.choose(taking ? def.id : null);
+  const taking = relicStash.toggle(def.id, ascension.relicSlots);
   previewChosenRelic();
   syncShelf();
   if (taking) audioBus.emit('power:gain', { id: def.id });
 }
 
+/** `[E]` at the war table: burn every relic, choose what stays, and wake one layer deeper. */
+function offerAscension(): void {
+  if (shelfValue(gameplay, relicStash.counts) < ascension.cost(gameplay)) return;
+  const boons = BOONS.filter((b) => !ascension.boons[b.id]);
+  const cards: DraftCard[] = boons.length > 0
+    ? boons.map((b) => ({ name: b.name, kind: 'power', effect: b.effect, note: b.note }))
+    : [{ name: 'Break deeper', kind: 'power', effect: 'Nothing new to take along. Only what lies below', note: '' }];
+  showDraft('Burn every relic. What stays with you?', cards, (i) => {
+    relicStash.burn();
+    ascension.go(boons[i]?.id ?? null);
+    startRun();
+    controls.addShake(1);
+    controls.triggerFovKick(5.5);
+    hud.triggerPortalFlash(1);
+    audioBus.emit('altar:lightning', {});
+  }, true, 'Keep my relics');
+}
+
 run.on('run:end', (summary) => {
-  // Extracting brings the carried relic home along with the altar's. Dying loses both
-  const carried = carriedRelic ? relicDef(carriedRelic) : null;
+  // Extracting brings the carried relics home along with the altar's. Dying loses them all
+  const carried = carriedRelics.map(relicDef);
   let found: RelicDef | null = null;
   if (summary.result === 'victory') {
-    found = rollRelic(gameplay);
+    found = rollRelic(gameplay, run.relicTier, run.depth);
     if (found) relicStash.add(found.id, 1, true);
-    if (carried) relicStash.add(carried.id);
+    for (const r of carried) relicStash.add(r.id);
   }
-  carriedRelic = null;
+  carriedRelics = [];
   syncShelf();
   pendingDrafts = 0;
+  pendingStartPower = false;
   triggerHeld = false;
   closeDevPanels();
   controls.setEnabled(false);
   document.body.classList.add('in-menu');
-  menu.showEnd(summary, { found, carried, effect: found?.effect(gameplay) ?? '' });
+  menu.showEnd(summary, { found, carried, effect: found?.effect(gameplay) ?? '', shelf: `Your shelf is worth ${shelfValue(gameplay, relicStash.counts)} of the ${ascension.cost(gameplay)} it takes to break deeper.` });
   if (document.pointerLockElement) document.exitPointerLock();
 });
 
@@ -1760,10 +1836,12 @@ const playerHudFrame: PlayerHudFrame = {
   shield: 0,
   maxHp: playerMaxHp(),
   xpToNext: 0,
+  feeding: false,
   poiName: null,
   poiProgress: 0,
   poiInRing: false,
   prompt: null,
+  hqLine: '',
   targetDistance: 0,
   inZone: false,
 };
@@ -1778,7 +1856,7 @@ function updateGas(dt: number): void {
     gasZone.update(0, 0, 0);
     return;
   }
-  const damage = gasZone.update(dt, camera.position.x, camera.position.z);
+  const damage = relics.filterGas(gasZone.update(dt, camera.position.x, camera.position.z), gasZone.exposureSec);
   // The gas ignores armor, the Grail's shield included
   if (damage > 0 && !godMode && !params.flyMode) damagePlayer(damage, true, true);
 }
@@ -1834,11 +1912,12 @@ function animate(now: number): void {
     }
   }
   reliquary.update(dt, elapsed, camera.position);
-  run.tick(dt);
+  run.tick(dt, gameplay);
   objectives.update(dt, elapsed, camera.position);
   poiCaptures.update(dt, elapsed, camera.position);
   updateWeapon(dt);
-  if (pendingDrafts > 0 && isPlaying() && !devPanel.open && !rigStudio.active) openDraft();
+  // The start power waits until the crossing's flash is over
+  if ((pendingDrafts > 0 || (pendingStartPower && run.timeSec > 1)) && isPlaying() && !devPanel.open && !rigStudio.active) openDraft();
   if (reliquary.inReliquary) {
     mistFadeAlpha = 0.0;
   } else if (mistFadeAlpha < 1.0) {
@@ -1942,16 +2021,13 @@ function animate(now: number): void {
   hud.updateDamageFlash(frameDt);
   if (!reliquary.inReliquary && run.isLive) {
     const awake = hordeAwake();
-    director.update(dt, run.timeSec, run.phase === 'holdout', awake, poiCaptures.inRing);
+    director.update(dt, run.hordeSec, run.phase === 'holdout', awake, poiCaptures.inRing);
     const { now, spawnRate } = director;
     updateFacing();
     powers.update(dt, camera.position, throneAngels.playerFacing, movementState.isDashing);
     relics.update(dt, feetTmp.copy(camera.position).setY(camera.position.y - controls.stats.eyeHeight), camera.position, sampler, params);
     if (playerShield > 0) playerShield = Math.max(0, playerShield - gameplay.grailDecay * dt);
-    hosts.damageMult = now.damage;
-    hosts.healthMult = now.health;
-    hosts.quickShare = now.quick;
-    hosts.toughShare = now.tough;
+    applyDirector();
     hosts.stream(dt, spawnRate, director.maxActive, players, sampler, params);
     hosts.update(dt, players, sampler, params, chunkManager.collisions);
     shards.update(dt, players);
@@ -2036,7 +2112,9 @@ function animate(now: number): void {
   playerHudFrame.hp = playerHp;
   playerHudFrame.shield = playerShield;
   playerHudFrame.maxHp = playerMaxHp();
-  playerHudFrame.xpToNext = run.level >= gameplay.maxLevel ? 0 : xpToNext(gameplay, run.level);
+  playerHudFrame.hqLine = hqLine;
+  playerHudFrame.xpToNext = run.nextCost(gameplay);
+  playerHudFrame.feeding = run.feeding(gameplay);
   const nearCrate = poiCaptures.nearCrate;
   weaponCard.update(
     isPlaying() ? nearCrate?.drop ?? null : null, nearCrate?.crate.weaponPos ?? null, camera, loadout, gameplay, evolveState()
@@ -2044,11 +2122,14 @@ function animate(now: number): void {
   if (reliquary.inReliquary && isPlaying()) {
     camera.getWorldDirection(lookDirTmp);
     shelfNiche = reliquary.shelf.pick(camera.position, lookDirTmp);
+    reliquary.warTable.group.getWorldPosition(tablePosTmp);
+    atWarTable = Math.hypot(tablePosTmp.x - camera.position.x, tablePosTmp.z - camera.position.z) < WAR_TABLE_REACH;
   } else {
     shelfNiche = -1;
+    atWarTable = false;
   }
   if (reliquary.inReliquary) {
-    playerHudFrame.prompt = shelfNiche >= 0 ? reliquary.shelf.prompt(shelfNiche, relicStash.counts, relicStash.chosen) : null;
+    playerHudFrame.prompt = shelfNiche >= 0 ? reliquary.shelf.prompt(shelfNiche, relicStash.counts, relicStash.chosen, ascension.relicSlots) : atWarTable ? tablePrompt : null;
   } else {
     playerHudFrame.prompt = weaponCard.visible ? null : objectives.prompt ?? (nearCrate ? 'Swap weapon' : null);
   }
@@ -2061,7 +2142,17 @@ function animate(now: number): void {
   if (isDevMode()) timelineEditor.update(frameDt);
   playerHud.updateGas(gasZone, gameplay.gasWarnDistance, run.isLive && run.phase !== 'reliquary');
   playerHud.updateWeapon(loadout);
-  playerHud.updateRelics(relics, run.isLive);
+  let crateMeters = -1;
+  let crateDir = 0;
+  const crate = relics.active.pilgrimCompass && run.isLive && !reliquary.inReliquary ? poiCaptures.nearestClosed(camera.position)?.crate.position : null;
+  if (crate) {
+    const { x: fx, z: fz } = throneAngels.playerFacing;
+    const cx = crate.x - camera.position.x;
+    const cz = crate.z - camera.position.z;
+    crateMeters = Math.hypot(cx, cz);
+    crateDir = (Math.round(Math.atan2(cz * fx - cx * fz, cx * fx + cz * fz) / (Math.PI / 4)) + 8) % 8;
+  }
+  playerHud.updateRelics(relics, run.isLive, crateMeters, crateDir);
 
   if (rigStudio.drawsFrame) {
     rigStudio.render(renderer);

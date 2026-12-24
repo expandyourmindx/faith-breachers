@@ -41,19 +41,25 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
 
   // Obelisk altar & holdout
   altarInteractRadius: 5,
-  // Kills made inside the ring fill the bar, scaled from the start of the run to `rampMinutes`. It never drains.
-  captureKillsMin: 60,
-  captureKillsMax: 300,
+  // Kills made inside the ring fill the bar. The same at any time, so lighting it early is not cheaper. It never drains.
+  captureKills: 150,
+  // Lighting it wakes Heaven: the horde's clock jumps to this minute if it is not there yet, then runs faster until the
+  // run ends. It has to start here: kills only count inside the ring, so the player cannot outrun what comes
+  altarClockMinute: 8,
+  altarClockRate: 3,
+  altarWaveFill: 0.6, // of the most walkers that minute allows, sent at once
   captureIdleSec: 180, // seconds to fill it by standing there without a kill
   captureRing: 35,
   // Relic
   relicPickupDelay: 1.25, // seconds the relic stays untouchable after the lightning strike
   relicPickupRadius: 3.2, // walk-over pickup
   relicInteractRadius: 6, // [E] pickup
+  relicWaveFill: 1, // of the most walkers that minute allows: the field fills at once, however empty a rusher left it
   // Exit breach
   exitBreachMinDist: 120,
   exitBreachMaxDist: 200,
   exitBreachRadius: 4.5, // channel zone
+  exitOpenSec: 60, // sealed for this long after the relic is taken
   exitBreachClearance: 6, // required prop-free radius around the breach
   extractionChannelDuration: 3.0,
   extractionDecayMultiplier: 2.0,
@@ -163,6 +169,33 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   relicWeightRare: 28,
   relicWeightEpic: 13,
   relicWeightLegendary: 4,
+  // Burning the shelf: what each relic on it is worth, and what the next layer takes
+  relicValueCommon: 1,
+  relicValueRare: 3,
+  relicValueEpic: 6,
+  relicValueLegendary: 15,
+  ascendCost: 40,
+  ascendCostStep: 20, // more for each layer already broken
+  // Per layer broken
+  depthClockRate: 0.15, // the horde's clock runs this much faster, all run long
+  depthRarity: 0.5, // Common relics are this much less likely
+  // The dare: once the exit is open, XP past the max level feeds the relic for as long as the player stays.
+  // What it takes to make it at least Rare, then Epic, then Legendary
+  relicFeedRare: 150,
+  relicFeedEpic: 300,
+  relicFeedLegendary: 600,
+  // Pocket Testament
+  testamentCooldown: 60, // seconds
+  testamentRadius: 5, // meters: Hosts in here are thrown back
+  testamentPush: 14,
+  testamentDown: 1.2, // seconds on the ground
+  // Tallow Candle
+  candlePickup: 1.6, // times the pickup range
+  // Gas Mask Filter
+  filterSec: 10, // of each stay in the gas
+  filterMult: 0.25, // times the damage
+  // Trench Rosary
+  rosaryGrace: 3, // seconds in which nothing hurts, after it saves you
   // Seraph's Feather
   seraphAirJumps: 1, // on top of the usual double jump
   seraphGlideFall: 3, // m/s: the fastest you fall while holding Space
@@ -213,8 +246,6 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   pushDuration: 25,
   enemyLeashDistance: 130, // hunters left further behind than this rejoin near the player
   // Holdout: constant push, multiplied on top of the timeline
-  holdoutWaveMin: 15,
-  holdoutWaveMax: 50,
   holdoutSpawnMult: 1.4,
   holdoutCapMult: 1.25,
 
@@ -244,8 +275,9 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   gasGrace: 180, // seconds before it starts to move
   gasCloseDuration: 300, // seconds to close in on the Obelisk
   gasHoldRadius: 240,
-  gasExitDuration: 45, // seconds to close in on the exit once the relic is taken
+  gasExitDuration: 60, // seconds to close in on the exit once the relic is taken. Longer than `exitOpenSec` can leave the exit in the gas
   gasExitRadius: 25,
+  gasSqueezeSec: 75, // once the exit is open, seconds until the gas has swallowed that circle too
   gasDamageMin: 4, // HP per second on entering
   gasDamageMax: 10,
   gasDamageRamp: 6, // seconds inside to reach the maximum
@@ -431,13 +463,13 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['enemyLeashDistance', 'Leash distance', 85, 400, 5],
   ]),
   ...folder('Obelisk Holdout', [
-    ['captureKillsMin', 'Kills, start', 1, 200, 1],
-    ['captureKillsMax', 'Kills, late', 1, 800, 5],
+    ['captureKills', 'Kills', 1, 800, 5],
     ['captureIdleSec', 'No kills (s)', 5, 600, 5],
     ['captureRing', 'Ring radius', 4, 50, 0.5],
     ['altarInteractRadius', 'Altar [E] radius', 2.5, 12, 0.25],
-    ['holdoutWaveMin', 'Opening wave, start', 0, 200, 1],
-    ['holdoutWaveMax', 'Opening wave, late', 0, 200, 1],
+    ['altarClockMinute', 'Clock jumps to minute', 0, 15, 0.5],
+    ['altarClockRate', 'Clock speed after ×', 1, 10, 0.25],
+    ['altarWaveFill', 'Field filled when lit', 0, 1, 0.05],
     ['holdoutSpawnMult', 'Spawn rate ×', 0, 5, 0.05],
     ['holdoutCapMult', 'Max alive ×', 0.5, 4, 0.05],
   ]),
@@ -464,12 +496,28 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['relicPickupDelay', 'Pickup delay (s)', 0, 5, 0.05],
     ['relicPickupRadius', 'Walk-over radius', 2.5, 10, 0.1],
     ['relicInteractRadius', '[E] radius', 2.5, 14, 0.1],
+    ['relicWaveFill', 'Field filled when taken', 0, 1, 0.05],
   ]),
   ...folder('Relics', [
     ['relicWeightCommon', 'Drop weight: Common', 0, 100, 1],
     ['relicWeightRare', 'Drop weight: Rare', 0, 100, 1],
     ['relicWeightEpic', 'Drop weight: Epic', 0, 100, 1],
     ['relicWeightLegendary', 'Drop weight: Legendary', 0, 100, 1],
+    ['relicValueCommon', 'Shelf value: Common', 0, 50, 1],
+    ['relicValueRare', 'Shelf value: Rare', 0, 50, 1],
+    ['relicValueEpic', 'Shelf value: Epic', 0, 50, 1],
+    ['relicValueLegendary', 'Shelf value: Legendary', 0, 100, 1],
+    ['relicFeedRare', 'XP to make it Rare', 0, 3000, 25],
+    ['relicFeedEpic', 'XP to make it Epic', 0, 3000, 25],
+    ['relicFeedLegendary', 'XP to make it Legendary', 0, 5000, 25],
+    ['testamentCooldown', 'Testament: cooldown (s)', 1, 180, 1],
+    ['testamentRadius', 'Testament: radius', 0, 20, 0.5],
+    ['testamentPush', 'Testament: push', 0, 50, 1],
+    ['testamentDown', 'Testament: down (s)', 0.1, 8, 0.1],
+    ['candlePickup', 'Candle: pickup range ×', 1, 5, 0.1],
+    ['filterSec', 'Filter: lasts (s)', 0, 60, 1],
+    ['filterMult', 'Filter: gas damage ×', 0, 1, 0.05],
+    ['rosaryGrace', 'Rosary: safe for (s)', 0, 10, 0.25],
     ['seraphAirJumps', 'Feather: air jumps', 0, 5, 1],
     ['seraphGlideFall', 'Feather: glide fall m/s', 0.5, 15, 0.25],
     ['seraphSlamMult', 'Feather: slam height ×', 1, 5, 0.1],
@@ -500,7 +548,14 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['ophanimDamage', 'Ophanim: damage', 0, 500, 5],
     ['ophanimTick', 'Ophanim: s between hits', 0.03, 1, 0.01],
   ]),
+  ...folder('Ascension', [
+    ['ascendCost', 'Shelf value to burn', 1, 300, 5],
+    ['ascendCostStep', '+ per layer', 0, 200, 5],
+    ['depthClockRate', 'Clock faster per layer', 0, 1, 0.05],
+    ['depthRarity', 'Fewer Commons per layer', 0, 5, 0.1],
+  ]),
   ...folder('Exit Breach', [
+    ['exitOpenSec', 'Opens after (s)', 0, 180, 5],
     ['exitBreachMinDist', 'Min distance', 40, 400, 5],
     ['exitBreachMaxDist', 'Max distance', 40, 400, 5],
     ['exitBreachRadius', 'Channel radius', 2, 12, 0.25],
@@ -516,6 +571,7 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['gasHoldRadius', 'Obelisk radius', 210, 420, 5],
     ['gasExitDuration', 'Exit closing (s)', 5, 240, 1],
     ['gasExitRadius', 'Exit radius', 6, 100, 1],
+    ['gasSqueezeSec', 'Exit swallowed (s)', 5, 300, 5],
     ['gasDamageMin', 'Damage/s, start', 0, 50, 0.5],
     ['gasDamageMax', 'Damage/s, late', 0, 50, 0.5],
     ['gasDamageRamp', 'Damage ramp (s)', 0.1, 30, 0.1],

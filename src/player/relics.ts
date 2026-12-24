@@ -16,8 +16,8 @@ const HALO_SPIN = 18;
 type HaloState = 'held' | 'out' | 'back';
 
 /**
- * What the relics a player carries do in a run. One per player. Seraph's Feather and the Bloodied Grail
- * change movement and healing, so `main.ts` applies those.
+ * What the relics a player carries do in a run. One per player. Those that only change movement, healing, guns,
+ * crates or pickup range are applied by `main.ts`.
  */
 export class PlayerRelics {
   /** Relics in effect this run: the carried one, or any mix from the dev panel. Edited directly. */
@@ -30,6 +30,14 @@ export class PlayerRelics {
   public ophanimLeft = 0;
   /** Last Trumpet: 0-1, ready at 1. */
   public trumpetCharge = 1;
+  /** Pocket Testament: seconds until it stops a touch again. */
+  public testamentWait = 0;
+  /** Gas Mask Filter: seconds it still lasts in the gas. */
+  public filterLeft = 0;
+  /** Trench Rosary: spent for this run. */
+  public rosaryUsed = false;
+  /** Nothing hurts while this runs: the Rosary has just saved the player. */
+  public graceLeft = 0;
   /** The Severed Halo's model. Always in the scene, so its shader is warmed up with the rest. */
   public readonly haloMesh: THREE.Mesh;
 
@@ -68,6 +76,10 @@ export class PlayerRelics {
     this.angle = 0;
     this.tickWait = 0;
     this.trumpetCharge = 1;
+    this.testamentWait = 0;
+    this.filterLeft = this.cfg.filterSec;
+    this.rosaryUsed = false;
+    this.graceLeft = 0;
     this.halo = 'held';
     this.haloWait = 0;
     this.haloMesh.visible = false;
@@ -107,6 +119,34 @@ export class PlayerRelics {
     return used;
   }
 
+  /** Pocket Testament: a Host touches the player at `at`. True if that does nothing. */
+  public blockTouch(at: THREE.Vector3): boolean {
+    if (!this.active.pocketTestament || this.testamentWait > 0) return false;
+    const { cfg } = this;
+    this.testamentWait = cfg.testamentCooldown;
+    this.hosts.knockDown(at.x, at.z, cfg.testamentRadius, cfg.testamentPush, cfg.testamentDown);
+    audioBus.emit('enemy:knockdown', { position: at });
+    this.onImpact?.(0.4);
+    return true;
+  }
+
+  /** Gas Mask Filter: what the gas does this frame, `exposure` seconds in. Call every frame, in the gas or not. */
+  public filterGas(damage: number, exposure: number): number {
+    if (!this.active.gasMaskFilter) return damage;
+    this.filterLeft = Math.max(0, this.cfg.filterSec - exposure);
+    return this.filterLeft > 0 ? damage * this.cfg.filterMult : damage;
+  }
+
+  /** Trench Rosary: a blow would kill. True if the player lives on, once per run. */
+  public cheatDeath(): boolean {
+    if (!this.active.trenchRosary || this.rosaryUsed) return false;
+    this.rosaryUsed = true;
+    this.graceLeft = this.cfg.rosaryGrace;
+    audioBus.emit('power:gain', { id: 'trenchRosary' });
+    this.onImpact?.(1);
+    return true;
+  }
+
   /** A wheel died. */
   public wheelKilled(): void {
     if (this.active.lastTrumpet) this.trumpetCharge = Math.min(1, this.trumpetCharge + this.cfg.trumpetPerWheel);
@@ -114,6 +154,8 @@ export class PlayerRelics {
 
   /** `feet` is where the player stands, `eye` the camera. Call before the wheels move, so the rings follow this frame. */
   public update(dt: number, feet: THREE.Vector3, eye: THREE.Vector3, sampler: WorldSampler, params: WorldParams): void {
+    this.testamentWait = Math.max(0, this.testamentWait - dt);
+    this.graceLeft = Math.max(0, this.graceLeft - dt);
     if (this.active.ophanim) this.updateOphanim(dt, feet, sampler, params);
     else if (this.ophanimLeft > 0) {
       // Taken away mid-run in Dev Mode

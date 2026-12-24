@@ -36,11 +36,11 @@ export function isPowerLevel(cfg: GameplayConfig, level: number): boolean {
   return level === cfg.powerLevel1 || level === cfg.powerLevel2 || level === cfg.powerLevel3;
 }
 
-/** Three different powers the player does not have yet, or fewer if that is all there is. */
-export function rollPowers(owned: OwnedPowers, rng: () => number = Math.random): PowerDef[] {
+/** `count` different powers the player does not have yet, or fewer if that is all there is. */
+export function rollPowers(owned: OwnedPowers, count = 3, rng: () => number = Math.random): PowerDef[] {
   const pool = POWERS.filter((p) => !owned[p.id]);
   const picks: PowerDef[] = [];
-  while (picks.length < 3 && pool.length > 0) picks.push(...pool.splice(Math.floor(rng() * pool.length), 1));
+  while (picks.length < count && pool.length > 0) picks.push(...pool.splice(Math.floor(rng() * pool.length), 1));
   return picks;
 }
 

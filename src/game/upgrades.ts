@@ -34,10 +34,10 @@ export function emptyStacks(): UpgradeStacks {
 }
 
 /**
- * Three different upgrades that still have picks left. Always one offence and one survival
+ * `count` different upgrades that still have picks left. Always one offence and one survival
  * option while both exist, so bad luck can't force a lopsided build.
  */
-export function rollDraft(cfg: GameplayConfig, stacks: UpgradeStacks, rng: () => number = Math.random): UpgradeDef[] {
+export function rollDraft(cfg: GameplayConfig, stacks: UpgradeStacks, rng: () => number = Math.random, count = 3): UpgradeDef[] {
   const pool = UPGRADES.filter((u) => stacks[u.id] < cfg[u.maxKey]);
   const take = (from: UpgradeDef[]): UpgradeDef | undefined => {
     const u = from[Math.floor(rng() * from.length)];
@@ -48,6 +48,6 @@ export function rollDraft(cfg: GameplayConfig, stacks: UpgradeStacks, rng: () =>
     take(pool.filter((u) => u.kind === 'offense')),
     take(pool.filter((u) => u.kind === 'survival')),
   ];
-  while (picks.filter(Boolean).length < 3 && pool.length > 0) picks.push(take(pool));
+  while (picks.filter(Boolean).length < count && pool.length > 0) picks.push(take(pool));
   return picks.filter((u): u is UpgradeDef => u !== undefined);
 }

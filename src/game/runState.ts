@@ -31,10 +31,14 @@ export interface RunEventMap {
   'player:kill': { kills: number };
   /** Fired once per level gained. The upgrade draft opens from this. */
   'player:levelup': { level: number };
+  /** Fired when XP past the max level raises the lowest rarity of the altar's relic. `tier` indexes `RELIC_RARITIES`. */
+  'relic:fed': { tier: number };
   /** Fired when a POI is captured and its crate opens. */
   'poi:captured': { name: string };
-  /** Fired once the exit breach has a location. */
+  /** Fired once the exit breach has a location. It is still sealed then. */
   'breach:spawn': { x: number; y: number; z: number };
+  /** Fired when the exit breach unseals. */
+  'breach:open': { x: number; y: number; z: number };
   /** Fired after the transition into `victory` or `dead`. */
   'run:end': RunSummary;
 }
@@ -54,14 +58,23 @@ const NEXT_PHASES: Record<RunPhase, readonly RunPhase[]> = {
 
 export class RunState {
   public phase: RunPhase = 'menu';
+  /** Real seconds since the crossing. */
   public timeSec = 0;
+  /** The horde's clock: everything that gets harder with time reads this. Runs ahead once the altar is lit. */
+  public hordeSec = 0;
   public kills = 0;
   /** XP is spent on each level-up; how much a level costs comes from `xpToNext()` in gameConfig. */
   public level = 1;
   public xp = 0;
+  /** Lowest rarity the altar's relic can have, raised by staying after the exit opens. Indexes `RELIC_RARITIES`. */
+  public relicTier = 0;
+  /** Layers of Heaven already broken (`Ascension`). Set before the run starts. */
+  public depth = 0;
   /** 0..1, owned by ObjectiveSystem. */
   public captureProgress = 0;
   public extractProgress = 0;
+  /** Seconds until the exit unseals. Only counts during `extract`. */
+  public exitOpensIn = 0;
 
   private listeners = new Map<keyof RunEventMap, Set<(payload: never) => void>>();
 
@@ -91,11 +104,14 @@ export class RunState {
     this.phase = to;
     if (to === 'reliquary') {
       this.timeSec = 0;
+      this.hordeSec = 0;
       this.kills = 0;
       this.level = 1;
       this.xp = 0;
+      this.relicTier = 0;
       this.captureProgress = 0;
       this.extractProgress = 0;
+      this.exitOpensIn = 0;
     }
     this.emit('phase:change', { from, to });
     if (to === 'victory' || to === 'dead') {
@@ -114,21 +130,57 @@ export class RunState {
     this.emit('player:kill', { kills: this.kills });
   }
 
-  /** Adds XP and pays for as many levels as it covers, stopping at the configured maximum. */
+  /** The exit stands open and the player is still here at the max level: XP feeds the relic. */
+  public feeding(cfg: GameplayConfig): boolean {
+    return this.phase === 'extract' && this.exitOpensIn <= 0 && this.level >= cfg.maxLevel;
+  }
+
+  /** XP the next level costs, or the relic's next rarity while `feeding`. 0 when there is nothing to buy. */
+  public nextCost(cfg: GameplayConfig): number {
+    if (this.level < cfg.maxLevel) return xpToNext(cfg, this.level);
+    if (!this.feeding(cfg) || this.relicTier >= 3) return 0;
+    return Math.max(1, this.relicTier === 0 ? cfg.relicFeedRare : this.relicTier === 1 ? cfg.relicFeedEpic : cfg.relicFeedLegendary);
+  }
+
+  /** Adds XP and pays for as many levels as it covers. Past the max level it feeds the relic, or is lost. */
   public addXp(amount: number, cfg: GameplayConfig): void {
-    if (this.level >= cfg.maxLevel) return;
     this.xp += amount;
-    while (this.level < cfg.maxLevel && this.xp >= xpToNext(cfg, this.level)) {
-      this.xp -= xpToNext(cfg, this.level);
-      this.level++;
-      this.emit('player:levelup', { level: this.level });
+    for (let cost = this.nextCost(cfg); cost > 0 && this.xp >= cost; cost = this.nextCost(cfg)) {
+      this.xp -= cost;
+      if (this.level < cfg.maxLevel) {
+        this.level++;
+        this.emit('player:levelup', { level: this.level });
+      } else {
+        this.relicTier++;
+        this.emit('relic:fed', { tier: this.relicTier });
+      }
     }
-    if (this.level >= cfg.maxLevel) this.xp = 0;
+    if (this.nextCost(cfg) === 0) this.xp = 0;
+  }
+
+  /** From lighting the altar to the end of the run: the horde's clock races. */
+  public get heavenAwake(): boolean {
+    return this.phase === 'holdout' || this.phase === 'relic_dropped' || this.phase === 'extract';
+  }
+
+  /** Lighting the altar wakes Heaven: the horde's clock jumps ahead, and races from here on. */
+  public lightAltar(cfg: GameplayConfig): boolean {
+    if (this.phase === 'explore') this.hordeSec = Math.max(this.hordeSec, cfg.altarClockMinute * 60);
+    return this.transition('holdout');
+  }
+
+  /** Taking the relic starts to unseal the exit. */
+  public takeRelic(cfg: GameplayConfig): boolean {
+    if (this.phase === 'relic_dropped') this.exitOpensIn = cfg.exitOpenSec;
+    return this.transition('extract');
   }
 
   /** The run clock starts when the player leaves the reliquary. */
-  public tick(dt: number): void {
-    if (this.isLive && this.phase !== 'reliquary') this.timeSec += dt;
+  public tick(dt: number, cfg: GameplayConfig): void {
+    if (!this.isLive || this.phase === 'reliquary') return;
+    this.timeSec += dt;
+    this.hordeSec += dt * (this.heavenAwake ? cfg.altarClockRate : 1) * (1 + cfg.depthClockRate * this.depth);
+    if (this.phase === 'extract') this.exitOpensIn = Math.max(0, this.exitOpensIn - dt);
   }
 }
 

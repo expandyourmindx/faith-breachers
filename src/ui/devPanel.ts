@@ -31,6 +31,7 @@ export interface DevPanelCallbacks {
   /** Puts one more of a relic on the shelf. */
   onGiveRelic: (id: RelicId) => void;
   onEmptyShelf: () => void;
+  onResetAscension: () => void;
   /** Any tuning value changed. */
   onChange: () => void;
   getGodMode: () => boolean;
@@ -89,6 +90,7 @@ export class DevPanel {
     const shelfFolder = this.gui.addFolder('Fill the Shelf');
     for (const r of built) shelfFolder.add({ fn: () => cb.onGiveRelic(r.id) }, 'fn').name(`+1 ${r.name}`);
     shelfFolder.add({ fn: cb.onEmptyShelf }, 'fn').name('Empty the shelf');
+    shelfFolder.add({ fn: cb.onResetAscension }, 'fn').name('Back to the first layer');
     this.cheats = { godMode: cb.getGodMode() };
     tests.add(this.cheats, 'godMode').name('God mode').onChange((on: boolean) => cb.setGodMode(on));
 

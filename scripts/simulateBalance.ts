@@ -1,5 +1,5 @@
 /**
- * Headless balance check: `npm run sim`.
+ * Headless balance check: `npm run sim`. `-- builds`, `relic`, `stay` or `layers` prints only that table, so they can run at once.
  *
  * Plays whole runs with the real loadout, upgrade, XP and wave code. Only the player is a model:
  * a fixed accuracy, no powers, and Hosts that get to touch it once it cannot keep up. Use it to compare
@@ -19,14 +19,18 @@ const cfg: GameplayConfig = { ...DEFAULT_GAMEPLAY_CONFIG, ...savedGameplay };
 
 const ACCURACY = 0.7;
 const ENGAGE_DIST = 35; // meters at which the player starts shooting them
-const KITE_SEC = 20; // how long the player keeps one from touching once it is in range
+const KITE_SEC = 20; // how long the player keeps one from touching once it is in range. A real player outruns walkers for far longer in the open
 const TOUCH_SHARE = 0.002; // share of the time those past that get to touch
 const SHARD_SHARE = 0.65; // of the shards get collected, plus a bit for each pickup range upgrade
 const SHARD_SHARE_UP = 0.07;
 const SHARD_DELAY = 5;
 const POI_TIMES = [60, 165, 270];
 const HOLDOUT_START = 540;
-const EXTRACT_SEC = 40;
+const EXIT_WALK_SEC = 5; // from wherever the player waited to the exit, once it opens
+const RUSH_MINUTES = [1, 2, 4, 6, 8, 9, 10, 11]; // when the altar is lit, to see what taking the relic then costs
+const RUSH_RUNS = 60;
+const STAY_SECONDS = [0, 15, 30, 45, 60, 75]; // after the exit opens, feeding the relic. The gas closing in is not modelled
+const STAY_LIT_MINUTE = 9.5;
 const OVERRUN_SEC = 30; // this long at the alive limit counts as overrun
 const ENDLESS_SEC = 960; // the runs that never light the altar, to find when each build breaks
 const DT = 1 / 60;
@@ -64,11 +68,13 @@ const BUILDS: Array<{ name: string; pick: Policy; crate: () => WeaponDrop | null
 
 interface Result {
   poiSec: number; holdoutSec: number; endSec: number; kills: number; level: number; dps: number; killTimeRatio: number;
+  escapeLost: number; escapeSwarmed: number; escapeLevel: number; escapeEnd: number; escapeDied: number; relicTier: number;
   capShare: number; overrunAt: number; damageTaken: number; healed: number; maxTime: number; level2: number; level10: number;
 }
 
-function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false): Result {
+function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false, holdoutStart = HOLDOUT_START, staySec = 0, depth = 0): Result {
   const run = new RunState();
+  run.depth = depth;
   run.transition('reliquary');
   run.transition('explore');
   const gun = new Loadout(cfg);
@@ -87,6 +93,12 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false)
   let holdoutSec = 0;
   let runEnd = endless ? ENDLESS_SEC : Infinity;
   let atCap = 0;
+  let escapeAt = Infinity;
+  let escapeTaken = 0;
+  let escapeCap = 0;
+  let escapeLevel = 0;
+  let escapeDied = 0;
+  let hp = 0; // tracked during the escape only, which starts at full health
   let overrunAt = 0;
   let capTime = 0;
   let maxTime = Infinity;
@@ -116,25 +128,37 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false)
   };
   let t = 0;
   const charge = (kills: number): void => {
-    if (holdout) holdoutLeft -= kills / scaleByTime(cfg, t, cfg.captureKillsMin, cfg.captureKillsMax);
-    else if (poiLeft > 0) poiLeft -= kills / scaleByTime(cfg, t, cfg.poiKillsMin, cfg.poiKillsMax);
+    if (holdout) holdoutLeft -= kills / cfg.captureKills;
+    else if (poiLeft > 0) poiLeft -= kills / scaleByTime(cfg, run.hordeSec, cfg.poiKillsMin, cfg.poiKillsMax);
   };
   for (; t < runEnd; t += DT) {
+    const healedBefore = healed;
+    const takenBefore = taken;
     while (shards.length > 0 && shards[0].at <= t) run.addXp(shards.shift()!.xp, cfg);
-    if (!endless && t >= HOLDOUT_START && holdoutLeft > 0 && poiLeft <= 0) holdout = true;
-    director.update(DT, t, holdout, t > cfg.hordeStartDelay, poiLeft > 0);
+    if (!endless && t >= holdoutStart && holdoutLeft > 0 && poiLeft <= 0 && !holdout) holdout = run.lightAltar(cfg);
+    run.tick(DT, cfg);
+    director.update(DT, run.hordeSec, holdout, t > cfg.hordeStartDelay, poiLeft > 0);
     if (holdout) {
       holdoutSec += DT;
       holdoutLeft -= DT / cfg.captureIdleSec;
       if (holdoutLeft <= 0) {
         holdout = false;
-        runEnd = t + EXTRACT_SEC;
+        run.transition('relic_dropped');
+        run.takeRelic(cfg);
+        director.update(0, run.hordeSec, false, true);
+        spawn(Math.round(director.now.alive * cfg.relicWaveFill) - enemies.length);
+        runEnd = t + cfg.exitOpenSec + EXIT_WALK_SEC + staySec + cfg.extractionChannelDuration;
+        escapeAt = t;
+        escapeTaken = taken;
+        escapeCap = capTime;
+        escapeLevel = run.level;
+        hp = cfg.playerMaxHp + gun.bonusMaxHp;
       }
     }
-    if (poi < POI_TIMES.length && t >= POI_TIMES[poi] && poiLeft <= 0) {
+    if (poi < POI_TIMES.length && !holdout && t < escapeAt && t >= POI_TIMES[poi] && poiLeft <= 0) {
       poi++;
       poiLeft = 1;
-      spawn(Math.round(scaleByTime(cfg, t, cfg.poiWaveMin, cfg.poiWaveMax)));
+      spawn(Math.round(scaleByTime(cfg, run.hordeSec, cfg.poiWaveMin, cfg.poiWaveMax)));
     }
     if (poiLeft > 0) {
       poiSec += DT;
@@ -150,7 +174,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false)
     }
     if (holdout && !holdoutWave) {
       holdoutWave = true;
-      spawn(Math.round(scaleByTime(cfg, t, cfg.holdoutWaveMin, cfg.holdoutWaveMax)));
+      spawn(Math.round(director.now.alive * cfg.altarWaveFill) - enemies.length);
     }
     const cap = director.maxActive;
     if (t > cfg.hordeStartDelay && enemies.length < cap) {
@@ -207,38 +231,81 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false)
       }
       if (touching > 0) taken += contactDamage(cfg, hardest, touching) * gun.damageTakenMult;
     }
+    if (t > escapeAt) {
+      hp = Math.min(cfg.playerMaxHp + gun.bonusMaxHp, hp + healed - healedBefore) - (taken - takenBefore);
+      if (hp <= 0) escapeDied = 1;
+    }
   }
   const base = new Loadout(cfg);
   return {
+    escapeLost: taken - escapeTaken, escapeSwarmed: (capTime - escapeCap) / Math.max(DT, t - escapeAt), escapeLevel, escapeEnd: run.hordeSec / 60, escapeDied, relicTier: run.relicTier,
     poiSec: poiSec / POI_TIMES.length, holdoutSec, endSec: t, kills: run.kills, level: run.level, dps: gun.stats.sustainedDps, killTimeRatio: gun.stats.sustainedDps / base.stats.sustainedDps,
     capShare: capTime / t, overrunAt: overrunAt || t, damageTaken: taken, healed: healed + gun.bonusMaxHp, maxTime: Math.min(maxTime, t), level2, level10,
   };
 }
 
-console.log(`${RUNS} runs per build\n`);
-const rows = BUILDS.map((b) => {
-  const all = Array.from({ length: RUNS }, () => simulate(b.pick, b.crate));
-  const endless = Array.from({ length: RUNS / 4 }, () => simulate(b.pick, b.crate, true));
-  const avg = (k: keyof Result): number => all.reduce((s, r) => s + r[k], 0) / all.length;
-  return {
-    build: b.name,
-    kills: Math.round(avg('kills')),
-    level: Number(avg('level').toFixed(1)),
-    'level 2 at (s)': Math.round(avg('level2')),
-    'level 10 at (s)': Math.round(avg('level10')),
-    'max level at (s)': Math.round(avg('maxTime')),
-    'run (s)': Math.round(avg('endSec')),
-    'POI (s)': Math.round(avg('poiSec')),
-    'holdout (s)': Math.round(avg('holdoutSec')),
-    'end DPS': Math.round(avg('dps')),
-    'DPS vs start': `${avg('killTimeRatio').toFixed(2)}x`,
-    'overrun at (min)': Number((endless.reduce((s, r) => s + r.overrunAt, 0) / endless.length / 60).toFixed(1)),
-    'time swarmed': `${Math.round(avg('capShare') * 100)}%`,
-    'HP lost': Math.round(avg('damageTaken')),
-    'HP gained': Math.round(avg('healed')),
-  };
-});
-console.table(rows);
+const only = process.argv[2];
+if (!only || only === 'builds') {
+  console.log(`${RUNS} runs per build\n`);
+  const rows = BUILDS.map((b) => {
+    const all = Array.from({ length: RUNS }, () => simulate(b.pick, b.crate));
+    const endless = Array.from({ length: RUNS / 4 }, () => simulate(b.pick, b.crate, true));
+    const avg = (k: keyof Result): number => all.reduce((s, r) => s + r[k], 0) / all.length;
+    return {
+      build: b.name,
+      kills: Math.round(avg('kills')),
+      level: Number(avg('level').toFixed(1)),
+      'level 2 at (s)': Math.round(avg('level2')),
+      'level 10 at (s)': Math.round(avg('level10')),
+      'max level at (s)': Math.round(avg('maxTime')),
+      'run (s)': Math.round(avg('endSec')),
+      'POI (s)': Math.round(avg('poiSec')),
+      'holdout (s)': Math.round(avg('holdoutSec')),
+      'end DPS': Math.round(avg('dps')),
+      'DPS vs start': `${avg('killTimeRatio').toFixed(2)}x`,
+      'overrun at (min)': Number((endless.reduce((s, r) => s + r.overrunAt, 0) / endless.length / 60).toFixed(1)),
+      'time swarmed': `${Math.round(avg('capShare') * 100)}%`,
+      'HP lost': Math.round(avg('damageTaken')),
+      'HP gained': Math.round(avg('healed')),
+    };
+  });
+  console.table(rows);
+}
+
+if (!only || only === 'relic') {
+  console.log(`Taking the relic: random picks, ${RUSH_RUNS} runs per row. HP lost and deaths are during the escape only, from full health`);
+  console.table(RUSH_MINUTES.map((minute) => {
+    const all = Array.from({ length: RUSH_RUNS }, () => simulate(BUILDS[2].pick, BUILDS[2].crate, false, minute * 60));
+    const avg = (k: keyof Result): number => all.reduce((s, r) => s + r[k], 0) / all.length;
+    return {
+      'altar lit (min)': minute,
+      'holdout (s)': Math.round(avg('holdoutSec')),
+      'level at relic': Number(avg('escapeLevel').toFixed(1)),
+      'clock at exit (min)': Number(avg('escapeEnd').toFixed(1)),
+      'escape swarmed': `${Math.round(avg('escapeSwarmed') * 100)}%`,
+      'escape HP lost': Math.round(avg('escapeLost')),
+      died: `${Math.round(avg('escapeDied') * 100)}%`,
+    };
+  }));
+}
+
+if (!only || only === 'stay') {
+  console.log(`Staying after the exit opens, altar lit at ${STAY_LIT_MINUTE} min, ${RUSH_RUNS} runs per cell: average lowest rarity (1 Rare, 2 Epic, 3 Legendary)`);
+  console.table(STAY_SECONDS.map((sec) => Object.fromEntries([['stayed (s)', sec], ...[BUILDS[2], BUILDS[3], BUILDS[6]].map((b) => {
+    let sum = 0;
+    for (let i = 0; i < RUSH_RUNS; i++) sum += simulate(b.pick, b.crate, false, STAY_LIT_MINUTE * 60, sec).relicTier;
+    return [b.name, Number((sum / RUSH_RUNS).toFixed(1))];
+  })])));
+}
+
+if (!only || only === 'layers') {
+  console.log(`Layers of Heaven: random picks, ${RUSH_RUNS} runs per cell, deaths in the escape by when the altar is lit`);
+  console.table([0, 1, 2, 3].map((depth) => Object.fromEntries([['layers broken', depth], ...[5, 6, 7, 8].map((minute) => {
+    let died = 0;
+    for (let i = 0; i < RUSH_RUNS; i++) died += simulate(BUILDS[2].pick, BUILDS[2].crate, false, minute * 60, 0, depth).escapeDied;
+    return [`lit at ${minute} min`, `${Math.round((died / RUSH_RUNS) * 100)}%`];
+  })])));
+}
 
 const drops: Record<string, number> = {};
 for (let i = 0; i < 100000; i++) {

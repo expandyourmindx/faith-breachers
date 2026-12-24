@@ -2,7 +2,7 @@ import { GasZone } from '../game/gasZone';
 import { POWERS } from '../game/powers';
 import { Loadout } from '../game/loadout';
 import { RunState } from '../game/runState';
-import { RELICS, rarityOf } from '../game/relics';
+import { RELIC_RARITIES, RELICS, rarityOf } from '../game/relics';
 import type { PlayerRelics } from '../player/relics';
 
 const OBJECTIVE_TEXT: Record<RunState['phase'], string> = {
@@ -21,16 +21,23 @@ export interface PlayerHudFrame {
   /** Bloodied Grail's shield, on top of HP. */
   shield: number;
   maxHp: number;
-  /** 0 at the level cap. */
+  /** 0 when XP has nothing left to buy. */
   xpToNext: number;
+  /** The exit is open and XP raises the relic's rarity. */
+  feeding: boolean;
   /** POI ring in progress, or null. */
   poiName: string | null;
   poiProgress: number;
   poiInRing: boolean;
   prompt: string | null;
+  /** Shown in place of the clock inside the Reliquary. */
+  hqLine: string;
   targetDistance: number;
   inZone: boolean;
 }
+
+/** From straight ahead, clockwise in eighths. */
+const COMPASS_ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
 
 /** In-run HUD shown in both modes. Only touches the DOM when a displayed value changes. */
 export class PlayerHud {
@@ -102,14 +109,23 @@ export class PlayerHud {
     this.els.ammoNow.animate([{ transform: 'scale(1.7)', color: '#ffffff' }, { transform: 'scale(1)' }], { duration: 380, easing: 'ease-out' });
   }
 
-  /** The relics in effect, with what each is doing. Only rebuilt when something shown changes. */
-  public updateRelics(r: PlayerRelics, live: boolean): void {
+  /**
+   * The relics in effect, with what each is doing. Only rebuilt when something shown changes.
+   * `crateMeters` and `crateDir` (eighths clockwise from ahead) are for the Compass; -1 meters is no crate.
+   */
+  public updateRelics(r: PlayerRelics, live: boolean, crateMeters: number, crateDir: number): void {
     let mask = 0;
     if (live) for (let i = 0; i < RELICS.length; i++) if (r.active[RELICS[i].id]) mask |= 1 << i;
     const setChanged = this.changed('relicMask', mask);
     const ophChanged = this.changed('relicOph', Math.ceil(r.ophanimLeft));
     const trumpetChanged = this.changed('relicTrumpet', Math.floor(r.trumpetCharge * 100));
-    if (!(this.changed('relicHalo', r.haloReady) || setChanged || ophChanged || trumpetChanged)) return;
+    const meters = r.active.pilgrimCompass && crateMeters >= 0 ? Math.round(crateMeters / 5) * 5 : -1;
+    // One number for everything else shown, so nothing is built while nothing changes
+    const small = this.changed(
+      'relicSmall',
+      ((((meters + 1) * 8 + crateDir) * 200 + Math.ceil(r.testamentWait)) * 100 + Math.ceil(r.filterLeft)) * 2 + (r.rosaryUsed ? 1 : 0)
+    );
+    if (!(this.changed('relicHalo', r.haloReady) || setChanged || ophChanged || trumpetChanged || small)) return;
     const lines: string[] = [];
     for (let i = 0; i < RELICS.length; i++) {
       if (!(mask & (1 << i))) continue;
@@ -118,6 +134,10 @@ export class PlayerHud {
       if (def.id === 'ophanim' && r.ophanimLeft > 0) state = ` · ${Math.ceil(r.ophanimLeft)} s`;
       if (def.id === 'severedHalo') state = r.haloReady ? ' · G ready' : ' · out';
       if (def.id === 'lastTrumpet') state = r.trumpetCharge >= 1 ? ' · G ready' : ` · ${Math.floor(r.trumpetCharge * 100)}%`;
+      if (def.id === 'pocketTestament') state = r.testamentWait > 0 ? ` · ${Math.ceil(r.testamentWait)} s` : ' · ready';
+      if (def.id === 'gasMaskFilter') state = ` · ${Math.ceil(r.filterLeft)} s`;
+      if (def.id === 'trenchRosary') state = r.rosaryUsed ? ' · spent' : ' · ready';
+      if (def.id === 'pilgrimCompass' && meters >= 0) state = ` · crate ${COMPASS_ARROWS[crateDir]} ${meters} m`;
       lines.push(`<div style="color:${rarityOf(def).color}">${def.name}${state}</div>`);
     }
     this.els.relic.innerHTML = lines.join('');
@@ -143,12 +163,22 @@ export class PlayerHud {
   public update(run: RunState, f: PlayerHudFrame): void {
     const e = this.els;
     const holdout = run.phase === 'holdout';
-    const sec = run.isLive && run.phase !== 'reliquary' ? Math.floor(run.timeSec) : -1;
-    if (this.changed('clock', sec)) e.clock.textContent = sec < 0 ? '' : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    // The horde's clock, so the player sees it jump and race once the altar is lit
+    const sec = run.isLive && run.phase !== 'reliquary' ? Math.floor(run.hordeSec) : -1;
+    if (this.changed('clockRacing', run.heavenAwake)) e.clock.classList.toggle('racing', run.heavenAwake);
+    const hq = run.phase === 'reliquary' ? f.hqLine : '';
+    const hqChanged = this.changed('hqLine', hq);
+    if (this.changed('clock', sec) || hqChanged) e.clock.textContent = sec < 0 ? hq : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
     const extracting = run.phase === 'extract' && run.extractProgress > 0;
 
-    const objective = holdout && !f.inZone ? 'Return to the ring' : OBJECTIVE_TEXT[run.phase];
-    if (this.changed('objective', objective)) e.objective.textContent = objective;
+    const opensIn = run.phase === 'extract' ? Math.ceil(run.exitOpensIn) : 0;
+    const opensChanged = this.changed('opensIn', opensIn);
+    const daring = f.feeding && f.xpToNext > 0;
+    if (this.changed('objective', holdout && !f.inZone ? 'Return to the ring' : daring ? 'Leave, or stay and feed the relic' : OBJECTIVE_TEXT[run.phase]) || opensChanged) {
+      e.objective.textContent = opensIn > 0
+        ? `Survive. Exit opens in ${Math.floor(opensIn / 60)}:${String(opensIn % 60).padStart(2, '0')}`
+        : String(this.last.get('objective'));
+    }
 
     const meters = f.targetDistance > 0 && !f.inZone && !holdout ? Math.round(f.targetDistance) : -1;
     if (this.changed('distance', meters)) e.distance.textContent = meters < 0 ? '' : `${meters} m`;
@@ -188,9 +218,13 @@ export class PlayerHud {
     }
     if (this.changed('level', run.level)) e.level.textContent = `Level ${run.level}`;
     const xpChanged = this.changed('xp', run.xp);
-    if (this.changed('xpNext', f.xpToNext) || xpChanged) {
+    const tierChanged = this.changed('relicTier', f.feeding ? run.relicTier : -1);
+    if (tierChanged) e.xpFill.style.background = f.feeding ? RELIC_RARITIES[Math.min(RELIC_RARITIES.length - 1, run.relicTier + 1)].color : '';
+    if (this.changed('xpNext', f.xpToNext) || xpChanged || tierChanged) {
       const max = f.xpToNext <= 0;
-      e.xp.textContent = max ? 'Max level' : `${run.xp} / ${f.xpToNext} XP`;
+      if (max) e.xp.textContent = f.feeding ? 'Relic is Legendary. Leave!' : 'Max level';
+      else if (f.feeding) e.xp.textContent = `${RELIC_RARITIES[run.relicTier + 1].name} relic: ${run.xp} / ${f.xpToNext} XP`;
+      else e.xp.textContent = `${run.xp} / ${f.xpToNext} XP`;
       e.xpFill.style.transform = `scaleX(${max ? 1 : Math.min(1, run.xp / f.xpToNext)})`;
     }
   }

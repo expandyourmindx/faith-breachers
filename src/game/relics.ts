@@ -31,14 +31,14 @@ export interface RelicDef {
  * What they do is in `src/player/relics.ts`.
  */
 export const RELICS: readonly RelicDef[] = [
-  { id: 'pocketTestament', name: 'Pocket Testament', rarity: 'common', built: false, effect: () => 'Stops the first touch of a Host each minute' },
-  { id: 'quartermasterTag', name: "Quartermaster's Tag", rarity: 'common', built: false, effect: () => 'Your starting gun is Rare' },
-  { id: 'tallowCandle', name: 'Tallow Candle', rarity: 'common', built: false, effect: () => 'Pick up shards from further away' },
-  { id: 'gasMaskFilter', name: 'Gas Mask Filter', rarity: 'common', built: false, effect: () => 'The gas hurts less for its first seconds' },
+  { id: 'pocketTestament', name: 'Pocket Testament', rarity: 'common', built: true, effect: (c) => `Every ${c.testamentCooldown} seconds, the first Host to touch you does nothing, and those around you are thrown back` },
+  { id: 'quartermasterTag', name: "Quartermaster's Tag", rarity: 'common', built: true, effect: () => 'Your starting gun is Rare' },
+  { id: 'tallowCandle', name: 'Tallow Candle', rarity: 'common', built: true, effect: (c) => `Pick up shards from ${Math.round((c.candlePickup - 1) * 100)}% further away` },
+  { id: 'gasMaskFilter', name: 'Gas Mask Filter', rarity: 'common', built: true, effect: (c) => `For your first ${c.filterSec} seconds in the gas, it does ${Math.round((1 - c.filterMult) * 100)}% less damage` },
   { id: 'vigilBell', name: 'Vigil Bell', rarity: 'rare', built: false, effect: () => 'A bell rings from any wheel winding up a ram out of sight' },
-  { id: 'pilgrimCompass', name: "Pilgrim's Compass", rarity: 'rare', built: false, effect: () => 'Crates show on the HUD, and your first is one rarity better' },
+  { id: 'pilgrimCompass', name: "Pilgrim's Compass", rarity: 'rare', built: true, effect: () => 'Points to the nearest closed crate, and your first crate is one rarity better' },
   { id: 'martyrBandolier', name: "Martyr's Bandolier", rarity: 'rare', built: false, effect: () => 'Kills while reloading speed the reload' },
-  { id: 'trenchRosary', name: 'Trench Rosary', rarity: 'rare', built: false, effect: () => 'Once per run, a killing blow leaves you at 1 HP' },
+  { id: 'trenchRosary', name: 'Trench Rosary', rarity: 'rare', built: true, effect: (c) => `Once per run, a killing blow leaves you at 1 HP, and nothing can hurt you for ${c.rosaryGrace} seconds` },
   {
     id: 'ophanim', name: 'Wheel of the Ophanim', rarity: 'epic', built: true,
     effect: (c) => `Walk over a dead wheel's rings and they spin around you, cutting down the horde. Each wheel adds ${c.ophanimTime} seconds`,
@@ -79,13 +79,17 @@ export function rarityOf(def: RelicDef): (typeof RELIC_RARITIES)[number] {
   return RELIC_RARITIES.find((r) => r.id === def.rarity)!;
 }
 
-/** The relic an altar drops: rarity first, by its weight, then any built relic of that rarity. */
-export function rollRelic(cfg: GameplayConfig, rng: () => number = Math.random): RelicDef | null {
-  const tiers = RELIC_RARITIES.filter((t) => RELICS.some((r) => r.built && r.rarity === t.id));
-  const total = tiers.reduce((sum, t) => sum + cfg[t.weightKey], 0);
+/**
+ * The relic an altar drops: rarity first, by its weight, then any built relic of that rarity.
+ * Each layer of `depth` makes Commons rarer. `minTier` is the lowest rarity it may be, as an index into `RELIC_RARITIES`: XP past the max level raises it.
+ */
+export function rollRelic(cfg: GameplayConfig, minTier = 0, depth = 0, rng: () => number = Math.random): RelicDef | null {
+  const weight = (t: (typeof RELIC_RARITIES)[number]): number => cfg[t.weightKey] / (t.id === 'common' ? 1 + cfg.depthRarity * depth : 1);
+  const tiers = RELIC_RARITIES.filter((t, i) => i >= minTier && RELICS.some((r) => r.built && r.rarity === t.id));
+  const total = tiers.reduce((sum, t) => sum + weight(t), 0);
   if (total <= 0) return null;
   let roll = rng() * total;
-  const tier = tiers.find((t) => (roll -= cfg[t.weightKey]) < 0) ?? tiers[tiers.length - 1];
+  const tier = tiers.find((t) => (roll -= weight(t)) < 0) ?? tiers[tiers.length - 1];
   const pool = RELICS.filter((r) => r.built && r.rarity === tier.id);
   return pool[Math.floor(rng() * pool.length)];
 }
@@ -93,14 +97,14 @@ export function rollRelic(cfg: GameplayConfig, rng: () => number = Math.random):
 const STORAGE_KEY = 'fb-relics-v2';
 
 /**
- * One player's relics: how many of each sit on their shelf, and the one they will carry into the next run.
+ * One player's relics: how many of each sit on their shelf, and what they will carry into the next run.
  * Kept in `localStorage`, so in co-op every player brings their own.
  */
 export class RelicStash {
   /** Edited directly by the dev panel, which then calls `save`. */
   public readonly counts: RelicCounts = Object.fromEntries(RELICS.map((r) => [r.id, 0])) as RelicCounts;
-  /** Taken off the shelf for this run. Only spent at the crossing; put back, it costs nothing. */
-  public chosen: RelicId | null = null;
+  /** Taken off the shelf for this run, oldest first. Only spent at the crossing; put back, they cost nothing. */
+  public chosen: RelicId[] = [];
   /** The last relic an extraction brought home, until it is taken: its niche stands out. */
   public fresh: RelicId | null = null;
 
@@ -110,35 +114,54 @@ export class RelicStash {
       for (const [id, n] of Object.entries(raw.counts ?? {})) {
         if (id in this.counts && typeof n === 'number') this.counts[id as RelicId] = Math.max(0, Math.floor(n));
       }
-      if (typeof raw.chosen === 'string' && raw.chosen in this.counts) this.chosen = raw.chosen as RelicId;
+      // Saves from before the second slot hold a single id
+      const chosen: unknown[] = Array.isArray(raw.chosen) ? raw.chosen : [raw.chosen];
+      this.chosen = chosen.filter((id): id is RelicId => typeof id === 'string' && id in this.counts);
       if (typeof raw.fresh === 'string' && raw.fresh in this.counts) this.fresh = raw.fresh as RelicId;
     } catch {
       // Ignore invalid localStorage
     }
-    if (this.chosen && this.counts[this.chosen] <= 0) this.chosen = null;
+    this.dropMissing();
   }
 
-  /** Picks the relic to carry, or none. Taking the fresh one makes it ordinary. */
-  public choose(id: RelicId | null): void {
-    this.chosen = id && this.counts[id] > 0 ? id : null;
-    if (this.chosen && this.chosen === this.fresh) this.fresh = null;
+  private dropMissing(): void {
+    this.chosen = this.chosen.filter((id) => this.counts[id] > 0);
+  }
+
+  /**
+   * Takes a relic to carry, or puts it back if it is already in hand. With `slots` full, the one taken first goes back.
+   * Taking the fresh one makes it ordinary. True if it was taken.
+   */
+  public toggle(id: RelicId, slots: number): boolean {
+    const taking = !this.chosen.includes(id) && this.counts[id] > 0;
+    this.chosen = this.chosen.filter((c) => c !== id);
+    if (taking) {
+      while (this.chosen.length >= slots) this.chosen.shift();
+      this.chosen.push(id);
+      if (this.fresh === id) this.fresh = null;
+    }
+    this.save();
+    return taking;
+  }
+
+  /** Everything on the shelf is gone. */
+  public burn(): void {
+    for (const r of RELICS) this.counts[r.id] = 0;
+    this.fresh = null;
     this.save();
   }
 
   /**
-   * The player crossed the breach: the chosen relic leaves the shelf, and is lost unless it comes home.
-   * The next run starts with nothing chosen, so every relic carried is one the player took. Returns it.
+   * The player crossed the breach: the chosen relics leave the shelf, and are lost unless they come home.
+   * The next run starts with nothing chosen, so every relic carried is one the player took. Returns them.
    */
-  public takeChosen(): RelicId | null {
-    const id = this.chosen;
-    this.chosen = null;
-    if (!id || this.counts[id] <= 0) {
-      this.save();
-      return null;
-    }
-    this.counts[id]--;
+  public takeChosen(): RelicId[] {
+    this.dropMissing();
+    const taken = this.chosen;
+    this.chosen = [];
+    for (const id of taken) this.counts[id]--;
     this.save();
-    return id;
+    return taken;
   }
 
   /** `fresh` marks it as just found, so its niche stands out until it is taken. */
@@ -149,7 +172,7 @@ export class RelicStash {
   }
 
   public save(): void {
-    if (this.chosen && this.counts[this.chosen] <= 0) this.chosen = null;
+    this.dropMissing();
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ counts: this.counts, chosen: this.chosen, fresh: this.fresh }));
     } catch {

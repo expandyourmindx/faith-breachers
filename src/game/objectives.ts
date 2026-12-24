@@ -5,7 +5,7 @@ import { ExitBreach, findExitBreachSpot } from '../world/exitBreach';
 import { ObeliskAltar } from '../world/obeliskAltar';
 import { SharedPropAssets } from '../world/props';
 import { WorldParams } from '../world/types';
-import { GameplayConfig, scaleByTime } from './gameConfig';
+import { GameplayConfig } from './gameConfig';
 import { RunState } from './runState';
 
 const RELIC_LIGHT = new THREE.Color('#ffb15c');
@@ -13,7 +13,7 @@ const FLASH_LIGHT = new THREE.Color('#dfeaff');
 const BREACH_LIGHT = new THREE.Color('#57d6ff');
 
 /**
- * Objective loop: altar -> holdout -> lightning -> relic -> random exit breach -> extraction.
+ * Objective loop: altar -> holdout -> lightning -> relic -> random exit breach, sealed at first -> extraction.
  * Owns capture/extract progress and drives RunState; visuals live in ObeliskAltar / ExitBreach.
  */
 export class ObjectiveSystem {
@@ -35,6 +35,7 @@ export class ObjectiveSystem {
   private params!: WorldParams;
   private collisions!: CollisionWorld;
   private relicTimer = 0;
+  private exitOpen = false;
 
   constructor(scene: THREE.Scene, assets: SharedPropAssets, run: RunState, cfg: GameplayConfig) {
     this.run = run;
@@ -73,7 +74,7 @@ export class ObjectiveSystem {
   public addKill(): void {
     const { run, cfg } = this;
     if (run.phase !== 'holdout' || !this.inZone) return;
-    run.captureProgress = Math.min(1, run.captureProgress + 1 / scaleByTime(cfg, run.timeSec, cfg.captureKillsMin, cfg.captureKillsMax));
+    run.captureProgress = Math.min(1, run.captureProgress + 1 / cfg.captureKills);
     this.altar.flashRing();
   }
 
@@ -81,7 +82,7 @@ export class ObjectiveSystem {
   public interact(playerPos: THREE.Vector3): boolean {
     const d = this.distTo(this.altar.position, playerPos);
     if (this.run.phase === 'explore' && d <= this.cfg.altarInteractRadius) {
-      return this.run.transition('holdout');
+      return this.run.lightAltar(this.cfg);
     }
     if (this.run.phase === 'relic_dropped' && this.relicTimer <= 0 && d <= this.cfg.relicInteractRadius) {
       this.pickUpRelic();
@@ -91,7 +92,8 @@ export class ObjectiveSystem {
   }
 
   public pickUpRelic(): void {
-    if (!this.run.transition('extract')) return;
+    this.exitOpen = false;
+    if (!this.run.takeRelic(this.cfg)) return;
     this.altar.setRelicVisible(false);
     this.spawnBreach();
   }
@@ -145,7 +147,12 @@ export class ObjectiveSystem {
       case 'extract': {
         const d = this.distTo(this.breach.position, playerPos);
         this.targetDistance = d;
-        this.inZone = d <= cfg.exitBreachRadius;
+        if (!this.exitOpen && run.exitOpensIn <= 0) {
+          this.exitOpen = true;
+          const { x, y, z } = this.breach.position;
+          run.emit('breach:open', { x, y, z });
+        }
+        this.inZone = this.exitOpen && d <= cfg.exitBreachRadius;
         const rate = this.inZone ? 1 : -cfg.extractionDecayMultiplier;
         run.extractProgress = Math.max(
           0,
@@ -159,7 +166,7 @@ export class ObjectiveSystem {
     const holdout = run.phase === 'holdout';
     const spent = run.phase === 'extract' || run.phase === 'victory';
     altar.update(dt, elapsed, cfg.captureRing, run.captureProgress, spent ? 0.15 : holdout ? 1.25 : 0.8, holdout);
-    this.breach.update(elapsed, cfg.exitBreachRadius, run.extractProgress);
+    this.breach.update(elapsed, cfg.exitBreachRadius, run.extractProgress, this.exitOpen);
     this.updateLight(elapsed);
   }
 
@@ -178,7 +185,7 @@ export class ObjectiveSystem {
       const b = this.breach.position;
       this.light.color.copy(BREACH_LIGHT);
       this.light.position.set(b.x, b.y + 5, b.z);
-      this.light.intensity = 34;
+      this.light.intensity = this.exitOpen ? 34 : 8;
     } else {
       this.light.intensity = 0;
     }

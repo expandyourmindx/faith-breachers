@@ -60,6 +60,43 @@ function relicModel(id: RelicId): { geo: THREE.BufferGeometry; mat: THREE.MeshSt
       const b = new THREE.TorusGeometry(0.14, 0.018, 8, 32).rotateY(Math.PI / 2);
       return { geo: mergeGeometries([a, b]).translate(0, 0.17, 0), mat: new THREE.MeshStandardMaterial({ color: '#6a6a70', metalness: 0.5, roughness: 0.5 }) };
     }
+    case 'pocketTestament': {
+      const book = new THREE.BoxGeometry(0.05, 0.22, 0.16).translate(0, 0.11, 0);
+      const crossV = new THREE.BoxGeometry(0.012, 0.11, 0.018).translate(0.028, 0.12, 0);
+      const crossH = new THREE.BoxGeometry(0.012, 0.018, 0.07).translate(0.028, 0.14, 0);
+      return { geo: mergeGeometries([book, crossV, crossH]), mat: new THREE.MeshStandardMaterial({ color: '#5a3527', roughness: 0.85 }) };
+    }
+    case 'quartermasterTag': {
+      const tag = new THREE.CylinderGeometry(0.075, 0.075, 0.012, 20).rotateZ(Math.PI / 2).translate(0, 0.075, 0);
+      const loop = new THREE.TorusGeometry(0.05, 0.005, 6, 20).rotateY(Math.PI / 2).translate(0, 0.19, 0);
+      return { geo: mergeGeometries([tag, loop]), mat: new THREE.MeshStandardMaterial({ color: '#8d8a82', metalness: 0.55, roughness: 0.45 }) };
+    }
+    case 'tallowCandle': {
+      const dish = new THREE.CylinderGeometry(0.09, 0.07, 0.02, 18).translate(0, 0.01, 0);
+      const wax = new THREE.CylinderGeometry(0.032, 0.038, 0.18, 12).translate(0, 0.11, 0);
+      const wick = new THREE.CylinderGeometry(0.004, 0.004, 0.03, 5).translate(0, 0.215, 0);
+      return { geo: mergeGeometries([dish, wax, wick]), mat: new THREE.MeshStandardMaterial({ color: '#d9c9a0', roughness: 0.75 }) };
+    }
+    case 'gasMaskFilter': {
+      const can = new THREE.CylinderGeometry(0.085, 0.085, 0.13, 20).translate(0, 0.065, 0);
+      const lip = new THREE.TorusGeometry(0.085, 0.008, 6, 24).rotateX(Math.PI / 2).translate(0, 0.1, 0);
+      const neck = new THREE.CylinderGeometry(0.035, 0.035, 0.04, 14).translate(0, 0.15, 0);
+      return { geo: mergeGeometries([can, lip, neck]), mat: new THREE.MeshStandardMaterial({ color: '#59604a', metalness: 0.3, roughness: 0.6 }) };
+    }
+    case 'pilgrimCompass': {
+      const body = new THREE.CylinderGeometry(0.09, 0.09, 0.03, 24).translate(0, 0.015, 0);
+      const lid = new THREE.CylinderGeometry(0.09, 0.09, 0.012, 24).rotateZ(Math.PI / 2 - 0.25).translate(-0.1, 0.11, 0);
+      return { geo: mergeGeometries([body, lid]), mat: new THREE.MeshStandardMaterial({ color: '#a8803f', metalness: 0.55, roughness: 0.4 }) };
+    }
+    case 'trenchRosary': {
+      const parts: THREE.BufferGeometry[] = [];
+      for (let i = 0; i < 18; i++) {
+        const a = (i / 18) * Math.PI * 2;
+        parts.push(new THREE.SphereGeometry(0.013, 6, 5).translate(0, 0.22 + Math.cos(a) * 0.09, Math.sin(a) * 0.09));
+      }
+      parts.push(new THREE.BoxGeometry(0.012, 0.11, 0.016).translate(0, 0.07, 0), new THREE.BoxGeometry(0.012, 0.016, 0.06).translate(0, 0.085, 0));
+      return { geo: mergeGeometries(parts), mat: new THREE.MeshStandardMaterial({ color: '#cdbb97', roughness: 0.6 }) };
+    }
     default:
       return null;
   }
@@ -136,11 +173,11 @@ export class RelicShelf {
     return this.niches[index].def;
   }
 
-  /** Shows the shelf as it stands: copies left after the chosen one is taken, and the fresh relic turning. */
-  public sync(counts: RelicCounts, chosen: RelicId | null, fresh: RelicId | null): void {
+  /** Shows the shelf as it stands: copies left after the chosen ones are taken, and the fresh relic turning. */
+  public sync(counts: RelicCounts, chosen: readonly RelicId[], fresh: RelicId | null): void {
     this.freshNiche = -1;
     this.niches.forEach((n, i) => {
-      const left = counts[n.def.id] - (chosen === n.def.id ? 1 : 0);
+      const left = counts[n.def.id] - (chosen.includes(n.def.id) ? 1 : 0);
       n.copies.forEach((m, k) => {
         m.visible = k < left;
         m.rotation.y = 0;
@@ -172,10 +209,10 @@ export class RelicShelf {
   }
 
   /** What `[E]` does at niche `index`, or null if nothing. Only rebuilt when it changes. */
-  public prompt(index: number, counts: RelicCounts, chosen: RelicId | null): string | null {
+  public prompt(index: number, counts: RelicCounts, chosen: readonly RelicId[], slots: number): string | null {
     const def = this.niches[index].def;
     const owned = counts[def.id];
-    const state = chosen === def.id ? 1 : chosen ? 2 : 0;
+    const state = chosen.includes(def.id) ? 1 : chosen.length >= slots ? 2 : 0;
     const key = index * 100000 + Math.min(owned, 9999) * 10 + state;
     if (key === this.promptKey) return this.promptText;
     this.promptKey = key;

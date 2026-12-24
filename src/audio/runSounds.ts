@@ -10,9 +10,10 @@ export function bindRunSounds(run: RunState): void {
     else if (to === 'extract') audioBus.emit('relic:pickup', {});
     else if (to === 'victory') audioBus.emit('run:victory', {});
   });
-  run.on('breach:spawn', (position) => audioBus.emit('breach:open', { position }));
+  run.on('breach:open', (position) => audioBus.emit('breach:open', { position }));
   run.on('poi:captured', () => audioBus.emit('poi:captured', {}));
   run.on('player:levelup', ({ level }) => audioBus.emit('player:levelup', { level }));
+  run.on('relic:fed', () => audioBus.emit('power:gain', { id: 'relic' }));
   document.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).closest?.('button')) audioBus.emit('ui:click', {});
   });

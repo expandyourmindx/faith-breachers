@@ -45,6 +45,8 @@ export class Loadout {
   public version = 0;
 
   private cooldown = 0;
+  /** The rarity of the gun the run started with, or -1 once another has been equipped. */
+  private starterTier = -1;
   /** Harvest: part of a round loaded so far. */
   private partRound = 0;
   /** Kills made with the Last Rites rounds of this magazine. */
@@ -62,6 +64,14 @@ export class Loadout {
     Object.assign(this.powers, noPowers());
     Object.assign(this.evolved, noPowers());
     this.equip(starterWeapon(this.cfg));
+    this.starterTier = 0;
+  }
+
+  /** Quartermaster's Tag: the rarity of the starting gun. Does nothing once another gun is held. */
+  public setStarterTier(tier: number): void {
+    if (this.starterTier < 0 || this.starterTier === tier) return;
+    this.equip(starterWeapon(this.cfg, tier));
+    this.starterTier = tier;
   }
 
   /** Recomputes the derived stats. Call after editing the config live. */
@@ -73,6 +83,7 @@ export class Loadout {
 
   public equip(drop: WeaponDrop): void {
     this.weapon = drop;
+    this.starterTier = -1;
     this.recompute();
     this.ammo = this.stats.magazine;
     this.reloadLeft = 0;

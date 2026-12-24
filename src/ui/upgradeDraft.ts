@@ -10,7 +10,7 @@ export interface DraftCard {
   warning?: string;
 }
 
-/** Level-up screen: up to three cards, pick one by click or with 1 / 2 / 3. */
+/** Level-up screen: up to four cards, pick one by click or with 1-4. */
 export class UpgradeDraft {
   public open = false;
   private readonly root = document.createElement('div');
@@ -31,15 +31,15 @@ export class UpgradeDraft {
     window.addEventListener('keydown', (e) => {
       if (!this.open || e.repeat) return;
       if (e.code === 'KeyQ' && this.onBack) return this.back();
-      const i = ['Digit1', 'Digit2', 'Digit3'].indexOf(e.code);
+      const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
       if (i < 0) return;
-      e.stopImmediatePropagation(); // 1-3 are also Dev Mode hotkeys
+      e.stopImmediatePropagation(); // These are also Dev Mode hotkeys
       this.pick(i);
     }, true);
   }
 
   /** With `onBack`, the player may leave without picking. */
-  public show(title: string, cards: DraftCard[], onPick: (index: number) => void, onBack?: () => void): void {
+  public show(title: string, cards: DraftCard[], onPick: (index: number) => void, onBack?: () => void, backText = 'Back to the crate'): void {
     this.count = cards.length;
     this.onPick = onPick;
     this.onBack = onBack ?? null;
@@ -55,7 +55,7 @@ export class UpgradeDraft {
           <span class="draft-effect">${c.effect}</span>
           <span class="draft-count">${c.warning ? `<em>${c.warning}</em>` : ''}${c.note}</span>
         </button>`)
-        .join('')}</div>${onBack ? '<button type="button" class="draft-back"><span class="kbd">Q</span> Back to the crate</button>' : ''}`;
+        .join('')}</div>${onBack ? `<button type="button" class="draft-back"><span class="kbd">Q</span> ${backText}</button>` : ''}`;
     this.root.hidden = false;
   }
 

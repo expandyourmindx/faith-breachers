@@ -1092,6 +1092,11 @@ body.in-menu #hud {
   color: #b9aea5;
 }
 
+#ph-clock.racing {
+  font-size: 18px;
+  color: #ff6b57;
+}
+
 #ph-gas {
   margin-top: 6px;
   font-size: 12px;

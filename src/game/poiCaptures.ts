@@ -41,6 +41,8 @@ export class PoiCaptureSystem {
   /** The ring the player is standing in, or has started and is still close to, for the HUD bar. */
   public activeSite: Site | null = null;
   public inRing = false;
+  /** Pilgrim's Compass: how many rarities better the first crate of the run is. */
+  public firstCrateBetter = 0;
   public onWave?: (count: number) => void;
   public onCaptured?: (drop: WeaponDrop) => void;
 
@@ -214,8 +216,8 @@ export class PoiCaptureSystem {
     this.nearCrate = null;
   }
 
-  /** Dev Mode: opens the closest closed crate and returns where it is. */
-  public openNearest(p: THREE.Vector3): THREE.Vector3 | null {
+  /** The closest crate still closed, or null. */
+  public nearestClosed(p: THREE.Vector3): Site | null {
     let best: Site | null = null;
     let bestD = Infinity;
     for (const s of this.sites) {
@@ -226,14 +228,21 @@ export class PoiCaptureSystem {
         best = s;
       }
     }
+    return best;
+  }
+
+  /** Dev Mode: opens the closest closed crate and returns where it is. */
+  public openNearest(p: THREE.Vector3): THREE.Vector3 | null {
+    const best = this.nearestClosed(p);
     if (best) this.capture(best);
     return best ? best.crate.position : null;
   }
 
   private capture(site: Site): void {
+    const first = !this.sites.some((s) => s.done);
     site.progress = 1;
     site.done = true;
-    site.drop = site.prize = rollWeapon(this.cfg);
+    site.drop = site.prize = rollWeapon(this.cfg, Math.random, first ? this.firstCrateBetter : 0);
     site.crate.openWith(site.drop.rarity.color);
     this.run.emit('poi:captured', { name: site.name });
     this.onCaptured?.(site.drop);
@@ -245,7 +254,7 @@ export class PoiCaptureSystem {
     if (run.phase === 'holdout') return;
     for (const s of this.sites) {
       if (!s.active || s.done || Math.hypot(s.crate.position.x - x, s.crate.position.z - z) > cfg.poiRing) continue;
-      s.progress = Math.min(1, s.progress + 1 / scaleByTime(cfg, run.timeSec, cfg.poiKillsMin, cfg.poiKillsMax));
+      s.progress = Math.min(1, s.progress + 1 / scaleByTime(cfg, run.hordeSec, cfg.poiKillsMin, cfg.poiKillsMax));
       s.crate.flashRing();
       return;
     }
@@ -267,7 +276,7 @@ export class PoiCaptureSystem {
       if (!s.done && outdoors && run.phase !== 'holdout') {
         if (inside && !s.waveSent) {
           s.waveSent = true;
-          this.onWave?.(Math.round(scaleByTime(cfg, run.timeSec, cfg.poiWaveMin, cfg.poiWaveMax)));
+          this.onWave?.(Math.round(scaleByTime(cfg, run.hordeSec, cfg.poiWaveMin, cfg.poiWaveMax)));
         }
         if (inside) s.progress = Math.min(1, s.progress + dt / cfg.poiIdleSec);
         if (inside || (s.progress > 0 && d < cfg.poiRing * 1.6)) {
