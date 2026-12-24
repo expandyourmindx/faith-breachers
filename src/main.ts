@@ -1456,7 +1456,7 @@ function openEvolutions(): void {
   if (!poiCaptures.canEvolve) return;
   const offer = POWERS.filter((p) => loadout.powers[p.id] && !loadout.evolved[p.id]).slice(0, 3);
   if (offer.length === 0) return;
-  const cards = offer.map((p): DraftCard => ({ name: `${p.name} +`, kind: 'power', effect: p.evolved(gameplay, loadout.weapon.def), note: 'Uses up this crate' }));
+  const cards = offer.map((p): DraftCard => ({ name: `${p.name}\u00a0+`, kind: 'power', effect: p.evolved(gameplay, loadout.weapon.def), note: 'Uses up this crate' }));
   showDraft('Evolve a power', cards, (i) => {
     audioBus.emit('power:gain', { id: offer[i].id });
     loadout.evolve(offer[i].id);

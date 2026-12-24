@@ -48,7 +48,7 @@ export const RELICS: readonly RelicDef[] = [
   { id: 'obeliskShard', name: 'Obelisk Shard', rarity: 'epic', built: false, effect: () => 'Every 75 kills, lightning strikes the thickest crowd' },
   {
     id: 'seraphFeather', name: "Seraph's Feather", rarity: 'legendary', built: true,
-    effect: (c) => `${c.seraphAirJumps} more jump${c.seraphAirJumps === 1 ? '' : 's'} in the air, and hold Space to glide. Hammerfall hits as if from ${c.seraphSlamMult} times as high`,
+    effect: (c) => `${c.seraphAirJumps} more jump${c.seraphAirJumps === 1 ? '' : 's'} in the air, and hold Space to glide. Taste My Boot hits as if from ${c.seraphSlamMult} times as high`,
   },
   {
     id: 'severedHalo', name: 'The Severed Halo', rarity: 'legendary', built: true, active: true,

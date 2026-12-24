@@ -15,16 +15,16 @@ export interface UpgradeDef {
 const pct = (v: number): string => `${Math.round(v * 100)}%`;
 
 export const UPGRADES: readonly UpgradeDef[] = [
-  { id: 'damage', name: 'Heavier Rounds', kind: 'offense', maxKey: 'upDamageMax', describe: (c) => `+${pct(c.upDamage)} damage. What a kill does not need carries on into the next enemy` },
-  { id: 'fireRate', name: 'Quick Action', kind: 'offense', maxKey: 'upFireRateMax', describe: (c) => `+${pct(c.upFireRate)} fire rate` },
-  { id: 'reload', name: 'Practised Hands', kind: 'offense', maxKey: 'upReloadMax', describe: (c) => `+${pct(c.upReload)} reload speed` },
-  { id: 'magazine', name: 'Deep Magazine', kind: 'offense', maxKey: 'upMagazineMax', describe: (c) => `+${pct(c.upMagazine)} magazine size` },
-  { id: 'maxHp', name: 'Tempered Flesh', kind: 'survival', maxKey: 'upMaxHpMax', describe: (c) => `+${c.upMaxHp} max HP, healed at once` },
-  { id: 'armor', name: 'Reliquary Plate', kind: 'survival', maxKey: 'upArmorMax', describe: (c) => `Take ${pct(c.upArmor)} less damage from enemies` },
-  { id: 'speed', name: 'Pilgrim’s Stride', kind: 'survival', maxKey: 'upSpeedMax', describe: (c) => `+${pct(c.upSpeed)} move speed` },
-  { id: 'leech', name: 'Blood Tithe', kind: 'survival', maxKey: 'upLeechMax', describe: (c) => `+${Number((c.upLeech * 5).toFixed(1))} HP healed every 5 kills` },
-  { id: 'dash', name: 'Second Wind', kind: 'survival', maxKey: 'upDashMax', describe: () => '+1 dash charge' },
-  { id: 'pickup', name: 'Gathering Hand', kind: 'survival', maxKey: 'upPickupMax', describe: (c) => `+${pct(c.upPickup)} shard pickup range` },
+  { id: 'damage', name: 'Higher Caliber', kind: 'offense', maxKey: 'upDamageMax', describe: (c) => `+${pct(c.upDamage)} damage. What a kill does not need carries on into the next enemy` },
+  { id: 'fireRate', name: 'Match Trigger', kind: 'offense', maxKey: 'upFireRateMax', describe: (c) => `+${pct(c.upFireRate)} fire rate` },
+  { id: 'reload', name: 'Reload Drills', kind: 'offense', maxKey: 'upReloadMax', describe: (c) => `+${pct(c.upReload)} reload speed` },
+  { id: 'magazine', name: 'Extendo-Mag', kind: 'offense', maxKey: 'upMagazineMax', describe: (c) => `+${pct(c.upMagazine)} magazine size` },
+  { id: 'maxHp', name: 'Beefcake', kind: 'survival', maxKey: 'upMaxHpMax', describe: (c) => `+${c.upMaxHp} max HP, healed at once` },
+  { id: 'armor', name: 'Thicker Skin', kind: 'survival', maxKey: 'upArmorMax', describe: (c) => `Take ${pct(c.upArmor)} less damage from enemies` },
+  { id: 'speed', name: 'Fitness Training', kind: 'survival', maxKey: 'upSpeedMax', describe: (c) => `+${pct(c.upSpeed)} move speed` },
+  { id: 'leech', name: 'Vampire Survivor', kind: 'survival', maxKey: 'upLeechMax', describe: (c) => `+${Number((c.upLeech * 5).toFixed(1))} HP healed every 5 kills` },
+  { id: 'dash', name: 'Extra Dash', kind: 'survival', maxKey: 'upDashMax', describe: () => '+1 dash charge' },
+  { id: 'pickup', name: 'Chick Magnet', kind: 'survival', maxKey: 'upPickupMax', describe: (c) => `+${pct(c.upPickup)} shard pickup range` },
 ];
 
 export type UpgradeStacks = Record<UpgradeId, number>;

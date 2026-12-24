@@ -104,7 +104,7 @@ export class PlayerHud {
     if (this.changed('gasWarn', warn)) this.els.gas.classList.toggle('warning', warn);
   }
 
-  /** Last Rites filled the magazine: the count jumps. */
+  /** Fall in Line filled the magazine: the count jumps. */
   public flashAmmo(): void {
     this.els.ammoNow.animate([{ transform: 'scale(1.7)', color: '#ffffff' }, { transform: 'scale(1)' }], { duration: 380, easing: 'ease-out' });
   }
@@ -149,7 +149,7 @@ export class PlayerHud {
       const { def, rarity } = gun.weapon;
       e.weaponName.textContent = `${rarity.name} ${def.name}`;
       e.weaponName.style.color = rarity.color;
-      e.powers.textContent = POWERS.filter((p) => gun.powers[p.id]).map((p) => (gun.hasEvolved(p.id) ? `${p.name} +` : p.name)).join(' · ');
+      e.powers.textContent = POWERS.filter((p) => gun.powers[p.id]).map((p) => (gun.hasEvolved(p.id) ? `${p.name} +` : p.name)).join('\n');
       e.ammoMax.textContent = `/ ${gun.stats.magazine}`;
     }
     const reloading = gun.reloadLeft > 0;

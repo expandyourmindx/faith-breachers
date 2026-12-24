@@ -35,9 +35,9 @@ export interface WeaponDef {
   scatter?: { pelletsKey: NumericKey; sideKey: NumericKey; upKey: NumericKey; rangeKey: NumericKey };
   /** Every round goes through everyone in line, this wide (m). */
   piercingWidthKey?: NumericKey;
-  /** Shards that Harvest needs for one round. Without: 1. */
+  /** Shards that You're Worth More as Ammo needs for one round. Without: 1. */
   shardsPerRoundKey?: NumericKey;
-  /** Kills per round that the evolved Last Rites asks for. Without: `lastRitesRefillPerRound`. */
+  /** Kills per round that the evolved Fall in Line asks for. Without: `lastRitesRefillPerRound`. */
   refillKillsKey?: NumericKey;
   crateWeightKey: NumericKey;
   /** Lowest rarity this weapon can drop at. */

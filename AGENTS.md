@@ -141,18 +141,18 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
   | Double Barrel | Wide, flat oval of pellets, two shells, short range. Poor against stragglers, best against a packed crowd |
   | Vetterli | Slow, and every round goes through everyone in line. Rewards finding the line |
 
-- **Guns that kill many at once** need their own `shardsPerRoundKey` (Harvest) and `refillKillsKey` (Last Rites+), or they never have to reload.
+- **Guns that kill many at once** need their own `shardsPerRoundKey` (You're Worth More as Ammo) and `refillKillsKey` (Fall in Line+), or they never have to reload.
 - **XP:** only from shards. A kill gives none; the enemy drops one where it died, worth its `*Xp` value. Shards never expire, and above `shardMergeAt` the farthest merge without losing value. Level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build, so do not add XP bonuses. Past it, XP is lost until the exit opens.
 - **The dare** (`run.feeding`, `run.relicTier`, `relicFeed*`): once the exit is open and the player is at the max level, XP makes the relic at least Rare, then Epic, then Legendary. The gas swallows the exit's circle over `gasSqueezeSec`, so there is no room to kite and no way to stay for good. It must only count while the player could leave: when all XP past the max level fed it, waiting was simply the right thing to do and Legendary was guaranteed.
 - **Draft:** most levels offer three stat upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap. A run fills about half the list, so builds differ.
-- **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Hammerfall's endless bounce is left in on purpose for now, for the user's friends to find; do not patch it until asked. Six exist: Last Rites, Empty Hand, Battering Ram, Hammerfall, Harvest, Return to Sender.
+- **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Taste My Boot's endless bounce is left in on purpose for now, for the user's friends to find; do not patch it until asked. Six exist (code ids in brackets, which keep their old names): Fall in Line (`lastRites`), Back the Fuck Up! (`emptyHand`), Make Way for Royalty (`batteringRam`), Taste My Boot (`hammerfall`), You're Worth More as Ammo (`harvest`), Return to Sender.
 - **Evolutions:** a crate that still holds the gun it opened with can evolve one owned power instead (`Q`). Each power evolves once, and that uses the crate up. This is what keeps POIs worth a detour after the first good gun. Check with `loadout.hasEvolved(id)`. One that is not plain to see in the world needs a sign on the HUD: gold ammo count for rounds that go through everyone, a jump and `power:refill` for anything given back.
 - **Relics (the meta loop, like Tarkov):** each player has a shelf of relics (`RelicStash`, `localStorage` `fb-relics-v2`), with any number of copies of each. The shelf is saved up to be burned: see Ascension. A run starts in the nave, facing the player's shelf: `[E]` on a niche takes that relic, on the one in hand puts it back. The relic in hand is already in effect inside the HQ, so it can be tried. It only leaves the shelf at the crossing (`takeChosen`, in `onCrossPortal`), and nothing is chosen at the start of the next run. Extracting brings it home plus the altar's relic, which is marked `fresh` and turns in its niche until taken; dying, quitting or closing the page after the crossing loses it.
   - **Rarity** belongs to the relic and never changes: Common, Rare, Epic, Legendary. The altar rolls a rarity by `relicWeight*`, then a built relic of it. `run.relicTier` sets the lowest rarity it can be. Rarities with nothing built yet are skipped.
   - `RELICS` lists every planned relic so a shelf can show a slot for each; `built: false` ones never drop.
   - **Co-op:** each player brings their own stash from their own machine, and gets their own `PlayerRelics`.
   - `[G]` uses every relic in effect that has a move.
-  - **Seraph's Feather** (Legendary): `seraphAirJumps` more air jumps, glide while holding Space (`controls.glideFall`), Hammerfall counts the fall `seraphSlamMult` times as high.
+  - **Seraph's Feather** (Legendary): `seraphAirJumps` more air jumps, glide while holding Space (`controls.glideFall`), Taste My Boot counts the fall `seraphSlamMult` times as high.
   - **The Severed Halo** (Legendary, `[G]`): flies `haloRange` out and homes back to the player, hitting Hosts under it every `haloTick`. Its mesh stays in the scene, hidden, for the warm-up.
   - **Last Trumpet** (Legendary, `[G]`): one blast that kills Hosts and wheels within `trumpetRadius` and knocks down beyond. Starts charged; each wheel killed adds `trumpetPerWheel`.
   - **Bloodied Grail** (Legendary): healing past full HP becomes a shield (up to `grailShieldMax` times max HP, fading at `grailDecay`) that takes hits before HP. The gas goes through it. Kill heals work in the gas, level-ups no longer heal.
@@ -161,7 +161,7 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
   - **Pilgrim's Compass** (Rare): arrow and distance to the nearest closed crate, and the first crate is one rarity better. **Trench Rosary** (Rare): once per run a killing blow leaves 1 HP and `rosaryGrace` seconds in which nothing hurts, the gas included.
   - Not built: Vigil Bell, Martyr's Bandolier (as written it would do almost nothing: hardly any kills happen during a reload), Crown of Thorns, Shepherd's Crook, Obelisk Shard.
 
-- **Clashes:** Harvest keeps the magazine full, Last Rites and Empty Hand want it empty. `clashes` in `POWERS` puts a warning on the card.
+- **Clashes:** You're Worth More as Ammo keeps the magazine full, Fall in Line and Back the Fuck Up! want it empty. `clashes` in `POWERS` puts a warning on the card.
 - **Damage carries over:** what a kill does not use hits the next enemy in line, so damage is never wasted on Hosts.
 - **Kills not made by a bullet** must go through `creditKills` in `main.ts`, or they give no heal and do not count.
 - **The clock:** the run's time drives the horde, never the player's level. Each row of `timeline` sets the limits and shares at one minute. The order is Hosts, Quicks, the wheel, Toughs. It gets harder through numbers first; health only rises after 10 minutes. Goal: still holding at 10 minutes, overwhelming by 12.
@@ -316,10 +316,10 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `maxLevel`, `xpBase`, `xpStep`, `levelUpHeal` | 25, 5, 6, 5 | Level curve, in XP |
 | `hostXp`, `quickXp`, `toughXp`, `wheelXp` | 1, 1, 6, 20 | Shard value |
 | `shardPickupRadius`, `shardPullSpeed`, `shardMergeAt` | 4.5, 42, 350 | Shard pickup. Pull speed must stay above the player's top speed |
-| `killHealOn`, `killHeal` | true, 0.1 | HP per kill for everyone. Blood Tithe adds to it |
+| `killHealOn`, `killHeal` | true, 0.1 | HP per kill for everyone. Vampire Survivor adds to it |
 | `pistol*`, `smg*`, `shotgun*`, `rifle*` | | Damage (per pellet), shots/s, magazine, reload, recoil per gun |
 | `shotgunPellets`, `shotgunSpread*`, `shotgunRange`, `rifleWidth` | 12, 13° / 4°, 32, 0.25 | Pellets and their oval, how far they reach, how wide a rifle round hits |
-| `*ShardsPerRound`, `*RefillKills` | | What Harvest and Last Rites+ ask of the shotgun and rifle |
+| `*ShardsPerRound`, `*RefillKills` | | What You're Worth More as Ammo and Fall in Line+ ask of the shotgun and rifle |
 | `up<Name>`, `up<Name>Max` | | Bonus per pick, and how often it can be picked |
 | `pushDuration` | 25 | Seconds per push. Breathers are in the timeline |
 | `enemyLeashDistance` | 130 | Hunters further away rejoin near the player |

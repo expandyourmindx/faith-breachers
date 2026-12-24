@@ -1617,6 +1617,8 @@ body.mode-dev #ph-vitals {
 
 #ph-powers {
   font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-line;
   color: #ffc247;
 }
 

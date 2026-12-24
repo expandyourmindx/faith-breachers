@@ -47,9 +47,9 @@ export class Loadout {
   private cooldown = 0;
   /** The rarity of the gun the run started with, or -1 once another has been equipped. */
   private starterTier = -1;
-  /** Harvest: part of a round loaded so far. */
+  /** You're Worth More as Ammo: part of a round loaded so far. */
   private partRound = 0;
-  /** Kills made with the Last Rites rounds of this magazine. */
+  /** Kills made with the Fall in Line rounds of this magazine. */
   private ritesKills = 0;
   private readonly cfg: GameplayConfig;
 
@@ -111,12 +111,12 @@ export class Loadout {
     return this.powers[id] && this.evolved[id];
   }
 
-  /** Harvest can load more than the magazine holds. */
+  /** You're Worth More as Ammo can load more than the magazine holds. */
   private get maxAmmo(): number {
     return Math.round(this.stats.magazine * (this.powers.harvest ? Math.max(1, this.cfg.harvestOverfill) : 1));
   }
 
-  /** Harvest: a shard loads a round, or takes that much off the reload in progress. Big guns need several. */
+  /** You're Worth More as Ammo: a shard loads a round, or takes that much off the reload in progress. Big guns need several. */
   public loadShard(): void {
     const key = this.weapon.def.shardsPerRoundKey;
     const part = 1 / Math.max(1, key ? this.cfg[key] : 1);
@@ -138,13 +138,13 @@ export class Loadout {
     return this.powers.lastRites && this.ammo <= this.ritesRounds;
   }
 
-  /** True while the next round goes through everyone: Last Rites, or a round Harvest loaded past the magazine. */
+  /** True while the next round goes through everyone: Fall in Line, or a round You're Worth More as Ammo loaded past the magazine. */
   public get tearing(): boolean {
     if (this.hasEvolved('harvest') && this.ammo > this.stats.magazine) return true;
     return this.inLastRounds;
   }
 
-  /** Call after every shot with its kills. Last Rites, evolved: true if that filled the magazine. */
+  /** Call after every shot with its kills. Fall in Line, evolved: true if that filled the magazine. */
   public shotKilled(kills: number): boolean {
     // The round is spent already, so the first of them leaves one less in the magazine
     if (!this.hasEvolved('lastRites') || this.ammo >= this.ritesRounds) return false;

@@ -11,15 +11,15 @@ import { WorldParams } from '../world/types';
 const MELEE_CONE = 0.35;
 const RETURN_CONE = 0.2;
 
-/** Melee and the powers of one player. Last Rites and Harvest only change the gun, so `Loadout` has those. */
+/** Melee and the powers of one player. Fall in Line and You're Worth More as Ammo only change the gun, so `Loadout` has those. */
 export class PlayerPowers {
   /** Kills made by a power rather than a bullet. */
   public onKills?: (count: number) => void;
   /** Camera shake, 0-1. */
   public onImpact?: (strength: number) => void;
-  /** Battering Ram, evolved: one dash back. */
+  /** Make Way for Royalty, evolved: one dash back. */
   public onDashRefund?: () => void;
-  /** Hammerfall, evolved: up into the air, in meters. */
+  /** Taste My Boot, evolved: up into the air, in meters. */
   public onLaunch?: (height: number) => void;
 
   private meleeWait = 0;

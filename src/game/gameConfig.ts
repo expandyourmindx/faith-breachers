@@ -81,7 +81,7 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   shardPullSpeed: 42, // m/s; faster than any player can run, so a pulled shard always arrives
   shardMergeAt: 350, // more shards than this on the ground start to merge
   killHealOn: true,
-  killHeal: 0.1, // HP per kill for everyone; Blood Tithe adds to it
+  killHeal: 0.1, // HP per kill for everyone; Vampire Survivor adds to it
 
   // Weapons
   pistolDamage: 15,
@@ -103,8 +103,8 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   shotgunMagazine: 2,
   shotgunReload: 1.5,
   shotgunRecoil: 1.3,
-  shotgunShardsPerRound: 5, // for Harvest: a shell kills several at once
-  shotgunRefillKills: 20, // for Last Rites+: a crowd in line loses 25 to one shell
+  shotgunShardsPerRound: 5, // for You're Worth More as Ammo: a shell kills several at once
+  shotgunRefillKills: 20, // for Fall in Line+: a crowd in line loses 25 to one shell
   rifleDamage: 75,
   rifleWidth: 0.25,
   rifleFireRate: 1.3,
@@ -199,7 +199,7 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   // Seraph's Feather
   seraphAirJumps: 1, // on top of the usual double jump
   seraphGlideFall: 3, // m/s: the fastest you fall while holding Space
-  seraphSlamMult: 2, // Hammerfall counts the fall as this many times as high
+  seraphSlamMult: 2, // Taste My Boot counts the fall as this many times as high
   // The Severed Halo
   haloSpeed: 42, // m/s
   haloRange: 32, // meters out before it turns back
@@ -387,7 +387,7 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['shotgunReload', 'Shotgun reload (s)', 0.2, 5, 0.05],
     ['shotgunRecoil', 'Shotgun recoil', 0, 5, 0.05],
     ['shotgunShardsPerRound', 'Shotgun: shards per shell', 1, 20, 1],
-    ['shotgunRefillKills', 'Shotgun: Last Rites+ kills', 1, 60, 1],
+    ['shotgunRefillKills', 'Shotgun: Fall in Line+ kills', 1, 60, 1],
     ['rifleDamage', 'Rifle damage', 1, 300, 1],
     ['rifleWidth', 'Rifle bullet width (m)', 0, 2, 0.05],
     ['rifleFireRate', 'Rifle shots/s', 0.3, 6, 0.05],
@@ -395,7 +395,7 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['rifleReload', 'Rifle reload (s)', 0.2, 6, 0.05],
     ['rifleRecoil', 'Rifle recoil', 0, 5, 0.05],
     ['rifleShardsPerRound', 'Rifle: shards per round', 1, 20, 1],
-    ['rifleRefillKills', 'Rifle: Last Rites+ kills', 1, 60, 1],
+    ['rifleRefillKills', 'Rifle: Fall in Line+ kills', 1, 60, 1],
   ]),
   ...folder('Upgrades', [
     ['upDamage', 'Damage +', 0, 1, 0.01],
@@ -422,25 +422,25 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['powerLevel1', 'First at level', 2, 30, 1],
     ['powerLevel2', 'Second at level', 2, 30, 1],
     ['powerLevel3', 'Third at level', 2, 30, 1],
-    ['lastRitesShare', 'Last Rites: magazine share', 0, 1, 0.05],
-    ['lastRitesWidth', 'Last Rites: width (m)', 0, 3, 0.1],
-    ['lastRitesRefillPerRound', 'Last Rites+: kills per round', 1, 20, 0.5],
-    ['emptyHandBowlDown', 'Empty Hand+: time down', 0.1, 5, 0.1],
-    ['ramDashRefund', 'Battering Ram+: Hosts for a dash', 1, 40, 1],
-    ['hammerLaunch', 'Hammerfall+: launch (m)', 0, 30, 0.5],
+    ['lastRitesShare', 'Fall in Line: magazine share', 0, 1, 0.05],
+    ['lastRitesWidth', 'Fall in Line: width (m)', 0, 3, 0.1],
+    ['lastRitesRefillPerRound', 'Fall in Line+: kills per round', 1, 20, 0.5],
+    ['emptyHandBowlDown', 'Back Up+: time down', 0.1, 5, 0.1],
+    ['ramDashRefund', 'Royalty+: Hosts for a dash', 1, 40, 1],
+    ['hammerLaunch', 'Boot+: launch (m)', 0, 30, 0.5],
     ['returnPasses', 'Return+: passes', 1, 5, 1],
-    ['emptyHandRadius', 'Empty Hand: range', 0, 20, 0.5],
-    ['emptyHandPush', 'Empty Hand: push', 0, 50, 1],
-    ['emptyHandDown', 'Empty Hand: time down', 0.1, 5, 0.1],
-    ['ramDashRadius', 'Battering Ram: range', 0, 10, 0.1],
-    ['ramDashPush', 'Battering Ram: push', 0, 50, 1],
-    ['ramDashDown', 'Battering Ram: time down', 0.1, 5, 0.1],
-    ['hammerBase', 'Hammerfall: crater', 0, 10, 0.1],
-    ['hammerPerMeter', 'Hammerfall: + per meter', 0, 2, 0.05],
-    ['hammerMax', 'Hammerfall: largest', 1, 30, 0.5],
-    ['hammerDamage', 'Hammerfall: damage', 0, 500, 5],
-    ['hammerShock', 'Hammerfall: shock ×', 1, 4, 0.1],
-    ['harvestOverfill', 'Harvest: most ×', 1, 5, 0.25],
+    ['emptyHandRadius', 'Back Up: range', 0, 20, 0.5],
+    ['emptyHandPush', 'Back Up: push', 0, 50, 1],
+    ['emptyHandDown', 'Back Up: time down', 0.1, 5, 0.1],
+    ['ramDashRadius', 'Royalty: range', 0, 10, 0.1],
+    ['ramDashPush', 'Royalty: push', 0, 50, 1],
+    ['ramDashDown', 'Royalty: time down', 0.1, 5, 0.1],
+    ['hammerBase', 'Boot: crater', 0, 10, 0.1],
+    ['hammerPerMeter', 'Boot: + per meter', 0, 2, 0.05],
+    ['hammerMax', 'Boot: largest', 1, 30, 0.5],
+    ['hammerDamage', 'Boot: damage', 0, 500, 5],
+    ['hammerShock', 'Boot: shock ×', 1, 4, 0.1],
+    ['harvestOverfill', 'Ammo: most ×', 1, 5, 0.25],
     ['returnReach', 'Return: reach', 1, 12, 0.25],
     ['returnWindow', 'Return: window (s)', 0.05, 1, 0.01],
     ['returnSpeed', 'Return: speed', 10, 100, 1],
