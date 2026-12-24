@@ -171,6 +171,17 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   faithDamage: 10, // per blow
   faithHitSec: 4, // seconds between their blows
   faithHurt: 0.08, // share of the horde's contact damage they take. Bullets hurt them in full
+  // Follow Me
+  followWidth: 1.6, // meters
+  followDrySec: 4, // seconds after the slide until unlit fuel is gone
+  followBurnSec: 2,
+  followDamage: 20, // to each enemy, once
+  followAgain: 2, // seconds until fire can hurt the same enemy again. Keep it at or above the burn time, or chained slides stack
+  followSelfDamage: 8, // to a player standing in it
+  followSelfTick: 0.5, // seconds between those
+  followSpreadSec: 1.5, // evolved: seconds a Host runs burning before the damage
+  followJumps: 2, // evolved: how many bodies away from the trail it can get
+  followSpreadMax: 24, // evolved: it stops spreading while this many burn
   // Relics. The altar rolls a rarity by these weights, then a relic of that rarity
   relicWeightCommon: 55,
   relicWeightRare: 28,
@@ -459,6 +470,16 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['faithDamage', 'Faith: damage', 0, 100, 1],
     ['faithHitSec', 'Faith: s between blows', 0.2, 10, 0.1],
     ['faithHurt', 'Faith: harm from Hosts ×', 0, 1, 0.01],
+    ['followWidth', 'Follow Me: width (m)', 0.4, 6, 0.1],
+    ['followDrySec', 'Follow Me: dries in (s)', 0.5, 20, 0.5],
+    ['followBurnSec', 'Follow Me: burns (s)', 0.5, 10, 0.5],
+    ['followDamage', 'Follow Me: damage', 0, 200, 1],
+    ['followAgain', 'Follow Me: s to burn again', 0, 10, 0.5],
+    ['followSelfDamage', 'Follow Me: harm to you', 0, 50, 1],
+    ['followSelfTick', 'Follow Me: s between harm', 0.1, 2, 0.1],
+    ['followSpreadSec', 'Follow Me+: burning run (s)', 0.2, 6, 0.1],
+    ['followJumps', 'Follow Me+: jumps', 0, 10, 1],
+    ['followSpreadMax', 'Follow Me+: burning at once', 0, 200, 1],
   ]),
   ...folder('Melee', [
     ['meleeRange', 'Range', 1, 12, 0.25],

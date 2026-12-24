@@ -95,6 +95,8 @@ export interface AudioEventMap {
   'power:die_first': { position: Vec3Like };
   /** Fired for each Host that changes sides. */
   'power:faith': { position: Vec3Like };
+  /** Fired when a trail of fuel catches fire. */
+  'power:fuel_lit': { position: Vec3Like };
   /** Fired when the Severed Halo is thrown. */
   'relic:halo': { position: Vec3Like };
   /** An evolution gave back a magazine or a dash. */

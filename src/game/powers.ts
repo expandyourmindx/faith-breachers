@@ -1,7 +1,7 @@
 import type { WeaponDef } from './weapons';
 import { GameplayConfig } from './gameConfig';
 
-export type PowerId = 'lastRites' | 'emptyHand' | 'batteringRam' | 'hammerfall' | 'harvest' | 'youDieFirst' | 'haveFaith';
+export type PowerId = 'lastRites' | 'emptyHand' | 'batteringRam' | 'hammerfall' | 'harvest' | 'youDieFirst' | 'haveFaith' | 'followMe';
 
 export interface PowerDef {
   id: PowerId;
@@ -24,6 +24,7 @@ export const POWERS: readonly PowerDef[] = [
   { id: 'harvest', name: "You're Worth More as Ammo", move: 'Run through shards', effect: () => 'Shards load your gun as you collect them, even past a full magazine', evolved: () => 'Rounds past a full magazine tear through everyone in line', clashes: ['lastRites', 'emptyHand'] },
   { id: 'youDieFirst', name: 'You Die First', move: 'Kill wheels the moment they appear', effect: (c) => `Kill a wheel within ${c.dieFirstWindow} seconds of it appearing and it explodes, killing the Hosts around it. Wheels come from the start of the run`, evolved: () => 'The explosion calls in the next wheel at once' },
   { id: 'haveFaith', name: 'Have a Little Faith', move: 'Press F to shove', effect: (c) => `Hosts you shove change sides and draw the horde away from you. Up to ${c.faithMax} at a time, for ${c.faithSec} seconds. Mind your aim: bullets do not take sides`, evolved: () => 'A Host that kills one of yours takes its place' },
+  { id: 'followMe', name: 'Follow Me', move: 'Slide, then shoot the trail', effect: (c) => `Your slides leave a trail of fuel. Shoot it within ${c.followDrySec} seconds and all of it burns. You too, if you stand in it`, evolved: () => 'Burning Hosts keep running and set fire to those they touch' },
 ];
 
 export type OwnedPowers = Record<PowerId, boolean>;

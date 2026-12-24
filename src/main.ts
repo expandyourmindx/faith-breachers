@@ -30,6 +30,7 @@ import { BallisticsSystem, projectMuzzleToWorld } from './player/ballistics';
 import { HostSystem } from './enemies/hostSystem';
 import { shootThrough, ShotTargets } from './enemies/shotTargets';
 import { HOST_TYPES, hostTypeIndex, HostTypeId } from './game/enemyTypes';
+import { FuelTrail } from './world/fuelTrail';
 import { Puffs } from './world/puffs';
 import { XpShards } from './world/xpShards';
 import { bindRunSounds } from './audio/runSounds';
@@ -458,7 +459,8 @@ const throneAngels = new ThroneAngelSystem(scene, initialEnemyCfg);
 const hosts = new HostSystem(scene, gameplay);
 const shards = new XpShards(scene, gameplay);
 const puffs = new Puffs(scene);
-const powers = new PlayerPowers(gameplay, loadout, hosts, throneAngels, puffs);
+const powers = new PlayerPowers(gameplay, loadout, hosts, throneAngels, puffs, new FuelTrail(scene, gameplay, puffs));
+hosts.onFlame = (x, y, z) => puffs.emit('flame', x + Math.random() - 0.5, y, z + Math.random() - 0.5, 0, 1, 0, 0.17);
 const relicStash = new RelicStash();
 const ascension = new Ascension();
 /** In the Reliquary, close enough to the war table to burn the shelf. */
@@ -897,6 +899,8 @@ const GOLDEN_ANGLE = 2.39996;
 const pelletDirTmp = new THREE.Vector3();
 const camAxisTmp = new THREE.Vector3();
 
+const lightFuel = (x: number, y: number, z: number): void => powers.roundHit(x, y, z);
+
 function fireShot(tearsThrough: boolean): void {
   const recoil = gameplay[loadout.weapon.def.recoilKey];
   controls.cancelSprint();
@@ -931,8 +935,9 @@ function fireShot(tearsThrough: boolean): void {
     );
     if (!live) continue;
     kills += shootThrough(
-      shotTargets, camera.position, pelletDirTmp, hit.hit ? hit.distance : range, damage, through, width, sampler, params
+      shotTargets, camera.position, pelletDirTmp, hit.hit ? hit.distance : range, damage, through, width, sampler, params, lightFuel
     );
+    if (hit.hit) lightFuel(hit.point.x, hit.point.y, hit.point.z);
   }
   if (!live) return;
   creditKills(kills);
@@ -954,6 +959,12 @@ hosts.onPowerKill = () => creditKills(1);
 relics.onKills = creditKills;
 relics.onImpact = (strength) => controls.addShake(strength);
 powers.onImpact = (strength) => controls.addShake(strength);
+powers.onBurnPlayer = (_player, rawDamage) => {
+  if (!canBeHurt() || relics.graceLeft > 0) return;
+  controls.kickCamera(0.03, 0.02);
+  hud.triggerDamageFlash(0.8);
+  damagePlayer(rawDamage * loadout.damageTakenMult);
+};
 powers.onDashRefund = () => {
   controls.refundDash();
   hud.flashDash();
@@ -2031,7 +2042,7 @@ function animate(now: number): void {
     director.update(dt, run.hordeSec, run.phase === 'holdout', awake, poiCaptures.inRing);
     const { now, spawnRate } = director;
     updateFacing();
-    powers.update(dt, camera.position, movementState.isDashing);
+    powers.update(dt, camera.position, movementState, players, sampler, params);
     relics.update(dt, feetTmp.copy(camera.position).setY(camera.position.y - controls.stats.eyeHeight), camera.position, sampler, params);
     if (playerShield > 0) playerShield = Math.max(0, playerShield - gameplay.grailDecay * dt);
     applyDirector();

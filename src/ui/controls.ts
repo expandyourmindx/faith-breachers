@@ -98,6 +98,10 @@ export interface PlayerMovementState {
   airJumpsLeft: number;
   isDashing: boolean;
   isSliding: boolean;
+  /** Counts up with every slide, so slides chained without a pause can be told apart. */
+  slides: number;
+  /** Ground under the feet, bridges included. */
+  groundY: number;
   isCrouching: boolean;
   isSlamming: boolean;
   isSprinting: boolean;
@@ -165,6 +169,7 @@ export class ExplorerControls {
   // Crouch / slide / slam state
   private currentEyeHeight = DEFAULT_PLAYER_STATS.eyeHeight;
   private isSliding = false;
+  private slides = 0;
   private isCrouching = false;
   private slideTimer = 0;
   private slideCooldownTimer = 0;
@@ -325,6 +330,8 @@ export class ExplorerControls {
       airJumpsLeft: this.airJumpsLeft,
       isDashing: this.dashTimer > 0,
       isSliding: this.isSliding,
+      slides: this.slides,
+      groundY: this.lastGround,
       isCrouching: this.isCrouching,
       isSlamming: this.isSlamming,
       isSprinting: this.isSprinting,
@@ -498,6 +505,7 @@ export class ExplorerControls {
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     if (horizSpeed >= SLIDE_MIN_SPEED && this.slideCooldownTimer <= 0 && !this.isSliding) {
       this.isSliding = true;
+      this.slides++;
       this.slideTimer = this.stats.slideDuration;
       this.slideCooldownTimer = this.stats.slideCooldown;
       const dir = this.computeWishDirection(false);

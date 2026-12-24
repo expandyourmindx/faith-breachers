@@ -49,6 +49,10 @@ const PREY_FRAMES = 20;
 const FOLLOW_DIST = 6;
 /** How far past touching a blow still lands: the crowd keeps a little distance. */
 const FIGHT_REACH = 0.6;
+/** Follow Me: burning robes, the gap across which fire still jumps, and flames per second. */
+const FIRE_TINT = [3.4, 1.15, 0.3] as const;
+const FIRE_GAP = 0.5;
+const FIRE_FLAMES = 18;
 /** Their robes and how far they lean into it, against 1 for the rest. */
 const FAITH_TINT = [1.0, 2.5, 5.2] as const;
 const FAITH_LEAN = 2.6;
@@ -106,6 +110,17 @@ interface Host {
   hitWait: number;
   hurtWait: number;
   prey: Host | null;
+  /** On fire (Follow Me, evolved): seconds left, whose fire, and how many more bodies it can jump on. */
+  fire: number;
+  fireOwner: number;
+  fireJumps: number;
+  /** Seconds until fire can hurt it again. */
+  fireWait: number;
+}
+
+/** Burning ground. */
+export interface FireArea {
+  touches(x: number, y: number, z: number, radius: number): boolean;
 }
 
 const hash = (cx: number, cz: number): number => ((cx * 73856093) ^ (cz * 19349663)) & GRID_MASK;
@@ -131,6 +146,8 @@ export class HostSystem implements ShotTargets {
   public onContact?: (player: number, damage: number) => void;
   /** Someone died of what `player`'s powers left behind, rather than of a shot or a blow of theirs. */
   public onPowerKill?: (player: number) => void;
+  /** Somebody on fire gives off a flame. */
+  public onFlame?: (x: number, y: number, z: number) => void;
   /** Have a Little Faith, evolved, per player: whoever kills a convert becomes one. */
   public readonly faithSpreads: boolean[] = [];
 
@@ -147,9 +164,12 @@ export class HostSystem implements ShotTargets {
   private readonly fronts: number[] = [];
   private frontTimer = 0;
 
-  private traced: Host | null = null;
+  public traced: Host | null = null;
   /** Everyone who fights for a player, collected every frame. */
   private readonly converts: Host[] = [];
+  private burning = false;
+  /** Hosts on fire, per player. */
+  private readonly fireCount: number[] = [];
   private readonly cfg: GameplayConfig;
   private readonly contactTimers: number[] = [];
   private readonly lastX: number[] = [];
@@ -338,6 +358,8 @@ export class HostSystem implements ShotTargets {
     h.hitWait = 0;
     h.hurtWait = 0;
     h.prey = null;
+    h.fire = 0;
+    h.fireWait = 0;
     this.hosts.push(h);
     this.alive++;
   }
@@ -440,6 +462,71 @@ export class HostSystem implements ShotTargets {
       count++;
     }
     return count;
+  }
+
+  /**
+   * Follow Me: burns everyone in `area` who has not burned lately. Returns the kills. With `spreads` they keep running
+   * instead, light those they touch, and take the damage once they burn out.
+   */
+  public burn(player: number, area: FireArea, spreads: boolean): number {
+    const { cfg } = this;
+    let kills = 0;
+    for (const h of this.hosts) {
+      if (!h.alive || h.fire > 0 || h.fireWait > 0 || !area.touches(h.x, h.y, h.z, HOST_TYPES[h.type].radius)) continue;
+      if (spreads) {
+        this.ignite(h, player, cfg.followJumps);
+        continue;
+      }
+      h.fireWait = cfg.followAgain;
+      h.hp -= cfg.followDamage;
+      h.stagger = 1;
+      if (h.hp > 0) continue;
+      this.kill(h);
+      kills++;
+    }
+    return kills;
+  }
+
+  private ignite(h: Host, player: number, jumps: number): void {
+    h.fire = this.cfg.followSpreadSec;
+    h.fireOwner = player;
+    h.fireJumps = jumps;
+    this.burning = true;
+  }
+
+  /** Burning Hosts light those they touch, as long as fewer than `followSpreadMax` burn for that player. */
+  private spreadFire(dt: number): void {
+    const { cfg, hosts } = this;
+    this.burning = false;
+    this.fireCount.fill(0);
+    for (const h of hosts) if (h.alive && h.fire > 0) this.fireCount[h.fireOwner] = (this.fireCount[h.fireOwner] ?? 0) + 1;
+    for (const h of hosts) {
+      if (!h.alive || h.fire <= 0) continue;
+      this.burning = true;
+      if (Math.random() < FIRE_FLAMES * dt) this.onFlame?.(h.x, h.y + HOST_HEIGHT * HOST_TYPES[h.type].height * (0.3 + Math.random() * 0.6), h.z);
+      h.fire -= dt;
+      if (h.fire <= 0) {
+        h.fire = 0;
+        h.fireWait = cfg.followAgain;
+        h.hp -= cfg.followDamage;
+        h.stagger = 1;
+        if (h.hp <= 0) {
+          this.kill(h);
+          this.onPowerKill?.(h.fireOwner);
+        }
+        continue;
+      }
+      if (h.fireJumps <= 0) continue;
+      const reach = HOST_TYPES[h.type].radius;
+      for (const o of hosts) {
+        if (this.fireCount[h.fireOwner] >= cfg.followSpreadMax) break;
+        if (!o.alive || o.fire > 0 || o.fireWait > 0) continue;
+        const r = (reach + HOST_TYPES[o.type].radius) * cfg.hostSpacing + FIRE_GAP;
+        if ((o.x - h.x) ** 2 + (o.z - h.z) ** 2 > r * r || Math.abs(o.y - h.y) > HOST_HEIGHT) continue;
+        this.ignite(o, h.fireOwner, h.fireJumps - 1);
+        this.fireCount[h.fireOwner]++;
+      }
+    }
   }
 
   private convert(h: Host, player: number): void {
@@ -576,6 +663,7 @@ export class HostSystem implements ShotTargets {
     this.returnSpot.age += dt;
     const touching = this.walk(dt, players, sampler, params, collisions);
     if (this.converts.length > 0) this.fight(dt);
+    if (this.burning) this.spreadFire(dt);
     if (touching) this.touch(players);
     this.moan(dt, players);
     this.draw(dt);
@@ -676,6 +764,7 @@ export class HostSystem implements ShotTargets {
         h.distSq = (near.x - h.x) ** 2 + (near.z - h.z) ** 2;
         continue;
       }
+      if (h.fireWait > 0) h.fireWait -= dt;
       if (h.shockIn > 0) h.shockIn -= dt;
       const down = h.down > 0 && h.shockIn <= 0;
       if (down) {
@@ -959,7 +1048,7 @@ export class HostSystem implements ShotTargets {
       motion[a + 2] = h.stagger;
       motion[a + 3] = h.faith >= 0 ? FAITH_LEAN : 1;
       const shade = 0.82 + (h.phase % 1) * 0.36;
-      const tint = h.faith >= 0 ? FAITH_TINT : def.tint;
+      const tint = h.fire > 0 && h.alive ? FIRE_TINT : h.faith >= 0 ? FAITH_TINT : def.tint;
       this.tint.setRGB(tint[0] * shade, tint[1] * shade, tint[2] * shade).toArray(color, n * 3);
       n++;
     }

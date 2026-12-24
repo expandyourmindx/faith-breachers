@@ -140,6 +140,7 @@ def sounds(v):
         "power_hammerfall": (1.0, 1, lambda: drive(mix((tone(1.3, 70, 24, 3.5), 1, 0), (noise(1.4, 900, 30, 4, 0.001, v), 1, 0), (tone(1.2, 110, 105, 3, partials=BELL), 0.4, 0.02)), 2.2)),
         "power_die_first": (1.0, 2, lambda: drive(mix((noise(1.6, 1500 * p, 30, 4.5, 0.001, v, 200), 1, 0), (tone(1.0, 78 * p, 24, 4.5), 1, 0), (tone(0.9, 233, 180, 6, partials=METAL), 0.45, 0.02)), 2.4)),
         "power_faith": (0.6, 2, lambda: mix((tone(1.1, 196 * p, 392 * p, 2.4, 0.08, HORN, 0.6), 0.8, 0), (tone(1.4, 784 * p, 784 * p, 3, partials=BELL), 0.5, 0.1))),
+        "power_fuel_lit": (0.8, 2, lambda: mix((noise(0.5, 2600 * p, 80, 7, 0.03, v, 300), 1, 0), (noise(2.0, 700 * p, 60, 1.6, 0.12, v + 9), 0.6, 0.08))),
         "relic_halo": (0.95, 1, lambda: drive(mix((tone(1.5, 196, 190, 2.6, partials=METAL), 1, 0), (noise(0.12, 4200, 200, 28, 0.0005, v), 1, 0), (tone(0.6, 90, 40, 8), 0.8, 0)), 1.8)),
         "power_refill": (0.8, 1, lambda: mix((noise(0.05, 5200, 900, 60, 0.0005, v), 1, 0), (tone(0.5, 440, 440, 7, partials=METAL), 0.8, 0.02), (tone(0.7, 660, 660, 5, partials=BELL), 0.7, 0.1))),
         # Movement

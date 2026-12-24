@@ -20,6 +20,7 @@ interface PuffKind {
 const KINDS = {
   fireball: { from: new THREE.Color(0.72, 0.24, 0.045), to: new THREE.Color(0.1, 0.03, 0.02), life: 0.55, drag: 5, rise: 5, stretch: 1, grow: 0.3 },
   smoke: { from: new THREE.Color(0.045, 0.034, 0.03), to: new THREE.Color(0.09, 0.065, 0.055), life: 1.5, drag: 2.6, rise: 3, stretch: 0.9, grow: 0.25 },
+  flame: { from: new THREE.Color(0.72, 0.3, 0.05), to: new THREE.Color(0.2, 0.04, 0.015), life: 0.45, drag: 2, rise: 4, stretch: 3.4, grow: 0.2 },
   dust: { from: new THREE.Color(0.15, 0.1, 0.065), to: new THREE.Color(0.08, 0.05, 0.035), life: 0.7, drag: 1.2, rise: 1, stretch: 0.7, grow: 0.35 },
 } satisfies Record<string, PuffKind>;
 

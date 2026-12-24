@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { audioBus } from '../audio/events';
+import type { FireArea } from './hostSystem';
 import { ShotTargets } from './shotTargets';
 import { WorldSampler } from '../world/biomes';
 import { patchMaterialWithSharedFog } from '../world/sharedFog';
@@ -153,6 +154,8 @@ interface EnemyInstance {
   ramRest: number;
   /** Seconds since it spawned, or came back at a new spot. */
   age: number;
+  /** Seconds until burning fuel can hurt it again. */
+  fireWait: number;
   /** 1 or -1: which way it circles while waiting for its turn. */
   orbitDir: number;
   /** Rock wall it is going around (-1 for none), and which way: 1 or -1. */
@@ -435,7 +438,7 @@ export class ThroneAngelSystem implements ShotTargets {
   private playerTurn = 0;
   private lastPX = 0;
   private lastPZ = 0;
-  private traced: EnemyInstance | null = null;
+  public traced: EnemyInstance | null = null;
 
   public get hunting(): boolean {
     return this.hordeHunting;
@@ -729,6 +732,7 @@ export class ThroneAngelSystem implements ShotTargets {
       ramDuration: 0,
       ramRest: 0,
       age: 0,
+      fireWait: 0,
       orbitDir: Math.random() < 0.5 ? 1 : -1,
       wall: -1,
       wallSide: 1,
@@ -968,6 +972,21 @@ export class ThroneAngelSystem implements ShotTargets {
     let kills = 0;
     for (const e of this.enemies) {
       if (!e.alive || (e.x - x) ** 2 + (e.z - z) ** 2 > (radius + HIT_RADIUS) ** 2) continue;
+      e.hp -= damage;
+      e.hitFlashTimer = 0.14;
+      if (e.hp > 0) continue;
+      this.shatter(e, sampler, params);
+      kills++;
+    }
+    return kills;
+  }
+
+  /** Damages every wheel in `area` once, then not again for `again` seconds. Returns the kills. */
+  public burn(area: FireArea, damage: number, again: number, sampler: WorldSampler, params: WorldParams): number {
+    let kills = 0;
+    for (const e of this.enemies) {
+      if (!e.alive || e.fireWait > 0 || !area.touches(e.x, sampler.groundHeight(e.x, e.z, params), e.z, HIT_RADIUS)) continue;
+      e.fireWait = again;
       e.hp -= damage;
       e.hitFlashTimer = 0.14;
       if (e.hp > 0) continue;
@@ -1223,6 +1242,7 @@ export class ThroneAngelSystem implements ShotTargets {
       const e = this.enemies[i];
       if (!e.alive) continue;
       e.age += dt;
+      if (e.fireWait > 0) e.fireWait -= dt;
 
       // Left far behind: rejoin on the spawn ring, so outrunning the horde never empties the map
       if (e.state === 'hunt' && Math.hypot(playerPos.x - e.x, playerPos.z - e.z) > this.leashDistance) {

@@ -5,11 +5,16 @@ import { ThroneAngelSystem } from '../enemies/throneAngel';
 import { GameplayConfig } from '../game/gameConfig';
 import { Loadout } from '../game/loadout';
 import { WorldSampler } from '../world/biomes';
+import { FuelTrail } from '../world/fuelTrail';
 import { Puffs } from '../world/puffs';
 import { WorldParams } from '../world/types';
+import type { PlayerMovementState } from '../ui/controls';
 
 /** How far to either side melee reaches: the cosine of the angle from where the player looks. */
 const MELEE_CONE = 0.35;
+/** Follow Me: how far beside the fuel a round still lights it, and from the eyes to the feet. Meters. */
+const LIGHT_REACH = 0.4;
+const EYE_TO_FEET = 2;
 
 /** Melee and the powers of one player. Fall in Line and You're Worth More as Ammo only change the gun, so `Loadout` has those. */
 export class PlayerPowers {
@@ -22,12 +27,18 @@ export class PlayerPowers {
   /** Taste My Boot, evolved: up into the air, in meters. */
   public onLaunch?: (height: number) => void;
 
+  /** Follow Me: a player in `players` stands in this one's fire. */
+  public onBurnPlayer?: (player: number, damage: number) => void;
+
   private meleeWait = 0;
   /** Hosts bowled over in this dash, and whether it has been paid back yet. */
   private dashCount = 0;
   private dashPaid = false;
   /** You Die First: the wheel that comes early has been sent. */
   private sentFirstWheel = false;
+  /** Follow Me: the slide that made the trail, and seconds until the fire hurts each player again. */
+  private lastSlide = -1;
+  private readonly burnWait: number[] = [];
 
   constructor(
     private readonly cfg: GameplayConfig,
@@ -35,6 +46,7 @@ export class PlayerPowers {
     private readonly hosts: HostSystem,
     private readonly wheels: ThroneAngelSystem,
     private readonly puffs: Puffs,
+    private readonly trail: FuelTrail,
     /** Which player this is. */
     private readonly owner = 0
   ) {}
@@ -44,6 +56,8 @@ export class PlayerPowers {
     this.sentFirstWheel = false;
     this.dashCount = 0;
     this.dashPaid = false;
+    this.lastSlide = -1;
+    this.trail.clear();
   }
 
   /** `facing` is flat and unit length. False while the last swing is not over yet. */
@@ -106,11 +120,41 @@ export class PlayerPowers {
     if (this.loadout.hasEvolved('youDieFirst')) this.wheels.callNext();
   }
 
-  public update(dt: number, pos: THREE.Vector3, dashing: boolean): void {
+  /** A round of this player hit the ground, or a body standing at (x, y, z). Lights the fuel there. */
+  public roundHit(x: number, y: number, z: number): void {
+    if (this.trail.state !== 'wet' || !this.trail.touches(x, y, z, LIGHT_REACH) || !this.trail.light()) return;
+    this.burnWait.fill(0);
+    audioBus.emit('power:fuel_lit', { position: { x, y, z } });
+  }
+
+  private updateTrail(dt: number, pos: THREE.Vector3, move: PlayerMovementState, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
+    const { cfg, trail } = this;
+    if (move.isSliding && this.loadout.powers.followMe) {
+      if (move.slides !== this.lastSlide) {
+        this.lastSlide = move.slides;
+        trail.start();
+      }
+      if (move.grounded) trail.pour(pos.x, move.groundY, pos.z, sampler, params);
+    }
+    trail.update(dt);
+    if (trail.state !== 'lit') return;
+    const kills = this.hosts.burn(this.owner, trail, this.loadout.hasEvolved('followMe')) + this.wheels.burn(trail, cfg.followDamage, cfg.followAgain, sampler, params);
+    if (kills > 0) this.onKills?.(kills);
+    for (let i = 0; i < players.length; i++) {
+      this.burnWait[i] = (this.burnWait[i] ?? 0) - dt;
+      const p = players[i];
+      if (this.burnWait[i] > 0 || !trail.touches(p.x, p.y - EYE_TO_FEET, p.z, 0)) continue;
+      this.burnWait[i] = cfg.followSelfTick;
+      this.onBurnPlayer?.(i, cfg.followSelfDamage);
+    }
+  }
+
+  public update(dt: number, pos: THREE.Vector3, move: PlayerMovementState, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
     const { cfg } = this;
     this.meleeWait -= dt;
     this.hosts.faithSpreads[this.owner] = this.loadout.hasEvolved('haveFaith');
-    if (!dashing) {
+    this.updateTrail(dt, pos, move, players, sampler, params);
+    if (!move.isDashing) {
       this.dashCount = 0;
       this.dashPaid = false;
     } else if (this.loadout.powers.batteringRam) {
