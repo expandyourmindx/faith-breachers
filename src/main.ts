@@ -458,8 +458,13 @@ const shards = new XpShards(scene, gameplay);
 const powers = new PlayerPowers(gameplay, loadout, hosts, throneAngels);
 const relicStash = new RelicStash();
 const relics = new PlayerRelics(gameplay, noRelics(), hosts, throneAngels, scene);
-/** The relic taken off the shelf for this run. Lost on death. */
+/** The relic taken off the shelf for this run, at the crossing. Lost on death. */
 let carriedRelic: RelicId | null = null;
+/** The relic shelf niche the player looks at in their cell, or -1. */
+let shelfNiche = -1;
+const lookDirTmp = new THREE.Vector3();
+const cellSpawnTmp = new THREE.Vector3();
+const cellLookTmp = new THREE.Vector3();
 const feetTmp = new THREE.Vector3();
 const shotTargets: readonly ShotTargets[] = [hosts, throneAngels];
 /** Everyone the horde can go after. One player for now; co-op adds to this list. */
@@ -547,11 +552,10 @@ function startRun(): void {
   loadout.reset();
   powers.reset();
   relics.reset();
-  // The chosen relic leaves the shelf now, and only comes back with an extraction
-  for (const id of Object.keys(relics.active) as RelicId[]) relics.active[id] = false;
-  carriedRelic = relicStash.takeChosen();
-  if (carriedRelic) relics.active[carriedRelic] = true;
-  syncMenuRelics();
+  // Nothing leaves the shelf until the crossing; until then the relic in hand can be tried out here
+  carriedRelic = null;
+  previewChosenRelic();
+  syncShelf();
   playerShield = 0;
   applyLoadout();
   syncHeldWeapon();
@@ -561,6 +565,7 @@ function startRun(): void {
   playerHp = playerMaxHp();
   playerInvulnTimer = 0.5;
   spawnPlayerWithObeliskSightline();
+  placePlayerInCell();
   run.transition('reliquary');
   // Seeded now (enemies stay frozen until the crossing) so the crossing frame itself allocates nothing
   if (gameplay.exploreEnemyPatrols) throneAngels.spawnWorldPatrols(sampler, params);
@@ -756,7 +761,8 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
 
   if (params.flyMode) return;
   if (e.code === 'KeyE') {
-    if (weaponCard.visible) swapWeapon();
+    if (reliquary.inReliquary) useShelf();
+    else if (weaponCard.visible) swapWeapon();
     else if (!objectives.interact(camera.position)) swapWeapon();
   } else if (e.code === 'KeyQ') openEvolutions();
   else if (e.code === 'KeyG' && !reliquary.inReliquary) {
@@ -984,6 +990,11 @@ function spawnPlayerWithObeliskSightline(): void {
 }
 
 reliquary.onCrossPortal = () => {
+  // The relic in hand leaves the shelf now, and only comes back with an extraction
+  carriedRelic = relicStash.takeChosen();
+  for (const id of Object.keys(relics.active) as RelicId[]) relics.active[id] = id === carriedRelic;
+  applyLoadout();
+  syncShelf();
   controls.triggerFovKick(5.5);
   hud.triggerPortalFlash(0.92);
   shadowDirty = true;
@@ -1290,12 +1301,12 @@ const devPanel = new DevPanel(gameplay, {
   },
   onGiveRelic: (id) => {
     relicStash.add(id);
-    syncMenuRelics();
+    syncShelf();
   },
   onEmptyShelf: () => {
     for (const id of Object.keys(relicStash.counts) as RelicId[]) relicStash.counts[id] = 0;
     relicStash.save();
-    syncMenuRelics();
+    syncShelf();
   },
   onPullShards: () => shards.pullAll(0),
   onKillWheel: () => throneAngels.killNearest(camera.position, sampler, params),
@@ -1333,10 +1344,6 @@ function devSkipToHoldout(): void {
 
 const menu = new GameMenu(settings, {
   onEnter: () => void enterFromMenu(),
-  onChooseRelic: (id) => {
-    relicStash.choose(id);
-    syncMenuRelics();
-  },
   onResume: resumeGame,
   onReturnToMenu: returnToMenu,
 });
@@ -1478,10 +1485,36 @@ function returnToMenu(): void {
   menu.show('main');
 }
 
-function syncMenuRelics(): void {
-  menu.setStash(relicStash.counts, relicStash.chosen);
+function syncShelf(): void {
+  reliquary.shelf.sync(relicStash.counts, relicStash.chosen, relicStash.fresh);
 }
-syncMenuRelics();
+syncShelf();
+
+/** In the Reliquary, the relic the player holds is already in effect, so it can be tried out before the run. */
+function previewChosenRelic(): void {
+  for (const id of Object.keys(relics.active) as RelicId[]) relics.active[id] = id === relicStash.chosen;
+  applyLoadout();
+}
+
+/** Wakes the player in their cell, facing their relic shelf. */
+function placePlayerInCell(): void {
+  reliquary.getCellSpawn(0, controls.stats.eyeHeight, cellSpawnTmp, cellLookTmp);
+  controls.resetMotion();
+  camera.position.copy(cellSpawnTmp);
+  controls.lookAt(cellLookTmp.x, cellLookTmp.y, cellLookTmp.z);
+}
+
+/** `[E]` at the shelf: take the relic in the niche looked at, or put back the one in hand. */
+function useShelf(): void {
+  if (shelfNiche < 0) return;
+  const def = reliquary.shelf.relicAt(shelfNiche);
+  if (relicStash.counts[def.id] <= 0) return;
+  const taking = relicStash.chosen !== def.id;
+  relicStash.choose(taking ? def.id : null);
+  previewChosenRelic();
+  syncShelf();
+  if (taking) audioBus.emit('power:gain', { id: def.id });
+}
 
 run.on('run:end', (summary) => {
   // Extracting brings the carried relic home along with the altar's. Dying loses both
@@ -1489,11 +1522,11 @@ run.on('run:end', (summary) => {
   let found: RelicDef | null = null;
   if (summary.result === 'victory') {
     found = rollRelic(gameplay);
-    if (found) relicStash.add(found.id);
+    if (found) relicStash.add(found.id, 1, true);
     if (carried) relicStash.add(carried.id);
   }
   carriedRelic = null;
-  syncMenuRelics();
+  syncShelf();
   pendingDrafts = 0;
   triggerHeld = false;
   closeDevPanels();
@@ -2003,7 +2036,17 @@ function animate(now: number): void {
   weaponCard.update(
     isPlaying() ? nearCrate?.drop ?? null : null, nearCrate?.crate.weaponPos ?? null, camera, loadout, gameplay, evolveState()
   );
-  playerHudFrame.prompt = weaponCard.visible ? null : objectives.prompt ?? (nearCrate ? 'Swap weapon' : null);
+  if (reliquary.inReliquary && isPlaying()) {
+    camera.getWorldDirection(lookDirTmp);
+    shelfNiche = reliquary.shelf.pick(camera.position, lookDirTmp);
+  } else {
+    shelfNiche = -1;
+  }
+  if (reliquary.inReliquary) {
+    playerHudFrame.prompt = shelfNiche >= 0 ? reliquary.shelf.prompt(shelfNiche, relicStash.counts, relicStash.chosen) : null;
+  } else {
+    playerHudFrame.prompt = weaponCard.visible ? null : objectives.prompt ?? (nearCrate ? 'Swap weapon' : null);
+  }
   playerHudFrame.poiName = poiCaptures.activeSite?.name ?? null;
   playerHudFrame.poiProgress = poiCaptures.activeSite?.progress ?? 0;
   playerHudFrame.poiInRing = poiCaptures.inRing;

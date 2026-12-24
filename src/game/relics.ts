@@ -99,47 +99,59 @@ const STORAGE_KEY = 'fb-relics-v2';
 export class RelicStash {
   /** Edited directly by the dev panel, which then calls `save`. */
   public readonly counts: RelicCounts = Object.fromEntries(RELICS.map((r) => [r.id, 0])) as RelicCounts;
-  /** Taken off the shelf for the next run. Only spent when the run starts. */
+  /** Taken off the shelf for this run. Only spent at the crossing; put back, it costs nothing. */
   public chosen: RelicId | null = null;
+  /** The last relic an extraction brought home, until it is taken: its niche stands out. */
+  public fresh: RelicId | null = null;
 
   constructor() {
     try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as { counts?: Record<string, unknown>; chosen?: unknown };
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as { counts?: Record<string, unknown>; chosen?: unknown; fresh?: unknown };
       for (const [id, n] of Object.entries(raw.counts ?? {})) {
         if (id in this.counts && typeof n === 'number') this.counts[id as RelicId] = Math.max(0, Math.floor(n));
       }
       if (typeof raw.chosen === 'string' && raw.chosen in this.counts) this.chosen = raw.chosen as RelicId;
+      if (typeof raw.fresh === 'string' && raw.fresh in this.counts) this.fresh = raw.fresh as RelicId;
     } catch {
       // Ignore invalid localStorage
     }
     if (this.chosen && this.counts[this.chosen] <= 0) this.chosen = null;
   }
 
-  /** Picks the relic to carry next, or none. */
+  /** Picks the relic to carry, or none. Taking the fresh one makes it ordinary. */
   public choose(id: RelicId | null): void {
     this.chosen = id && this.counts[id] > 0 ? id : null;
+    if (this.chosen && this.chosen === this.fresh) this.fresh = null;
     this.save();
   }
 
-  /** A run starts: the chosen relic leaves the shelf, and is lost unless it comes home. Returns it. */
+  /**
+   * The player crossed the breach: the chosen relic leaves the shelf, and is lost unless it comes home.
+   * The next run starts with nothing chosen, so every relic carried is one the player took. Returns it.
+   */
   public takeChosen(): RelicId | null {
     const id = this.chosen;
-    if (!id || this.counts[id] <= 0) return null;
+    this.chosen = null;
+    if (!id || this.counts[id] <= 0) {
+      this.save();
+      return null;
+    }
     this.counts[id]--;
-    if (this.counts[id] <= 0) this.chosen = null;
     this.save();
     return id;
   }
 
-  public add(id: RelicId, count = 1): void {
+  /** `fresh` marks it as just found, so its niche stands out until it is taken. */
+  public add(id: RelicId, count = 1, fresh = false): void {
     this.counts[id] += count;
+    if (fresh) this.fresh = id;
     this.save();
   }
 
   public save(): void {
     if (this.chosen && this.counts[this.chosen] <= 0) this.chosen = null;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ counts: this.counts, chosen: this.chosen }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ counts: this.counts, chosen: this.chosen, fresh: this.fresh }));
     } catch {
       // Ignore storage errors
     }

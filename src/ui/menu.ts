@@ -1,11 +1,9 @@
 import { RunSummary } from '../game/runState';
-import { RELICS, RelicCounts, RelicDef, RelicId, rarityOf } from '../game/relics';
+import { RelicDef, rarityOf } from '../game/relics';
 import { FOV_RANGE, GameMode, GameSettings, SENSITIVITY_RANGE, SettingsStore } from '../game/settings';
 
 export interface MenuCallbacks {
   onEnter: () => void;
-  /** The relic to carry into the next run, or none. */
-  onChooseRelic: (id: RelicId | null) => void;
   onResume: () => void;
   onReturnToMenu: () => void;
 }
@@ -67,7 +65,6 @@ export class GameMenu {
     this.root.innerHTML = `
       <section class="menu-main" data-for="main">
         <h1>Faith Breachers</h1>
-        <div class="menu-relics" id="menu-relics"></div>
         <button type="button" class="menu-cta" id="menu-enter">Enter the Reliquary</button>
         <button type="button" class="menu-link" id="menu-settings">Settings</button>
         <div class="seg menu-mode" role="group" aria-label="Game mode">
@@ -122,11 +119,7 @@ export class GameMenu {
     this.el('#set-back').addEventListener('click', () => this.back(cb));
     this.el('#set-return').addEventListener('click', cb.onReturnToMenu);
     this.el('#end-return').addEventListener('click', cb.onReturnToMenu);
-    this.el<HTMLDivElement>('#menu-relics').addEventListener('click', (e) => {
-      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-relic]');
-      if (!btn || this.busy) return;
-      cb.onChooseRelic(btn.dataset.relic ? (btn.dataset.relic as RelicId) : null);
-    });
+
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-set]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -181,25 +174,6 @@ export class GameMenu {
     this.root.hidden = screen === 'none';
     this.el('#set-title').textContent = screen === 'pause' ? 'Paused' : 'Settings';
     this.el('#set-back').textContent = screen === 'pause' ? 'Resume' : 'Back';
-  }
-
-  /**
-   * The shelf, until the Reliquary has a real one: every relic owned, with how many, and which one goes into the next run.
-   * Carrying one risks it: it is lost if the run is.
-   */
-  public setStash(counts: RelicCounts, chosen: RelicId | null): void {
-    const owned = RELICS.filter((r) => counts[r.id] > 0);
-    const el = this.el<HTMLDivElement>('#menu-relics');
-    if (owned.length === 0) {
-      el.innerHTML = '<span class="menu-relics-label">No relics on your shelf. Extract one to start.</span>';
-      return;
-    }
-    const button = (id: string, label: string, color: string, on: boolean): string =>
-      `<button type="button" data-relic="${id}" class="${on ? 'on' : ''}" style="--rarity:${color}">${label}</button>`;
-    el.innerHTML = `<span class="menu-relics-label">Bring a relic. Lose the run and you lose it</span>
-      <div class="menu-relics-list">${button('', 'Go in bare', '#8a857c', chosen === null)}${owned
-        .map((r) => button(r.id, `${r.name} <i>×${counts[r.id]}</i>`, rarityOf(r).color, chosen === r.id))
-        .join('')}</div>`;
   }
 
   /** What became of relics this run: the one the altar gave on a win, and the one carried in. */

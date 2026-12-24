@@ -108,6 +108,24 @@ export const HQ_PARAPETS: readonly HqWall[] = [
   { from: [31, -34.4], to: [31, -1.5], thickness: THICK, top: 1.2 },
 ];
 
+/**
+ * Each player's cell: where they wake up, facing their relic shelf. Only the first has a shelf for now;
+ * co-op fills the rest. `shelfX` is the face of the wall the shelf stands against, `shelfZ` its middle.
+ */
+export interface HqCell {
+  room: string;
+  spawnX: number;
+  spawnZ: number;
+  shelfX: number;
+  shelfZ: number;
+  /** 1 if the shelf faces +x (stands on the west wall), -1 if it faces -x. */
+  shelfFacing: 1 | -1;
+}
+
+export const HQ_CELLS: readonly HqCell[] = [
+  { room: 'cell1', spawnX: -21.5, spawnZ: -62.5, shelfX: -27.4, shelfZ: -62.5, shelfFacing: 1 },
+];
+
 /** The room at a point, or null. The nave is listed first, so it wins where it overlaps. */
 export function hqRoomAt(x: number, z: number): HqRoom | null {
   for (const r of HQ_ROOMS) if (x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) return r;

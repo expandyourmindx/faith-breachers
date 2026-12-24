@@ -1407,38 +1407,6 @@ body.mode-dev #ph-vitals {
   color: var(--ash);
 }
 
-.menu-relics {
-  margin: -24px 0 28px;
-  max-width: 560px;
-  font-size: 14px;
-  color: var(--ash);
-}
-
-.menu-relics-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-#menu .menu-relics-list button {
-  padding: 6px 10px;
-  font-size: 13px;
-  color: var(--rarity);
-  border: 1px solid rgba(233, 227, 218, 0.16);
-  border-radius: 2px;
-}
-
-#menu .menu-relics-list button.on {
-  border-color: var(--rarity);
-  background: rgba(233, 227, 218, 0.08);
-}
-
-.menu-relics-list i {
-  font-style: normal;
-  color: var(--ash);
-}
-
 .menu-carried {
   margin-top: 14px;
   font-size: 14px;

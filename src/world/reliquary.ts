@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { CollisionWorld } from './collision';
 import { Elsewhere, ELSEWHERE_SUN } from './elsewhere';
 import { buildHq, HqColliderBox, hqColliderBoxes } from './hqBuilder';
-import { HQ_PARAPETS, HQ_ROOMS, HQ_WALLS, hqRoomAt } from './hqLayout';
+import { HQ_CELLS, HQ_FLOOR, HQ_PARAPETS, HQ_ROOMS, HQ_WALLS, hqRoomAt } from './hqLayout';
+import { RelicShelf, SHELF_DEPTH, SHELF_WIDTH } from './relicShelf';
 import { SharedPropAssets } from './props';
 
 interface SavedStencilState {
@@ -86,6 +87,11 @@ export const PORTAL_FIELD_FRAGMENT = /* glsl */ `
 
 /** Meters past the portal plane that room geometry may still draw, so nothing flickers right at the seam. */
 const PORTAL_CLIP_SLACK = 0.01;
+/** The lamp over the relic shelf: candle-warm, reaching across the cell. */
+const SHELF_LAMP_COLOR = '#ffcf8a';
+const SHELF_LAMP_INTENSITY = 22;
+const SHELF_LAMP_RANGE = 11;
+
 /** The HQ's stone: walls and floors, and the carved trim, columns and stairs. */
 const HQ_STONE = '#6e6a62';
 const HQ_STONE_CARVED = '#8a857b';
@@ -172,6 +178,8 @@ export class ReliquarySystem {
   public inReliquary = true;
 
   public portalMaskMesh!: THREE.Mesh;
+  /** The player's relic shelf, in their cell. */
+  public shelf!: RelicShelf;
   /** The Order's world outside the windows. */
   private readonly elsewhere = new Elsewhere();
   /**
@@ -213,6 +221,8 @@ export class ReliquarySystem {
   private exitRiftTimer = 0;
   private flameMats: THREE.ShaderMaterial[] = [];
   private portalSpillLight!: THREE.PointLight;
+  /** Lights the relic shelf in the first cell. Off (intensity 0) outside. */
+  private shelfLamp!: THREE.PointLight;
   /** The Order's sun, lighting the HQ through its windows. Off (intensity 0) outside. */
   private hqSun!: THREE.DirectionalLight;
   private sunlightOn = false;
@@ -370,6 +380,12 @@ export class ReliquarySystem {
 
     // --- 3b. The rest of the HQ, from `hqLayout.ts`. Its first wall is the nave's back wall ---
     buildHq(this.reliquaryGroup, { wall: stoneCarvedMat, floor: stoneDarkMat, ceiling: stoneDarkMat });
+
+    // --- 3c. The relic shelf in the first cell, carved from the same stone ---
+    this.shelf = new RelicShelf(stoneCarvedMat);
+    const cell = HQ_CELLS[0];
+    this.shelf.place(cell.shelfX, HQ_FLOOR, cell.shelfZ, cell.shelfFacing);
+    this.reliquaryGroup.add(this.shelf.group);
 
     // --- 4. Front Wall & Massive Ornate Monolithic Breach Doors ---
     const sideFrontW = halfW - halfB + 1.5;
@@ -643,6 +659,12 @@ export class ReliquarySystem {
     this.hqSun.shadow.normalBias = 0.05;
     this.reliquaryLightsGroup.add(this.hqSun, this.hqSun.target);
 
+    // --- 9c. A warm lamp over the relic shelf: the cell's window never gets the sun ---
+    const shelfCell = HQ_CELLS[0];
+    this.shelfLamp = new THREE.PointLight(SHELF_LAMP_COLOR, 0, SHELF_LAMP_RANGE, 1.5);
+    this.shelfLamp.position.set(shelfCell.shelfX + shelfCell.shelfFacing * 2.2, HQ_FLOOR + 3.9, shelfCell.shelfZ);
+    this.reliquaryLightsGroup.add(this.shelfLamp);
+
     // An empty mesh drawn first inside the HQ, only to run `updateSunShadow` within the frame's render
     const hookGeo = new THREE.BufferGeometry();
     hookGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
@@ -855,7 +877,9 @@ export class ReliquarySystem {
     this.thresholdPos.set(p.thresholdX, p.thresholdY, p.thresholdZ);
     const fl = Math.hypot(p.forwardX, p.forwardZ) || 1;
     this.forwardXZ.set(p.forwardX / fl, p.forwardZ / fl);
-    this.rightXZ.set(-this.forwardXZ.y, this.forwardXZ.x);
+    // The room's local +x as the group's rotation maps it, so colliders and floors match what is drawn.
+    // It used to be mirrored, which only went unnoticed while everything in the room was symmetric
+    this.rightXZ.set(this.forwardXZ.y, -this.forwardXZ.x);
     this.yaw = Math.atan2(this.forwardXZ.x, this.forwardXZ.y);
 
     this.reliquaryGroup.position.copy(this.thresholdPos);
@@ -902,7 +926,7 @@ export class ReliquarySystem {
       const mesh = obj as THREE.Mesh;
       const mat = mesh.material;
       if (mesh.isMesh && mat instanceof THREE.MeshStandardMaterial) {
-        mesh.castShadow = true;
+        mesh.castShadow = !mesh.userData.noShadow;
         mesh.receiveShadow = true;
         if (!filled.has(mat) && mat.map) {
           filled.add(mat);
@@ -1004,6 +1028,11 @@ export class ReliquarySystem {
       const p = this.toWorldXZ(b.x, b.z);
       this.reliquaryColliders.addBox(p.x, p.z, b.width, b.depth, this.yaw, topY);
     }
+    // Relic shelves
+    for (const c of HQ_CELLS) {
+      const p = this.toWorldXZ(c.shelfX + c.shelfFacing * SHELF_DEPTH * 0.5, c.shelfZ);
+      this.reliquaryColliders.addBox(p.x, p.z, SHELF_DEPTH, SHELF_WIDTH, this.yaw, topY);
+    }
 
     // Front wall flanks leaving the vertical breach opening clear
     const flankW = halfW - halfB + 1.0;
@@ -1044,6 +1073,15 @@ export class ReliquarySystem {
   }
 
   /** World spawn position inside the back of the nave looking straight up the stairs through the breach. */
+  /** Where a player wakes up in their cell, at eye height, and a point to look at: their shelf. */
+  public getCellSpawn(player: number, eyeHeight: number, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
+    const cell = HQ_CELLS[Math.min(player, HQ_CELLS.length - 1)];
+    const p = this.toWorldXZ(cell.spawnX, cell.spawnZ);
+    outPos.set(p.x, this.thresholdPos.y + HQ_FLOOR + eyeHeight, p.z);
+    const l = this.toWorldXZ(cell.shelfX, cell.shelfZ);
+    outLook.set(l.x, this.thresholdPos.y + HQ_FLOOR + eyeHeight * 0.85, l.z);
+  }
+
   public getSpawnWorldPos(): THREE.Vector3 {
     const p = this.toWorldXZ(0, -25.5);
     return new THREE.Vector3(p.x, this.thresholdPos.y + this.naveFloorY + 2.15, p.z);
@@ -1106,6 +1144,7 @@ export class ReliquarySystem {
     this.exitRiftMesh.visible = false;
     this.exitRiftTimer = 0;
     this.portalSpillLight.intensity = 42;
+    this.shelfLamp.intensity = SHELF_LAMP_INTENSITY;
     this.hqSun.intensity = this.sunlightOn ? HQ_SUN_INTENSITY : 0;
     this.sunShadowDirty = true;
     for (let i = 0; i < this.brazierLights.length; i++) {
@@ -1128,6 +1167,7 @@ export class ReliquarySystem {
     this.portalFieldMesh.visible = false;
     // Zero intensities while keeping lights visible so Three.js active light count stays constant (zero shader recompile hitch)
     this.portalSpillLight.intensity = 0;
+    this.shelfLamp.intensity = 0;
     this.hqSun.intensity = 0;
     for (let i = 0; i < this.brazierLights.length; i++) {
       this.brazierLights[i].light.intensity = 0;
@@ -1216,6 +1256,7 @@ export class ReliquarySystem {
     if (this.inReliquary) {
       this.fieldMat.uniforms.uTime.value = elapsed;
       this.elsewhere.update(elapsed);
+      this.shelf.update(dt);
 
       for (let i = 0; i < this.flameMats.length; i++) {
         this.flameMats[i].uniforms.uTime.value = elapsed;
