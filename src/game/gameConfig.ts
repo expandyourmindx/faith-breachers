@@ -162,6 +162,15 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   dieFirstRadius: 14, // meters
   dieFirstDamage: 100,
   dieFirstWheels: 1, // wheels at once while the timeline has none yet
+  // Have a Little Faith. They are bait first: what they kill should stay well below what the player kills
+  faithMax: 8, // converts at a time
+  faithSec: 10, // seconds before they drop dead
+  faithLure: 14, // meters: Hosts this close to one go after it instead of the player
+  faithSeek: 30, // meters: how far they look for someone to fight
+  faithSpeed: 1.4, // times their own speed
+  faithDamage: 10, // per blow
+  faithHitSec: 4, // seconds between their blows
+  faithHurt: 0.08, // share of the horde's contact damage they take. Bullets hurt them in full
   // Relics. The altar rolls a rarity by these weights, then a relic of that rarity
   relicWeightCommon: 55,
   relicWeightRare: 28,
@@ -442,6 +451,14 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['dieFirstRadius', 'Die First: explosion (m)', 0, 40, 0.5],
     ['dieFirstDamage', 'Die First: damage', 0, 500, 5],
     ['dieFirstWheels', 'Die First: early wheels', 0, 5, 1],
+    ['faithMax', 'Faith: at a time', 1, 40, 1],
+    ['faithSec', 'Faith: lasts (s)', 1, 60, 1],
+    ['faithLure', 'Faith: draws from (m)', 0, 40, 1],
+    ['faithSeek', 'Faith: seeks from (m)', 5, 80, 1],
+    ['faithSpeed', 'Faith: speed ×', 0.5, 4, 0.1],
+    ['faithDamage', 'Faith: damage', 0, 100, 1],
+    ['faithHitSec', 'Faith: s between blows', 0.2, 10, 0.1],
+    ['faithHurt', 'Faith: harm from Hosts ×', 0, 1, 0.01],
   ]),
   ...folder('Melee', [
     ['meleeRange', 'Range', 1, 12, 0.25],

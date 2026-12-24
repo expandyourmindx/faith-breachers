@@ -93,6 +93,8 @@ export interface AudioEventMap {
   'power:last_rites': { position: Vec3Like };
   'power:hammerfall': { position: Vec3Like; radius: number };
   'power:die_first': { position: Vec3Like };
+  /** Fired for each Host that changes sides. */
+  'power:faith': { position: Vec3Like };
   /** Fired when the Severed Halo is thrown. */
   'relic:halo': { position: Vec3Like };
   /** An evolution gave back a magazine or a dash. */

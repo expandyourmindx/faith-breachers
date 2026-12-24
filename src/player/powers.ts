@@ -34,7 +34,9 @@ export class PlayerPowers {
     private readonly loadout: Loadout,
     private readonly hosts: HostSystem,
     private readonly wheels: ThroneAngelSystem,
-    private readonly puffs: Puffs
+    private readonly puffs: Puffs,
+    /** Which player this is. */
+    private readonly owner = 0
   ) {}
 
   public reset(): void {
@@ -49,6 +51,7 @@ export class PlayerPowers {
     if (this.meleeWait > 0) return false;
     const { cfg } = this;
     this.meleeWait = cfg.meleeCooldown;
+    if (this.loadout.powers.haveFaith) this.hosts.recruit(this.owner, pos.x, pos.z, facing.x, facing.z, MELEE_CONE, cfg.meleeRange);
     if (this.hosts.shove(pos.x, pos.z, facing.x, facing.z, MELEE_CONE, cfg.meleeRange, cfg.meleePush) > 0) {
       audioBus.emit('player:shove', { position: pos });
     }
@@ -106,6 +109,7 @@ export class PlayerPowers {
   public update(dt: number, pos: THREE.Vector3, dashing: boolean): void {
     const { cfg } = this;
     this.meleeWait -= dt;
+    this.hosts.faithSpreads[this.owner] = this.loadout.hasEvolved('haveFaith');
     if (!dashing) {
       this.dashCount = 0;
       this.dashPaid = false;

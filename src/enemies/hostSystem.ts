@@ -44,6 +44,14 @@ const STUCK_DIST = 1.2;
 const UNSTUCK_SEC = 2;
 const QUEUE_STRENGTH = 4;
 const QUEUE_RANGE = 22;
+/** Have a Little Faith. Converts look for someone to fight this often, in frames, and wait this close to their player. */
+const PREY_FRAMES = 20;
+const FOLLOW_DIST = 6;
+/** How far past touching a blow still lands: the crowd keeps a little distance. */
+const FIGHT_REACH = 0.6;
+/** Their robes and how far they lean into it, against 1 for the rest. */
+const FAITH_TINT = [1.0, 2.5, 5.2] as const;
+const FAITH_LEAN = 2.6;
 const MOAN_SEC = 2.6;
 const MOAN_DIST = 40;
 const GRID_SIZE = 1024;
@@ -91,6 +99,13 @@ interface Host {
   lastWall: number;
   wallSide: number;
   shot: number;
+  /** The player it fights for (Have a Little Faith), or -1, and the seconds it has left. */
+  faith: number;
+  faithLeft: number;
+  /** Seconds until it can land, and take, the next blow. */
+  hitWait: number;
+  hurtWait: number;
+  prey: Host | null;
 }
 
 const hash = (cx: number, cz: number): number => ((cx * 73856093) ^ (cz * 19349663)) & GRID_MASK;
@@ -114,6 +129,10 @@ export class HostSystem implements ShotTargets {
   public onKilled?: (x: number, y: number, z: number, type: HostTypeId) => void;
   /** Contact with a player, at most once per `contactInterval`. */
   public onContact?: (player: number, damage: number) => void;
+  /** Someone died of what `player`'s powers left behind, rather than of a shot or a blow of theirs. */
+  public onPowerKill?: (player: number) => void;
+  /** Have a Little Faith, evolved, per player: whoever kills a convert becomes one. */
+  public readonly faithSpreads: boolean[] = [];
 
   private hosts: Host[] = [];
   /** Heaps waiting for reuse, so a run stops allocating once it has seen its largest crowd. */
@@ -129,6 +148,8 @@ export class HostSystem implements ShotTargets {
   private frontTimer = 0;
 
   private traced: Host | null = null;
+  /** Everyone who fights for a player, collected every frame. */
+  private readonly converts: Host[] = [];
   private readonly cfg: GameplayConfig;
   private readonly contactTimers: number[] = [];
   private readonly lastX: number[] = [];
@@ -151,6 +172,7 @@ export class HostSystem implements ShotTargets {
   public clear(): void {
     for (const h of this.hosts) this.spare.push(h);
     this.hosts.length = 0;
+    this.converts.length = 0;
     this.alive = 0;
     this.cloth = 0;
     this.spawnBudget = 0;
@@ -311,6 +333,11 @@ export class HostSystem implements ShotTargets {
     h.lastWall = -1;
     h.wallSide = 1;
     h.shot = 0;
+    h.faith = -1;
+    h.faithLeft = 0;
+    h.hitWait = 0;
+    h.hurtWait = 0;
+    h.prey = null;
     this.hosts.push(h);
     this.alive++;
   }
@@ -394,6 +421,119 @@ export class HostSystem implements ShotTargets {
   }
 
   /**
+   * Have a Little Faith: those within `range` and `cone` (cosine) towards (dx, dz) change sides, nearest first, for as
+   * long as `player` has fewer than `faithMax`. Returns how many.
+   */
+  public recruit(player: number, x: number, z: number, dx: number, dz: number, cone: number, range: number): number {
+    let room = this.cfg.faithMax;
+    for (const h of this.hosts) if (h.alive && h.faith === player) room--;
+    let count = 0;
+    // The list is sorted nearest first
+    for (const h of this.hosts) {
+      if (count >= room) break;
+      if (!h.alive || h.faith >= 0) continue;
+      const hx = h.x - x;
+      const hz = h.z - z;
+      const d = Math.hypot(hx, hz) || 1e-3;
+      if (d > range + HOST_TYPES[h.type].radius || hx * dx + hz * dz < d * cone) continue;
+      this.convert(h, player);
+      count++;
+    }
+    return count;
+  }
+
+  private convert(h: Host, player: number): void {
+    h.faith = player;
+    h.faithLeft = this.cfg.faithSec;
+    h.hp = this.cfg[HOST_TYPES[h.type].health] * this.healthMult;
+    h.hitWait = 0;
+    h.hurtWait = 0;
+    h.prey = null;
+    h.wall = -1;
+    audioBus.emit('power:faith', { position: { x: h.x, y: h.y + 1.5, z: h.z } });
+  }
+
+  /** The nearest Host still in the horde that `h` can go after. */
+  private findPrey(h: Host): Host | null {
+    let best: Host | null = null;
+    let bestD = this.cfg.faithSeek ** 2;
+    for (const o of this.hosts) {
+      if (!o.alive || o.faith >= 0) continue;
+      const d = (o.x - h.x) ** 2 + (o.z - h.z) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  /** The convert that draws `h` away from the player, if one is near enough. */
+  private nearestConvert(h: Host): Host | null {
+    let best: Host | null = null;
+    let bestD = this.cfg.faithLure ** 2;
+    for (const o of this.converts) {
+      const d = (o.x - h.x) ** 2 + (o.z - h.z) ** 2;
+      if (o.alive && d < bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  /** Converts and the horde trade blows. The horde hurts them the way it hurts a player: by touch, more the more there are. */
+  private fight(dt: number): void {
+    const { cfg, converts } = this;
+    // Those won over in here join next frame
+    for (let i = 0, n = converts.length; i < n; i++) {
+      const h = converts[i];
+      h.hitWait -= dt;
+      h.hurtWait -= dt;
+      if (!h.alive || (h.hitWait > 0 && h.hurtWait > 0)) continue;
+      const def = HOST_TYPES[h.type];
+      let touching = 0;
+      let strongest = 0;
+      let foe: Host | null = null;
+      let foeD = Infinity;
+      for (const o of this.hosts) {
+        if (!o.alive || o.faith >= 0 || o.down > 0 || o.fall > 0.5) continue;
+        const reach = (def.radius + HOST_TYPES[o.type].radius) * cfg.hostSpacing + FIGHT_REACH;
+        const d = (o.x - h.x) ** 2 + (o.z - h.z) ** 2;
+        if (d > reach * reach) continue;
+        touching++;
+        strongest = Math.max(strongest, cfg[HOST_TYPES[o.type].damage]);
+        if (d < foeD) {
+          foeD = d;
+          foe = o;
+        }
+      }
+      if (!foe) continue;
+      const player = h.faith;
+      if (h.hurtWait <= 0) {
+        h.hurtWait = cfg.contactInterval;
+        h.hp -= contactDamage(cfg, strongest * this.damageMult, touching) * cfg.faithHurt;
+        h.stagger = 0.6;
+        if (h.hp <= 0) {
+          this.kill(h);
+          this.onPowerKill?.(player);
+          if (this.faithSpreads[player]) this.convert(foe, player);
+          continue;
+        }
+      }
+      if (h.hitWait <= 0 && h.down <= 0 && h.fall <= 0.5) {
+        h.hitWait = cfg.faithHitSec;
+        foe.hp -= cfg.faithDamage;
+        foe.stagger = 1;
+        if (foe.hp <= 0) {
+          this.kill(foe);
+          this.onPowerKill?.(player);
+        }
+      }
+    }
+  }
+
+  /**
    * Knocks over everyone within `radius`, spreading outwards. They do no harm until they are back up. Returns how many.
    * `onlyStanding` leaves those already down alone, for calls repeated every frame.
    * `bowl`: those thrown knock over whoever they hit, for that many seconds.
@@ -435,6 +575,7 @@ export class HostSystem implements ShotTargets {
     this.buildGrid();
     this.returnSpot.age += dt;
     const touching = this.walk(dt, players, sampler, params, collisions);
+    if (this.converts.length > 0) this.fight(dt);
     if (touching) this.touch(players);
     this.moan(dt, players);
     this.draw(dt);
@@ -468,12 +609,14 @@ export class HostSystem implements ShotTargets {
   private buildGrid(): void {
     const inv = 1 / this.cellSize();
     this.gridHead.fill(-1);
+    this.converts.length = 0;
     for (let i = 0; i < this.hosts.length; i++) {
       const h = this.hosts[i];
       if (!h.alive) continue;
       const cell = hash(Math.floor(h.x * inv), Math.floor(h.z * inv));
       this.gridNext[i] = this.gridHead[cell];
       this.gridHead[cell] = i;
+      if (h.faith >= 0) this.converts.push(h);
     }
   }
 
@@ -553,12 +696,21 @@ export class HostSystem implements ShotTargets {
         if (stopped) h.bowl = 0;
       }
 
+      if (h.faith >= 0) {
+        h.faithLeft -= dt;
+        if (h.faithLeft <= 0) {
+          this.kill(h);
+          this.onPowerKill?.(h.faith);
+          continue;
+        }
+      }
+
       const def = HOST_TYPES[h.type];
       const pi = this.nearestPlayer(h, players);
       const p = players[pi];
       let dx = p.x - h.x;
       let dz = p.z - h.z;
-      if (dx * dx + dz * dz > leashSq) {
+      if (h.faith < 0 && dx * dx + dz * dz > leashSq) {
         this.recycle(h, pi, p, sampler, params);
         dx = p.x - h.x;
         dz = p.z - h.z;
@@ -568,8 +720,24 @@ export class HostSystem implements ShotTargets {
       let dirX = dx / dist;
       let dirZ = dz / dist;
 
+      // Have a Little Faith: converts go after the horde, and the horde near them goes after them instead of the player
+      let pace = 1;
+      let bait: Host | null = null;
+      if (h.faith >= 0) {
+        if (!h.prey || !h.prey.alive || h.prey.faith >= 0 || (this.frame + i) % PREY_FRAMES === 0) h.prey = this.findPrey(h);
+        bait = h.prey;
+        pace = !bait && dist < FOLLOW_DIST ? 0 : cfg.faithSpeed;
+      } else if (this.converts.length > 0) bait = this.nearestConvert(h);
+      if (bait) {
+        const bx = bait.x - h.x;
+        const bz = bait.z - h.z;
+        const bd = Math.hypot(bx, bz) || 1e-3;
+        dirX = bx / bd;
+        dirZ = bz / bd;
+      }
+
       // Around rock walls, keeping to one side until the way is clear
-      if (sampler.walls) {
+      if (sampler.walls && !bait) {
         if ((this.frame + i) % WALL_CHECK_FRAMES === 0) {
           const wall = sampler.walls.blocker(h.x, h.z, p.x, p.z, WALL_GAP);
           h.wall = wall;
@@ -628,7 +796,7 @@ export class HostSystem implements ShotTargets {
         }
       }
 
-      const speed = cfg[def.speed] * h.pace * (down || h.fall > 0.5 ? 0 : 1 - h.fall) * (1 - h.stagger * 0.8);
+      const speed = cfg[def.speed] * h.pace * pace * (down || h.fall > 0.5 ? 0 : 1 - h.fall) * (1 - h.stagger * 0.8);
       // Far from the player they always keep shuffling, so one that is stuck never holds up a whole group
       const queue = Math.min(dist < QUEUE_RANGE ? 1 : 0.5, blocked * QUEUE_STRENGTH);
       const step = speed * (1 - queue) * dt;
@@ -717,7 +885,7 @@ export class HostSystem implements ShotTargets {
       let count = 0;
       let strongest = 0;
       for (const h of this.hosts) {
-        if (!h.alive || h.fall > 0.5 || h.down > 0) continue;
+        if (!h.alive || h.faith >= 0 || h.fall > 0.5 || h.down > 0) continue;
         const def = HOST_TYPES[h.type];
         const reach = def.radius + PLAYER_RADIUS + TOUCH_REACH;
         const dx = p.x - h.x;
@@ -789,9 +957,10 @@ export class HostSystem implements ShotTargets {
       motion[a] = h.phase;
       motion[a + 1] = h.fall;
       motion[a + 2] = h.stagger;
-      motion[a + 3] = 1;
+      motion[a + 3] = h.faith >= 0 ? FAITH_LEAN : 1;
       const shade = 0.82 + (h.phase % 1) * 0.36;
-      this.tint.setRGB(def.tint[0] * shade, def.tint[1] * shade, def.tint[2] * shade).toArray(color, n * 3);
+      const tint = h.faith >= 0 ? FAITH_TINT : def.tint;
+      this.tint.setRGB(tint[0] * shade, tint[1] * shade, tint[2] * shade).toArray(color, n * 3);
       n++;
     }
     hosts.length = n;

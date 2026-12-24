@@ -950,6 +950,7 @@ function creditKills(count: number): void {
   }
 }
 powers.onKills = creditKills;
+hosts.onPowerKill = () => creditKills(1);
 relics.onKills = creditKills;
 relics.onImpact = (strength) => controls.addShake(strength);
 powers.onImpact = (strength) => controls.addShake(strength);

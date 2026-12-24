@@ -1,7 +1,7 @@
 import type { WeaponDef } from './weapons';
 import { GameplayConfig } from './gameConfig';
 
-export type PowerId = 'lastRites' | 'emptyHand' | 'batteringRam' | 'hammerfall' | 'harvest' | 'youDieFirst';
+export type PowerId = 'lastRites' | 'emptyHand' | 'batteringRam' | 'hammerfall' | 'harvest' | 'youDieFirst' | 'haveFaith';
 
 export interface PowerDef {
   id: PowerId;
@@ -23,6 +23,7 @@ export const POWERS: readonly PowerDef[] = [
   { id: 'hammerfall', name: 'Taste My Boot', move: 'Press C in the air', effect: () => 'Slamming down crushes what is beneath you. The higher you fall from, the bigger the crater', evolved: () => 'Every slam launches you back up, ready to slam again' },
   { id: 'harvest', name: "You're Worth More as Ammo", move: 'Run through shards', effect: () => 'Shards load your gun as you collect them, even past a full magazine', evolved: () => 'Rounds past a full magazine tear through everyone in line', clashes: ['lastRites', 'emptyHand'] },
   { id: 'youDieFirst', name: 'You Die First', move: 'Kill wheels the moment they appear', effect: (c) => `Kill a wheel within ${c.dieFirstWindow} seconds of it appearing and it explodes, killing the Hosts around it. Wheels come from the start of the run`, evolved: () => 'The explosion calls in the next wheel at once' },
+  { id: 'haveFaith', name: 'Have a Little Faith', move: 'Press F to shove', effect: (c) => `Hosts you shove change sides and draw the horde away from you. Up to ${c.faithMax} at a time, for ${c.faithSec} seconds. Mind your aim: bullets do not take sides`, evolved: () => 'A Host that kills one of yours takes its place' },
 ];
 
 export type OwnedPowers = Record<PowerId, boolean>;
