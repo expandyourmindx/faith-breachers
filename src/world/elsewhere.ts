@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { HQ_FLOOR, HQ_ROOMS } from './hqLayout';
 
 /*
  * The Order's own world, seen only through the Reliquary's windows: a sunny land where the Order lays siege
@@ -230,19 +229,13 @@ export class Elsewhere {
 
   /** The Order's citadel: terraces and battlements right outside the windows, towers, and the cliff it stands on. */
   private buildHeadquarters(b: Builder): void {
-    // The walkable terraces, level with the HQ's floor, with battlements along their outer edge
-    for (const t of HQ_ROOMS) {
-      if (t.ceiling !== null || t.custom) continue;
-      const edge = t.x0 < 0 ? t.x0 : t.x1;
-      const length = t.z1 - t.z0;
-      const midZ = (t.z0 + t.z1) * 0.5;
-      b.add(new THREE.BoxGeometry(t.x1 - t.x0, 4, length), LIMESTONE, (t.x0 + t.x1) * 0.5, HQ_FLOOR - 2, midZ);
-      b.add(new THREE.BoxGeometry(1.2, 3, length), LIMESTONE, edge, HQ_FLOOR - 0.3, midZ);
-      for (let z = t.z0 + 1; z <= t.z1 - 0.5; z += 2.4) b.add(new THREE.BoxGeometry(1.2, 1.4, 1.2), LIMESTONE, edge, HQ_FLOOR + 1.9, z);
-    }
     for (const side of [-1, 1]) {
+      // Terraces and battlements along the nave, right outside its windows
+      b.add(new THREE.BoxGeometry(16.5, 4, 40), LIMESTONE, side * 22.75, -7, -17);
+      b.add(new THREE.BoxGeometry(1.2, 3, 40), LIMESTONE, side * 31, -3.5, -17);
+      for (let z = -36; z <= 2; z += 2.4) b.add(new THREE.BoxGeometry(1.2, 1.4, 1.2), LIMESTONE, side * 31, -1.3, z);
       // Round corner towers and taller keeps further out
-      for (const [x, z, h, r] of [[31, 3, 30, 3.6], [58, -70, 58, 5.5], [58, 24, 66, 6], [96, -20, 44, 4.5], [30, -92, 40, 4.5]]) {
+      for (const [x, z, h, r] of [[31, -37, 30, 3.6], [31, 3, 30, 3.6], [52, -62, 58, 5.5], [58, 24, 66, 6], [96, -20, 44, 4.5]]) {
         b.add(new THREE.CylinderGeometry(r, r * 1.08, h, 10), LIMESTONE, side * x, -5 + h * 0.5, z);
         b.add(new THREE.ConeGeometry(r * 1.25, r * 2.6, 10), SLATE, side * x, -5 + h + r * 1.3, z);
         // A banner pole on each roof
@@ -255,7 +248,7 @@ export class Elsewhere {
     // The cliff the citadel stands on, its top under the terraces and below the Reliquary's lowest floor,
     // or it shows inside the room as a flat plane. Then the lower crags around it
     const cliffTop = -9.5;
-    b.add(new THREE.CylinderGeometry(140, 200, cliffTop - GROUND_Y, 14), ROCK, 0, (cliffTop + GROUND_Y) * 0.5, -40);
+    b.add(new THREE.CylinderGeometry(110, 170, cliffTop - GROUND_Y, 14), ROCK, 0, (cliffTop + GROUND_Y) * 0.5, -17);
     for (const [x, z, r, h] of [[-190, -80, 60, 70], [170, 120, 70, 55], [140, -230, 55, 80], [-150, 210, 45, 50]]) {
       b.add(new THREE.ConeGeometry(r, h, 7), ROCK, x, GROUND_Y + h * 0.5, z, x * 0.01);
     }

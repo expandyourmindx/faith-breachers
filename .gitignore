@@ -10,3 +10,6 @@ public/models/ww1_stielhandgranate_stick_grenade.glb
 
 # Model downloads before they are unpacked
 public/models/**/*.zip
+
+# Raw model downloads; the ones in use are unpacked into public/models/hq/
+public/models/Props/

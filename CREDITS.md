@@ -10,3 +10,6 @@ Third-party 3D models. The game changes how some of them look and move (material
 | [Double Barrel Shotgun](https://sketchfab.com/3d-models/double-barrel-shotgun-063cb20627ea40b0915f9d9eeb65c8dd) | [Ryan_Nein](https://sketchfab.com/Ryan_Nein) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Swiss Vetterli M78 Infantry Rifle](https://sketchfab.com/3d-models/swiss-vetterli-m78-infantry-rifle-2e709a43fd5144e09026dbd77911d10e) | [Mateusz Woliński](https://sketchfab.com/jeandiz) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [FP Arms](https://sketchfab.com/3d-models/fp-arms-8416c380544949bb9b224278819cbe6b) | [DJMaesen](https://sketchfab.com/bumstrum) | [CC BY-NC 4.0](http://creativecommons.org/licenses/by-nc/4.0/), non-commercial use only |
+| [Wooden Table](https://sketchfab.com/3d-models/wooden-table-0dc1c7d6cbab4d74bef7c4f82abf2caf) | [FlukierJupiter](https://sketchfab.com/FlukierJupiter) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
+
+From [Poly Haven](https://polyhaven.com/models), [CC0](https://creativecommons.org/publicdomain/zero/1.0/) (no credit required): Caged Hanging Light, over the war table. The Reliquary's models live in `public/models/hq/`.

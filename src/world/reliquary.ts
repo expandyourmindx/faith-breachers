@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { CollisionWorld } from './collision';
 import { Elsewhere, ELSEWHERE_SUN } from './elsewhere';
-import { buildHq, HqColliderBox, hqColliderBoxes } from './hqBuilder';
-import { HQ_CELLS, HQ_FLOOR, HQ_PARAPETS, HQ_ROOMS, HQ_WALLS, hqRoomAt } from './hqLayout';
 import { RelicShelf, SHELF_DEPTH, SHELF_WIDTH } from './relicShelf';
+import { TABLE_LAMP_HEIGHT, TABLE_SIZE, WarTable } from './warTable';
+import { WorldSampler } from './biomes';
+import { WorldParams } from './types';
 import { SharedPropAssets } from './props';
 
 interface SavedStencilState {
@@ -87,10 +88,24 @@ export const PORTAL_FIELD_FRAGMENT = /* glsl */ `
 
 /** Meters past the portal plane that room geometry may still draw, so nothing flickers right at the seam. */
 const PORTAL_CLIP_SLACK = 0.01;
-/** The lamp over the relic shelf: candle-warm, reaching across the cell. */
+/** Models are paler than the stone, so they take a smaller share of their own colour as bounce fill. */
+const PROP_BOUNCE_FILL = 0.3;
+
+/** The relic shelf stands against the nave's back wall, facing the breach; a run starts in front of it. */
+const SHELF_Z = -33.5;
+const SPAWN_Z = -30.4;
+/** The lamp over the relic shelf: candle-warm. */
 const SHELF_LAMP_COLOR = '#ffcf8a';
 const SHELF_LAMP_INTENSITY = 22;
 const SHELF_LAMP_RANGE = 11;
+
+/** The war table on the nave's lower floor, west of the middle, its length along the nave. */
+const WAR_TABLE_X = -6;
+const WAR_TABLE_Z = -27;
+/** The light in the war table's caged lamp. */
+const TABLE_LAMP_COLOR = '#ffd39a';
+const TABLE_LAMP_INTENSITY = 45;
+const TABLE_LAMP_RANGE = 13;
 
 /** The HQ's stone: walls and floors, and the carved trim, columns and stairs. */
 const HQ_STONE = '#6e6a62';
@@ -99,10 +114,10 @@ const HQ_STONE_CARVED = '#8a857b';
 /** The Order's sun: warm daylight, aimed at the middle of the HQ from far enough to cover all of it. */
 const HQ_SUN_COLOR = '#fff0d8';
 const HQ_SUN_INTENSITY = 12;
-const HQ_SUN_AIM = new THREE.Vector3(0, 0, -43);
-const HQ_SUN_DISTANCE = 160;
+const HQ_SUN_AIM = new THREE.Vector3(0, 0, -17);
+const HQ_SUN_DISTANCE = 120;
 /** Half the width of its shadow map, in meters. */
-const HQ_SUN_REACH = 78;
+const HQ_SUN_REACH = 40;
 /** Stone's own colour added back as light, standing in for sunlight bounced around a room. */
 const HQ_BOUNCE_FILL = 2.5;
 
@@ -221,8 +236,14 @@ export class ReliquarySystem {
   private exitRiftTimer = 0;
   private flameMats: THREE.ShaderMaterial[] = [];
   private portalSpillLight!: THREE.PointLight;
-  /** Lights the relic shelf in the first cell. Off (intensity 0) outside. */
+  /** The war table, with this run's battlefield in miniature. */
+  public readonly warTable = new WarTable();
+  private furnitureLoading: Promise<void> | null = null;
+  /** Materials already given their bounce fill. */
+  private readonly filledMats = new Set<THREE.Material>();
+  /** Light the relic shelf and the war table. Off (intensity 0) outside. */
   private shelfLamp!: THREE.PointLight;
+  private tableLamp!: THREE.PointLight;
   /** The Order's sun, lighting the HQ through its windows. Off (intensity 0) outside. */
   private hqSun!: THREE.DirectionalLight;
   private sunlightOn = false;
@@ -248,6 +269,7 @@ export class ReliquarySystem {
     this.buildArchitecture(assets);
     this.clipAtPortal();
     this.prepareForSunlight();
+    void this.furnitureReady();
     scene.add(this.reliquaryGroup);
     scene.add(this.reliquaryLightsGroup);
     scene.add(this.portalMaskMesh);
@@ -378,14 +400,21 @@ export class ReliquarySystem {
     this.buildWindowWalls(stoneDarkMat, halfW);
     this.reliquaryGroup.add(this.elsewhere.group);
 
-    // --- 3b. The rest of the HQ, from `hqLayout.ts`. Its first wall is the nave's back wall ---
-    buildHq(this.reliquaryGroup, { wall: stoneCarvedMat, floor: stoneDarkMat, ceiling: stoneDarkMat });
+    const backWall = new THREE.Mesh(
+      new THREE.BoxGeometry(this.roomWidth + 4, this.wallHeight + 10, 1.8),
+      stoneDarkMat
+    );
+    backWall.position.set(0, this.wallHeight * 0.5 - 2, -this.roomLength - 0.4);
+    this.reliquaryGroup.add(backWall);
 
-    // --- 3c. The relic shelf in the first cell, carved from the same stone ---
+    // --- 3b. The relic shelf against the back wall, facing the breach, carved from the same stone ---
     this.shelf = new RelicShelf(stoneCarvedMat);
-    const cell = HQ_CELLS[0];
-    this.shelf.place(cell.shelfX, HQ_FLOOR, cell.shelfZ, cell.shelfFacing);
+    this.shelf.place(0, this.naveFloorY, SHELF_Z, -Math.PI / 2);
     this.reliquaryGroup.add(this.shelf.group);
+
+    // --- 3c. The war table on the lower floor; its furniture loads in `furnitureReady` ---
+    this.warTable.group.position.set(WAR_TABLE_X, this.naveFloorY, WAR_TABLE_Z);
+    this.reliquaryGroup.add(this.warTable.group);
 
     // --- 4. Front Wall & Massive Ornate Monolithic Breach Doors ---
     const sideFrontW = halfW - halfB + 1.5;
@@ -659,11 +688,13 @@ export class ReliquarySystem {
     this.hqSun.shadow.normalBias = 0.05;
     this.reliquaryLightsGroup.add(this.hqSun, this.hqSun.target);
 
-    // --- 9c. A warm lamp over the relic shelf: the cell's window never gets the sun ---
-    const shelfCell = HQ_CELLS[0];
+    // --- 9c. A warm lamp over the relic shelf, and the light in the war table's caged lamp ---
     this.shelfLamp = new THREE.PointLight(SHELF_LAMP_COLOR, 0, SHELF_LAMP_RANGE, 1.5);
-    this.shelfLamp.position.set(shelfCell.shelfX + shelfCell.shelfFacing * 2.2, HQ_FLOOR + 3.9, shelfCell.shelfZ);
+    this.shelfLamp.position.set(0, this.naveFloorY + 3.9, SHELF_Z + 2.2);
     this.reliquaryLightsGroup.add(this.shelfLamp);
+    this.tableLamp = new THREE.PointLight(TABLE_LAMP_COLOR, 0, TABLE_LAMP_RANGE, 1.4);
+    this.tableLamp.position.set(WAR_TABLE_X, this.naveFloorY + TABLE_LAMP_HEIGHT - 0.2, WAR_TABLE_Z);
+    this.reliquaryLightsGroup.add(this.tableLamp);
 
     // An empty mesh drawn first inside the HQ, only to run `updateSunShadow` within the frame's render
     const hookGeo = new THREE.BufferGeometry();
@@ -919,24 +950,46 @@ export class ReliquarySystem {
    * windows, and receives it. That also blocks the battlefield's beacon, which used to shine through the walls.
    * Stone gets a faint fill in its own colour, standing in for light bounced around the rooms.
    */
-  private prepareForSunlight(): void {
-    const filled = new Set<THREE.Material>();
+  private prepareForSunlight(root: THREE.Object3D = this.reliquaryGroup, fill = HQ_BOUNCE_FILL): void {
     const visit = (obj: THREE.Object3D): void => {
       if (obj === this.elsewhere.group) return;
       const mesh = obj as THREE.Mesh;
-      const mat = mesh.material;
-      if (mesh.isMesh && mat instanceof THREE.MeshStandardMaterial) {
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      if (mesh.isMesh && mats[0] instanceof THREE.MeshStandardMaterial) {
         mesh.castShadow = !mesh.userData.noShadow;
         mesh.receiveShadow = true;
-        if (!filled.has(mat) && mat.map) {
-          filled.add(mat);
+        for (const mat of mats) {
+          if (!(mat instanceof THREE.MeshStandardMaterial) || this.filledMats.has(mat) || !mat.map) continue;
+          this.filledMats.add(mat);
           mat.emissiveMap = mat.map;
-          mat.emissive.copy(mat.color).multiplyScalar(HQ_BOUNCE_FILL);
+          mat.emissive.copy(mat.color).multiplyScalar(fill);
         }
       }
       for (const child of obj.children) visit(child);
     };
-    visit(this.reliquaryGroup);
+    visit(root);
+  }
+
+  /**
+   * Loads the war table's furniture; call early. `warmUpWorld` waits for it before the shader warm-up, so it
+   * is compiled with everything else.
+   */
+  public furnitureReady(): Promise<void> {
+    this.furnitureLoading ??= this.warTable.loadFurniture().then(() => this.adopt(this.warTable.group, PROP_BOUNCE_FILL));
+    return this.furnitureLoading;
+  }
+
+  /** Something added to the HQ after it was built: clipped at the portal, lit and shadowed like the rest. */
+  private adopt(root: THREE.Object3D, fill: number): void {
+    this.clipAtPortal();
+    this.prepareForSunlight(root, fill);
+    this.sunShadowDirty = true;
+  }
+
+  /** Carves this world's battlefield onto the war table. Call after the terrain is built, and after placing the HQ. */
+  public buildWarTable(sampler: WorldSampler, params: WorldParams): void {
+    this.warTable.build(sampler, params, this.rightXZ, this.forwardXZ, this.thresholdPos);
+    this.adopt(this.warTable.group, PROP_BOUNCE_FILL);
   }
 
   /**
@@ -1020,19 +1073,15 @@ export class ReliquarySystem {
       this.reliquaryColliders.addBox(wp.x, wp.z, 1.8, this.roomLength + 2, this.yaw, topY);
     }
 
-    // Every wall of the HQ, the nave's back wall included, with gaps for its doors; the terrace parapets
-    const boxes: HqColliderBox[] = [];
-    for (const w of HQ_WALLS) hqColliderBoxes(w, boxes);
-    for (const w of HQ_PARAPETS) hqColliderBoxes(w, boxes);
-    for (const b of boxes) {
-      const p = this.toWorldXZ(b.x, b.z);
-      this.reliquaryColliders.addBox(p.x, p.z, b.width, b.depth, this.yaw, topY);
-    }
-    // Relic shelves
-    for (const c of HQ_CELLS) {
-      const p = this.toWorldXZ(c.shelfX + c.shelfFacing * SHELF_DEPTH * 0.5, c.shelfZ);
-      this.reliquaryColliders.addBox(p.x, p.z, SHELF_DEPTH, SHELF_WIDTH, this.yaw, topY);
-    }
+    // Back wall
+    const bp = this.toWorldXZ(0, -this.roomLength + 0.1);
+    this.reliquaryColliders.addBox(bp.x, bp.z, this.roomWidth + 2, 1.8, this.yaw, topY);
+
+    // The relic shelf, along the back wall, and the war table
+    const sp = this.toWorldXZ(0, SHELF_Z + SHELF_DEPTH * 0.5);
+    this.reliquaryColliders.addBox(sp.x, sp.z, SHELF_WIDTH, SHELF_DEPTH, this.yaw, topY);
+    const tp = this.toWorldXZ(WAR_TABLE_X, WAR_TABLE_Z);
+    this.reliquaryColliders.addBox(tp.x, tp.z, TABLE_SIZE[0], TABLE_SIZE[2], this.yaw, topY);
 
     // Front wall flanks leaving the vertical breach opening clear
     const flankW = halfW - halfB + 1.0;
@@ -1072,16 +1121,15 @@ export class ReliquarySystem {
     this.exitBarrierCollider.addBox(barrierP.x, barrierP.z, this.roomWidth + 4, 1.4, this.yaw, topY);
   }
 
-  /** World spawn position inside the back of the nave looking straight up the stairs through the breach. */
-  /** Where a player wakes up in their cell, at eye height, and a point to look at: their shelf. */
-  public getCellSpawn(player: number, eyeHeight: number, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
-    const cell = HQ_CELLS[Math.min(player, HQ_CELLS.length - 1)];
-    const p = this.toWorldXZ(cell.spawnX, cell.spawnZ);
-    outPos.set(p.x, this.thresholdPos.y + HQ_FLOOR + eyeHeight, p.z);
-    const l = this.toWorldXZ(cell.shelfX, cell.shelfZ);
-    outLook.set(l.x, this.thresholdPos.y + HQ_FLOOR + eyeHeight * 0.85, l.z);
+  /** Where a run starts, at eye height in front of the relic shelf, and a point on the shelf to look at. */
+  public getRunSpawn(eyeHeight: number, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
+    const p = this.toWorldXZ(0, SPAWN_Z);
+    outPos.set(p.x, this.thresholdPos.y + this.naveFloorY + eyeHeight, p.z);
+    const l = this.toWorldXZ(0, SHELF_Z);
+    outLook.set(l.x, this.thresholdPos.y + this.naveFloorY + eyeHeight * 0.85, l.z);
   }
 
+  /** World spawn position inside the back of the nave looking straight up the stairs through the breach. */
   public getSpawnWorldPos(): THREE.Vector3 {
     const p = this.toWorldXZ(0, -25.5);
     return new THREE.Vector3(p.x, this.thresholdPos.y + this.naveFloorY + 2.15, p.z);
@@ -1102,13 +1150,11 @@ export class ReliquarySystem {
     const dz = worldZ - this.thresholdPos.z;
     const localZ = dx * this.forwardXZ.x + dz * this.forwardXZ.y;
     const localX = dx * this.rightXZ.x + dz * this.rightXZ.y;
-    if (Math.abs(localX) <= this.roomWidth * 0.5 + sidePad && localZ >= -(this.roomLength + backPad) && localZ <= forwardPad) {
-      return true;
-    }
-    for (const r of HQ_ROOMS) {
-      if (localX >= r.x0 - sidePad && localX <= r.x1 + sidePad && localZ >= r.z0 - backPad && localZ <= Math.min(r.z1 + backPad, forwardPad)) return true;
-    }
-    return false;
+    return (
+      Math.abs(localX) <= this.roomWidth * 0.5 + sidePad &&
+      localZ >= -(this.roomLength + backPad) &&
+      localZ <= forwardPad
+    );
   }
 
   /** Smooth stair/nave floor height query while `inReliquary === true`. */
@@ -1119,11 +1165,8 @@ export class ReliquarySystem {
     const localZ = dx * this.forwardXZ.x + dz * this.forwardXZ.y;
     const localX = dx * this.rightXZ.x + dz * this.rightXZ.y;
 
-    if (Math.abs(localX) > this.roomWidth * 0.5 + 1.5 || localZ < -this.roomLength - 1.0 || localZ > 0.4) {
-      // Beyond the nave: the room of the HQ the point is in, all on one level for now
-      const room = hqRoomAt(localX, localZ);
-      return room ? this.thresholdPos.y + room.floor : null;
-    }
+    if (Math.abs(localX) > this.roomWidth * 0.5 + 1.5) return null;
+    if (localZ < -this.roomLength - 1.0 || localZ > 0.4) return null;
 
     if (localZ <= this.stairStartZ) {
       return this.thresholdPos.y + this.naveFloorY;
@@ -1145,6 +1188,7 @@ export class ReliquarySystem {
     this.exitRiftTimer = 0;
     this.portalSpillLight.intensity = 42;
     this.shelfLamp.intensity = SHELF_LAMP_INTENSITY;
+    this.tableLamp.intensity = TABLE_LAMP_INTENSITY;
     this.hqSun.intensity = this.sunlightOn ? HQ_SUN_INTENSITY : 0;
     this.sunShadowDirty = true;
     for (let i = 0; i < this.brazierLights.length; i++) {
@@ -1168,6 +1212,7 @@ export class ReliquarySystem {
     // Zero intensities while keeping lights visible so Three.js active light count stays constant (zero shader recompile hitch)
     this.portalSpillLight.intensity = 0;
     this.shelfLamp.intensity = 0;
+    this.tableLamp.intensity = 0;
     this.hqSun.intensity = 0;
     for (let i = 0; i < this.brazierLights.length; i++) {
       this.brazierLights[i].light.intensity = 0;

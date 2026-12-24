@@ -233,9 +233,10 @@ export default defineConfig({
   plugins: [rigSavePlugin()],
   server: {
     watch: {
-      // Avoid Windows EBUSY watcher crashes when copying large WAVs into public/audio/, or when a browser
-      // is still writing a downloaded model into public/models/ (models are served as files, never hot-reloaded)
-      ignored: ['**/public/audio/**', '**/public/models/**', '**/*.zip'],
+      // Avoid Windows EBUSY watcher crashes when copying large WAVs into public/audio/, or when a browser is
+      // still writing a download into public/models/Props/. Not all of public/models: Vite only serves the
+      // public files its watcher knows, so models added there while it runs must be seen
+      ignored: ['**/public/audio/**', '**/public/models/Props/**', '**/*.zip'],
     },
   },
 });

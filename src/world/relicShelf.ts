@@ -125,10 +125,10 @@ export class RelicShelf {
     });
   }
 
-  /** Stands the shelf against a wall: `x`, `z` in the HQ's space, facing +x (1) or -x (-1). */
-  public place(x: number, floorY: number, z: number, facing: 1 | -1): void {
+  /** Stands the shelf against a wall at `x`, `z` in the HQ's space, turned `turn` radians from facing +x. */
+  public place(x: number, floorY: number, z: number, turn: number): void {
     this.group.position.set(x, floorY, z);
-    this.group.rotation.y = facing === 1 ? 0 : Math.PI;
+    this.group.rotation.y = turn;
   }
 
   /** The relic in niche `index`. */

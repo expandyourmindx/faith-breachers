@@ -53,9 +53,8 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/ui/controls.ts` | First-person movement, look, pointer lock, shake |
 | `src/ui/atmosphereStudio.ts`, `soundPanel.ts` | F4 and F5 dev studios |
 | `src/world/reliquary.ts` | Start room, its windows, and the stencil portal |
-| `src/world/hqLayout.ts` | The HQ as data: rooms, walls, doors, windows, terrace parapets. No Three.js |
+| `src/world/warTable.ts` | `WarTable`: the table and lamp, and this run's battlefield carved in miniature on it |
 | `src/world/relicShelf.ts` | `RelicShelf`: a player's shelf of niches, stand-in relic models, picking a niche, its `[E]` prompt |
-| `src/world/hqBuilder.ts` | Turns the layout into merged wall, floor and ceiling meshes, and collider boxes |
 | `src/world/elsewhere.ts` | The Order's sunny world outside the Reliquary's windows: sky, citadel, the siege of Heaven |
 | `src/world/xpShards.ts` | XP shards: drop, float, merge, fly to the player |
 | `src/world/obeliskAltar.ts` | Altar, capture ring, lightning, relic visuals |
@@ -144,7 +143,7 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **Draft:** most levels offer three stat upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap. A run fills about half the list, so builds differ.
 - **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Hammerfall's endless bounce is left in on purpose for now, for the user's friends to find; do not patch it until asked. Six exist: Last Rites, Empty Hand, Battering Ram, Hammerfall, Harvest, Return to Sender.
 - **Evolutions:** a crate that still holds the gun it opened with can evolve one owned power instead (`Q`). Each power evolves once, and that uses the crate up. This is what keeps POIs worth a detour after the first good gun. Check with `loadout.hasEvolved(id)`. One that is not plain to see in the world needs a sign on the HUD: gold ammo count for rounds that go through everyone, a jump and `power:refill` for anything given back.
-- **Relics (the meta loop, like Tarkov):** each player has a shelf of relics (`RelicStash`, `localStorage` `fb-relics-v2`), with any number of copies of each. A run starts in the player's cell, facing their shelf: `[E]` on a niche takes that relic, on the one in hand puts it back. The relic in hand is already in effect inside the HQ, so it can be tried. It only leaves the shelf at the crossing (`takeChosen`, in `onCrossPortal`), and nothing is chosen at the start of the next run. Extracting brings it home plus the altar's relic, which is marked `fresh` and turns in its niche until taken; dying, quitting or closing the page after the crossing loses it.
+- **Relics (the meta loop, like Tarkov):** each player has a shelf of relics (`RelicStash`, `localStorage` `fb-relics-v2`), with any number of copies of each. A run starts in the nave, facing the player's shelf: `[E]` on a niche takes that relic, on the one in hand puts it back. The relic in hand is already in effect inside the HQ, so it can be tried. It only leaves the shelf at the crossing (`takeChosen`, in `onCrossPortal`), and nothing is chosen at the start of the next run. Extracting brings it home plus the altar's relic, which is marked `fresh` and turns in its niche until taken; dying, quitting or closing the page after the crossing loses it.
   - **Rarity** belongs to the relic and never changes: Common, Rare, Epic, Legendary. The altar rolls a rarity by `relicWeight*`, then a built relic of it. Rarities with nothing built yet are skipped, so for now drops are only Epic or Legendary.
   - `RELICS` lists every planned relic so a shelf can show a slot for each; `built: false` ones never drop.
   - **Co-op:** each player brings their own stash from their own machine, and gets their own `PlayerRelics`.
@@ -156,16 +155,6 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
   - **Wheel of the Ophanim** (Epic): a dead wheel's rings can be walked over (`ophanimPickup`). Up to `ophanimMaxRings` spin around the player and hit Hosts every `ophanimTick`; each wheel's worth adds `ophanimTime` seconds, up to `ophanimMaxTime`. When time runs out they drop for good. A ring is picked up only once (`spent`, drawn darker). Rings do not hurt live wheels. The rings are the wheel system's own fallen rings (`claimRings`, `setOrbit`, `releaseRings` in `throneAngel.ts`), so they cost no extra draw calls.
   - Next: the Reliquary hub, then the Epic, Rare and Common relics.
 
-## The Reliquary (in progress)
-
-The HQ of a militarized religious order bent on dethroning God, in a universe of its own. Phases, each tested by the user:
-0. **Built:** the breach's sliding black slab (the room's own walls past the portal plane) is clipped away.
-1. **Built:** lancet windows in the nave onto `Elsewhere`: a sunny land under a deep blue sky, the citadel's terraces and towers, iron siege towers and chains running up into a gold cloud bank (Heaven) over the left windows, airships. Sunlight from the right windows falls on the nave floor.
-2. **Built:** rooms as data (`hqLayout.ts`). Walls, floors, ceilings, floor height (`getFloorY`), colliders and the world-prop exclusion all come from the lists; the nave keeps its hand-built stairs, vault and windows. Behind the nave: Muster Hall, War Room (west), Armory (east), four cells, the Sanctum approach and the tall Sanctum. Doors out of the muster hall onto two walkable terraces along the nave, closed off before the breach so nobody walks around to it. Everything is on the nave's lower floor. To add a room: a rectangle in `HQ_ROOMS`, its walls with openings in `HQ_WALLS`; doors leave gaps in the colliders, windows do not.
-3. **Built:** cell I holds the player's relic shelf (`HQ_CELLS`, `RelicShelf`): a stone case with one row per rarity, Common at the bottom, a plaque per niche in its rarity's metal (iron, silver, violet enamel, gold), up to three stand-in models of each relic owned. A warm lamp (`shelfLamp`) hangs over it, as the cell's window never gets the sun. The run starts in the cell; the menu picker is gone. Cells II-IV get shelves with co-op.
-4. The war table (this run's map), the armory display, the terrace.
-5. Sound.
-6. Props, from models the user collects into `public/models/hq/`. Each needs its source and licence in `CREDITS.md`; no CC-BY-NC.
 - **Clashes:** Harvest keeps the magazine full, Last Rites and Empty Hand want it empty. `clashes` in `POWERS` puts a warning on the card.
 - **Damage carries over:** what a kill does not use hits the next enemy in line, so damage is never wasted on Hosts.
 - **Kills not made by a bullet** must go through `creditKills` in `main.ts`, or they give no heal and do not count.
@@ -212,6 +201,16 @@ Add it to `PowerId` and `POWERS` with the text for its evolution, its numbers an
 - A `held` magazine key makes it follow the left hand until the next key.
 - Sound markers emit `player:foley` with a sound from `ALL_FOLEY` (`public/audio/foley_*`). A reload clip with markers does not play the built-in reload sounds.
 - Next step, after the user has tried this: sliders per gun for kick, sway, bob and weight. The gun's recoil value still scales only the built-in fire move and the camera kick.
+
+## The Reliquary
+
+The HQ of a militarized religious order bent on dethroning God, in a universe of its own. It is one room, the nave: the user tried an HQ of many rooms filled with props and rejected it, and kept these:
+- **Windows** onto `Elsewhere`, the Order's sunny world: the citadel's terraces and towers, iron siege towers chained to a gold cloud bank (Heaven), airships.
+- **Sunlight** through them: `hqSun`, a real shadowed light (setting `interiorSun`), on pale stone with a bounce fill. See "HQ sunlight" in the gotchas.
+- **The relic shelf** (`RelicShelf`) against the back wall, facing the breach, under a warm lamp: one row per rarity, Common at the bottom, a plaque per niche in its rarity's metal, up to three stand-in models of each relic owned. A run starts in front of it (`getRunSpawn`).
+- **The war table** (`WarTable`) on the lower floor, west of the middle: a wooden table under a caged lamp (both models credited), carrying this world's battlefield in miniature at true scale, rebuilt with the terrain beside each `poiCaptures.rebuild`. It is turned so the breach's direction in the room is the same on the map: Obelisk spire, brass POI pins, a red pin at the breach. Its furniture loads from startup and `warmUpWorld` waits for it (`furnitureReady`).
+
+Anything else added to the room goes through `adopt()`: portal clip, shadows and a bounce fill (`PROP_BOUNCE_FILL` for pale models). **How the HQ looks is the user's to decide:** ask before adding to it, and never lay out furniture blind.
 
 ## Sound
 
@@ -331,7 +330,7 @@ Other tuning has its own `saved*.json` beside its system. `localStorage` still w
 - **Portal clip** (`renderer.localClippingEnabled`): two planes at the breach. Room materials carry `portalClip`, dropping anything of the room past the breach (the front wall, lintel and crest reach past it). World materials carry `worldClip` while inside, dropping world geometry on the room's side: the Reliquary sits in the world, and the Mega Statues plaza runs through the room at head height. That was the old black slab sliding over the breach. Outside, `worldClip` is moved where it clips nothing but stays attached, so no shader recompiles at the crossing; the exit's sync adds no new clipping for the same reason. Clones copy planes, so syncs point them back at the live array. Custom `ShaderMaterial`s and `Elsewhere` are exempt.
 - **HQ sunlight:** `hqSun` is a directional light in `reliquaryLightsGroup` (always present; intensity 0 outside). Its shadow map is drawn by `updateSunShadow` from `reliquaryGroup` alone, once per entry: the renderer's own pass ignores the shadow camera's layers, and the canyon ground above the HQ blocked all its light. It runs from an empty hook mesh's `onBeforeRender`, because three's shadow renderer crashes outside a frame's render. The sun is low in the east (`ELSEWHERE_SUN`): from behind, the HQ's tall back rooms shaded the nave. HQ meshes cast and receive shadows, so they also block the battlefield's beacon, which used to shine through the walls. Stone gets a fill in its own colour (`HQ_BOUNCE_FILL`, an emissive using its map) for bounced light. The stone is pale on purpose: the old near-black stone reflected about 2% of any light.
 - **HQ space:** `toWorldXZ`, `getFloorY` and `isInsideFootprint` must use the same axes as `reliquaryGroup`'s rotation. Its `rightXZ` was once mirrored, which went unnoticed while the room was symmetric; the shelf exposed it.
-- **HQ floors:** `getFloorY` returns null outside every room, and the player then stands on battlefield terrain. Every walkable spot must be inside a room in `HQ_ROOMS`. Terrace floors are drawn by `Elsewhere`, but they are rooms for the floor lookup.
+- **New public files:** Vite only serves public files its watcher knows. `server.watch.ignored` skips `public/models/Props/` (the user's raw downloads, ignored by git) and zips, which crashed it with EBUSY while being written; it must not skip the rest of `public/models/`, or files added while it runs come back as the HTML page until a restart.
 - **The Reliquary's windows** look onto `Elsewhere`, not the game world: the Order's HQ is in another universe. It lives in `reliquaryGroup`, so the portal's stencil patch skips it and it hides on the crossing. Its materials draw only where the stencil is *not* 1, or its sky would cover the battlefield's sky through the breach. It draws after the room (`renderOrder` 5-6) so the depth test skips pixels behind walls. Its lighting is baked into vertex colors from `ELSEWHERE_SUN`, and the sun patches on the floor are drawn, not lit: no lights were added.
 - **Shader warm-up:** `renderWarmUpFrame()` in `main.ts` draws everything once when the player enters. New meshes must already be in the scene (use `visible = false`), and passes that are skipped indoors must be forced there.
 - **Compile target:** Three.js keys programs by render target output, so compile against `worldRT`, never the default framebuffer.

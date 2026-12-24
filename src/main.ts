@@ -460,7 +460,7 @@ const relicStash = new RelicStash();
 const relics = new PlayerRelics(gameplay, noRelics(), hosts, throneAngels, scene);
 /** The relic taken off the shelf for this run, at the crossing. Lost on death. */
 let carriedRelic: RelicId | null = null;
-/** The relic shelf niche the player looks at in their cell, or -1. */
+/** The relic shelf niche the player looks at, or -1. */
 let shelfNiche = -1;
 const lookDirTmp = new THREE.Vector3();
 const cellSpawnTmp = new THREE.Vector3();
@@ -565,7 +565,7 @@ function startRun(): void {
   playerHp = playerMaxHp();
   playerInvulnTimer = 0.5;
   spawnPlayerWithObeliskSightline();
-  placePlayerInCell();
+  placePlayerAtShelf();
   run.transition('reliquary');
   // Seeded now (enemies stay frozen until the crossing) so the crossing frame itself allocates nothing
   if (gameplay.exploreEnemyPatrols) throneAngels.spawnWorldPatrols(sampler, params);
@@ -1068,6 +1068,7 @@ const hud = new WorldHud(hudRoot, params, {
       setDressing.rebuild(sampler, propAssets, params, chunkManager.collisions);
       objectives.rebuild(sampler, params, chunkManager.collisions);
       poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
+      reliquary.buildWarTable(sampler, params);
       valleyMist.populateBanks(sampler, params);
       resizeMistTarget();
       ballistics.clearDecalsAndTracers();
@@ -1085,6 +1086,7 @@ const hud = new WorldHud(hudRoot, params, {
     setDressing.rebuild(sampler, propAssets, params);
     objectives.rebuild(sampler, params, chunkManager.collisions);
     poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
+    reliquary.buildWarTable(sampler, params);
     valleyMist.populateBanks(sampler, params);
     resizeMistTarget();
     ballistics.clearDecalsAndTracers();
@@ -1496,9 +1498,9 @@ function previewChosenRelic(): void {
   applyLoadout();
 }
 
-/** Wakes the player in their cell, facing their relic shelf. */
-function placePlayerInCell(): void {
-  reliquary.getCellSpawn(0, controls.stats.eyeHeight, cellSpawnTmp, cellLookTmp);
+/** Starts the player in front of their relic shelf, facing it. */
+function placePlayerAtShelf(): void {
+  reliquary.getRunSpawn(controls.stats.eyeHeight, cellSpawnTmp, cellLookTmp);
   controls.resetMotion();
   camera.position.copy(cellSpawnTmp);
   controls.lookAt(cellLookTmp.x, cellLookTmp.y, cellLookTmp.z);
@@ -1602,6 +1604,8 @@ async function warmUpWorld(): Promise<void> {
   }
   await viewmodel.preloadWeapons(WEAPONS.map((w) => w.id));
   poiCaptures.addDisplays(scene, (id) => viewmodel.getWeaponModel(id));
+  // The war table's furniture must be in the scene before the warm-up compiles everything
+  await reliquary.furnitureReady();
   if (reliquary.inReliquary) reliquary.syncWorldStencils();
   // Give the button's busy state a chance to paint before blocking
   await new Promise((r) => window.setTimeout(r, 40));
@@ -1680,6 +1684,7 @@ chunkManager.setPropCullingEnabled(renderOpts.cullSmallProps);
 setDressing.rebuild(sampler, propAssets, params);
 objectives.rebuild(sampler, params, chunkManager.collisions);
 poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
+reliquary.buildWarTable(sampler, params);
 valleyMist.populateBanks(sampler, params);
 if (reliquary.inReliquary) reliquary.syncWorldStencils();
 applySettings(settings.values, Object.keys(settings.values) as Array<keyof GameSettings>);
