@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { CollisionWorld } from './collision';
+import { Elsewhere, ELSEWHERE_SUN } from './elsewhere';
+import { buildHq, HqColliderBox, hqColliderBoxes } from './hqBuilder';
+import { HQ_PARAPETS, HQ_ROOMS, HQ_WALLS, hqRoomAt } from './hqLayout';
 import { SharedPropAssets } from './props';
 
 interface SavedStencilState {
@@ -81,6 +84,50 @@ export const PORTAL_FIELD_FRAGMENT = /* glsl */ `
   }
 `;
 
+/** Meters past the portal plane that room geometry may still draw, so nothing flickers right at the seam. */
+const PORTAL_CLIP_SLACK = 0.01;
+/** The HQ's stone: walls and floors, and the carved trim, columns and stairs. */
+const HQ_STONE = '#6e6a62';
+const HQ_STONE_CARVED = '#8a857b';
+
+/** The Order's sun: warm daylight, aimed at the middle of the HQ from far enough to cover all of it. */
+const HQ_SUN_COLOR = '#fff0d8';
+const HQ_SUN_INTENSITY = 12;
+const HQ_SUN_AIM = new THREE.Vector3(0, 0, -43);
+const HQ_SUN_DISTANCE = 160;
+/** Half the width of its shadow map, in meters. */
+const HQ_SUN_REACH = 78;
+/** Stone's own colour added back as light, standing in for sunlight bounced around a room. */
+const HQ_BOUNCE_FILL = 2.5;
+
+/** A plane constant so large that nothing is ever on its clipped side. */
+const WORLD_CLIP_OFF = 1e9;
+
+/** Window bays: the middle of each, between the ceiling arches' pilasters. */
+const WINDOW_BAYS = [-5.6, -11.2, -16.8, -22.4, -28];
+const WINDOW_WIDTH = 2.8;
+/** Above the floor under each window. */
+const WINDOW_SILL = 3;
+/** From sill to where the pointed arch starts. */
+const WINDOW_HEIGHT = 6;
+
+const SUN_PATCH_VERTEX = /* glsl */ `
+  attribute float aEdge;
+  varying float vEdge;
+  void main() {
+    vEdge = aEdge;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+/** Warm light on the floor, soft at its edges. Stays under the bloom threshold on the dark stone. */
+const SUN_PATCH_FRAGMENT = /* glsl */ `
+  varying float vEdge;
+  void main() {
+    gl_FragColor = vec4(vec3(0.42, 0.34, 0.22) * smoothstep(0.0, 0.22, vEdge), 1.0);
+  }
+`;
+
 const FLAME_VERTEX = /* glsl */ `
   varying vec2 vUv;
   void main() {
@@ -125,6 +172,22 @@ export class ReliquarySystem {
   public inReliquary = true;
 
   public portalMaskMesh!: THREE.Mesh;
+  /** The Order's world outside the windows. */
+  private readonly elsewhere = new Elsewhere();
+  /**
+   * The portal plane, keeping only what is on the room's side of it. The front wall, lintel and crest reach
+   * past the plane, and seen through the breach those parts drew over the world as a dark slab that slid
+   * about as the player moved. Every room material keeps this one array, so its shaders never change.
+   */
+  private readonly portalClip = [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)];
+  /**
+   * The same plane facing the other way, for the battlefield's materials while the player is inside: it keeps
+   * only what is beyond the breach. The Reliquary sits in the world, and world geometry inside the room's
+   * volume (the Mega Statues plaza runs through it at head height) otherwise drew in the breach as a black
+   * slab that slid as the player's eye height changed. Outside, it is moved where it clips nothing; it stays
+   * attached, so no world shader recompiles at the crossing.
+   */
+  private readonly worldClip = [new THREE.Plane(new THREE.Vector3(0, 1, 0), WORLD_CLIP_OFF)];
   public portalFieldMesh!: THREE.Mesh;
   public exitRiftMesh!: THREE.Mesh;
 
@@ -150,6 +213,12 @@ export class ReliquarySystem {
   private exitRiftTimer = 0;
   private flameMats: THREE.ShaderMaterial[] = [];
   private portalSpillLight!: THREE.PointLight;
+  /** The Order's sun, lighting the HQ through its windows. Off (intensity 0) outside. */
+  private hqSun!: THREE.DirectionalLight;
+  private sunlightOn = false;
+  private sunShadowDirty = true;
+  /** Painted light on the nave floor, for when the real sunlight is off. */
+  private sunPatches!: THREE.Mesh;
   private brazierLights: Array<{ light: THREE.PointLight; base: number; phase: number }> = [];
   private dustPoints: THREE.Points | null = null;
   private dustBaseY: Float32Array | null = null;
@@ -167,6 +236,8 @@ export class ReliquarySystem {
     this.reliquaryGroup.name = 'ReliquaryGroup';
     this.reliquaryLightsGroup.name = 'ReliquaryLightsGroup';
     this.buildArchitecture(assets);
+    this.clipAtPortal();
+    this.prepareForSunlight();
     scene.add(this.reliquaryGroup);
     scene.add(this.reliquaryLightsGroup);
     scene.add(this.portalMaskMesh);
@@ -176,8 +247,10 @@ export class ReliquarySystem {
 
   /** Build the vaulted gothic cathedral nave, carved monolith doors, statues, braziers, and portal planes. */
   private buildArchitecture(assets: SharedPropAssets): void {
+    // Weathered grey stone, pale enough for the Order's sunlight to show on it. The old near-black stone
+    // reflected about 2% of any light, so no amount of sun could light a room built from it
     const stoneDarkMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#22272f'),
+      color: new THREE.Color(HQ_STONE),
       map: assets.textures.stoneAlbedo,
       normalMap: assets.textures.stoneNormal,
       normalScale: new THREE.Vector2(1.35, 1.35),
@@ -188,7 +261,7 @@ export class ReliquarySystem {
     });
 
     const stoneCarvedMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#343f4a'),
+      color: new THREE.Color(HQ_STONE_CARVED),
       map: assets.textures.stoneAlbedo,
       normalMap: assets.textures.stoneNormal,
       normalScale: new THREE.Vector2(1.5, 1.5),
@@ -291,21 +364,12 @@ export class ReliquarySystem {
     cheekR.position.x = -cheekL.position.x;
     this.reliquaryGroup.add(cheekR);
 
-    // --- 3. Side Walls & Back Wall (with dark stone high contrast) ---
-    const wallGeo = new THREE.BoxGeometry(1.8, this.wallHeight + 8, this.roomLength + 2);
-    const wallL = new THREE.Mesh(wallGeo, stoneDarkMat);
-    wallL.position.set(-halfW - 0.6, this.wallHeight * 0.5 - 2, -this.roomLength * 0.5);
-    this.reliquaryGroup.add(wallL);
-    const wallR = wallL.clone();
-    wallR.position.x = -wallL.position.x;
-    this.reliquaryGroup.add(wallR);
+    // --- 3. Side Walls with lancet windows onto the Order's world ---
+    this.buildWindowWalls(stoneDarkMat, halfW);
+    this.reliquaryGroup.add(this.elsewhere.group);
 
-    const backWall = new THREE.Mesh(
-      new THREE.BoxGeometry(this.roomWidth + 4, this.wallHeight + 10, 1.8),
-      stoneDarkMat
-    );
-    backWall.position.set(0, this.wallHeight * 0.5 - 2, -this.roomLength - 0.4);
-    this.reliquaryGroup.add(backWall);
+    // --- 3b. The rest of the HQ, from `hqLayout.ts`. Its first wall is the nave's back wall ---
+    buildHq(this.reliquaryGroup, { wall: stoneCarvedMat, floor: stoneDarkMat, ceiling: stoneDarkMat });
 
     // --- 4. Front Wall & Massive Ornate Monolithic Breach Doors ---
     const sideFrontW = halfW - halfB + 1.5;
@@ -561,6 +625,33 @@ export class ReliquarySystem {
       this.brazierLights.push({ light: bLight, base: 14, phase: i * 2.3 });
     }
 
+    // --- 9b. The Order's sun, shining in through the windows. Its shadow map is drawn by `updateSunShadow` ---
+    this.hqSun = new THREE.DirectionalLight(HQ_SUN_COLOR, 0);
+    this.hqSun.position.copy(ELSEWHERE_SUN).multiplyScalar(HQ_SUN_DISTANCE).add(HQ_SUN_AIM);
+    this.hqSun.target.position.copy(HQ_SUN_AIM);
+    const cam = this.hqSun.shadow.camera;
+    cam.left = -HQ_SUN_REACH;
+    cam.right = HQ_SUN_REACH;
+    cam.top = HQ_SUN_REACH;
+    cam.bottom = -HQ_SUN_REACH;
+    cam.near = 10;
+    cam.far = HQ_SUN_DISTANCE * 2;
+    // The renderer's own shadow pass skips it: it would draw the battlefield in too
+    this.hqSun.shadow.autoUpdate = false;
+    this.hqSun.shadow.mapSize.set(2048, 2048);
+    this.hqSun.shadow.bias = -0.0004;
+    this.hqSun.shadow.normalBias = 0.05;
+    this.reliquaryLightsGroup.add(this.hqSun, this.hqSun.target);
+
+    // An empty mesh drawn first inside the HQ, only to run `updateSunShadow` within the frame's render
+    const hookGeo = new THREE.BufferGeometry();
+    hookGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
+    const sunShadowHook = new THREE.Mesh(hookGeo, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+    sunShadowHook.frustumCulled = false;
+    sunShadowHook.renderOrder = -1000;
+    sunShadowHook.onBeforeRender = (renderer, _scene, camera) => this.updateSunShadow(renderer, camera);
+    this.reliquaryGroup.add(sunShadowHook);
+
     // --- 10. Floating Cyan-Lit Dust Motes near the Doorway ---
     const dustCount = 90;
     const dustPositions = new Float32Array(dustCount * 3);
@@ -637,6 +728,125 @@ export class ReliquarySystem {
     this.exitRiftMesh.visible = false;
   }
 
+  /** Local floor height of the nave at `z`: low nave, stairs, then the landing at the breach. */
+  private floorAtZ(z: number): number {
+    if (z <= this.stairStartZ) return this.naveFloorY;
+    if (z >= this.stairEndZ) return 0;
+    return this.naveFloorY * (1 - (z - this.stairStartZ) / (this.stairEndZ - this.stairStartZ));
+  }
+
+  /**
+   * Side walls with a pointed window in every bay between the pilasters, iron tracery in each, and the
+   * patches of sunlight the right-hand windows throw on the nave floor. No light is added for them.
+   */
+  private buildWindowWalls(stoneMat: THREE.MeshStandardMaterial, halfW: number): void {
+    const thickness = 1.8;
+    const zBack = -this.roomLength - 1;
+    const zFront = 1;
+    const yLow = -6;
+    const yHigh = this.wallHeight + 2;
+    const windows = WINDOW_BAYS.map((zc) => {
+      const sill = this.floorAtZ(zc) + WINDOW_SILL;
+      return { zc, sill, spring: sill + WINDOW_HEIGHT, apex: sill + WINDOW_HEIGHT + WINDOW_WIDTH * 0.866 };
+    });
+
+    // The wall is drawn in (z, y), with each window as a hole: an equilateral gothic arch on two jambs
+    const shape = new THREE.Shape();
+    shape.moveTo(zBack, yLow);
+    shape.lineTo(zFront, yLow);
+    shape.lineTo(zFront, yHigh);
+    shape.lineTo(zBack, yHigh);
+    shape.closePath();
+    for (const w of windows) {
+      const z0 = w.zc - WINDOW_WIDTH * 0.5;
+      const z1 = w.zc + WINDOW_WIDTH * 0.5;
+      const hole = new THREE.Path();
+      hole.moveTo(z0, w.sill);
+      hole.lineTo(z1, w.sill);
+      hole.lineTo(z1, w.spring);
+      hole.absarc(z0, w.spring, WINDOW_WIDTH, 0, Math.PI / 3, false);
+      hole.absarc(z1, w.spring, WINDOW_WIDTH, (Math.PI * 2) / 3, Math.PI, false);
+      hole.closePath();
+      shape.holes.push(hole);
+    }
+    const wallGeo = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false, curveSegments: 8 });
+    // Same texture scale as the plain box walls had: one repeat across the whole wall
+    const uv = wallGeo.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / (zFront - zBack), uv.getY(i) / (yHigh - yLow));
+    // Shape x becomes z, the extrusion runs along -x
+    wallGeo.rotateY(-Math.PI / 2);
+    const wallR = new THREE.Mesh(wallGeo, stoneMat);
+    // Inner faces where the old box walls had them, 0.3 m inside the room's half-width
+    wallR.position.x = halfW - 0.3 + thickness;
+    wallR.receiveShadow = true;
+    this.reliquaryGroup.add(wallR);
+    const wallL = new THREE.Mesh(wallGeo, stoneMat);
+    wallL.position.x = -halfW + 0.3;
+    wallL.receiveShadow = true;
+    this.reliquaryGroup.add(wallL);
+
+    // Iron tracery: a mullion up the middle and three bars across each window
+    const ironMat = new THREE.MeshStandardMaterial({ color: '#1b1d21', roughness: 0.6, metalness: 0.7, fog: false });
+    const tall = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 1, 0.16), ironMat, windows.length * 2);
+    const across = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.14, WINDOW_WIDTH), ironMat, windows.length * 6);
+    const dummy = new THREE.Object3D();
+    let t = 0;
+    let a = 0;
+    const wallMidX = halfW - 0.3 + thickness * 0.5;
+    for (const side of [-1, 1]) {
+      for (const w of windows) {
+        dummy.position.set(side * wallMidX, (w.sill + w.apex) * 0.5, w.zc);
+        dummy.scale.set(1, w.apex - w.sill, 1);
+        dummy.updateMatrix();
+        tall.setMatrixAt(t++, dummy.matrix);
+        dummy.scale.set(1, 1, 1);
+        for (const y of [w.sill + WINDOW_HEIGHT * 0.33, w.sill + WINDOW_HEIGHT * 0.66, w.spring]) {
+          dummy.position.set(side * wallMidX, y, w.zc);
+          dummy.updateMatrix();
+          across.setMatrixAt(a++, dummy.matrix);
+        }
+      }
+    }
+    this.reliquaryGroup.add(tall, across);
+
+    // Sunlight from the right-hand windows over the low nave, cast along the sun onto the floor
+    const light = new THREE.Vector3().copy(ELSEWHERE_SUN).negate();
+    const floorY = this.naveFloorY + 0.03;
+    const positions: number[] = [];
+    const edges: number[] = [];
+    const corner = new THREE.Vector3();
+    const project = (z: number, y: number): THREE.Vector3 => {
+      const k = (y - floorY) / -light.y;
+      return corner.set(halfW - 0.3 + light.x * k, floorY, z + light.z * k);
+    };
+    for (const w of windows) {
+      if (w.zc > this.stairStartZ) continue;
+      const z0 = w.zc - WINDOW_WIDTH * 0.5;
+      const z1 = w.zc + WINDOW_WIDTH * 0.5;
+      const rim = [[z0, w.sill], [z1, w.sill], [z1, w.spring], [w.zc, w.apex], [z0, w.spring]].map(([z, y]) => project(z, y).clone());
+      const mid = rim.reduce((sum, p) => sum.add(p), new THREE.Vector3()).divideScalar(rim.length);
+      for (let i = 0; i < rim.length; i++) {
+        const p = rim[i];
+        const q = rim[(i + 1) % rim.length];
+        positions.push(mid.x, mid.y, mid.z, p.x, p.y, p.z, q.x, q.y, q.z);
+        edges.push(1, 0, 0);
+      }
+    }
+    const patchGeo = new THREE.BufferGeometry();
+    patchGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    patchGeo.setAttribute('aEdge', new THREE.Float32BufferAttribute(edges, 1));
+    const patchMat = new THREE.ShaderMaterial({
+      vertexShader: SUN_PATCH_VERTEX,
+      fragmentShader: SUN_PATCH_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+    });
+    this.sunPatches = new THREE.Mesh(patchGeo, patchMat);
+    this.reliquaryGroup.add(this.sunPatches);
+  }
+
   /**
    * Align the reliquary threshold directly with the Mega Statues canyon (or spawnPos)
    * looking straight along the player's forward sightline toward the Obelisk.
@@ -669,7 +879,102 @@ export class ReliquarySystem {
     this.exitRiftMesh.position.copy(this.portalMaskMesh.position);
     this.exitRiftMesh.rotation.y = this.yaw;
 
+    // Keeps local z <= PORTAL_CLIP_SLACK. Moving the plane in place never recompiles a shader
+    const fwd = this.tmpVec.set(this.forwardXZ.x, 0, this.forwardXZ.y);
+    this.portalClip[0].normal.copy(fwd).negate();
+    this.portalClip[0].constant = fwd.dot(this.thresholdPos) + PORTAL_CLIP_SLACK;
+    this.clipAtPortal();
+    this.aimWorldClip();
+    this.sunShadowDirty = true;
+
     this.rebuildColliders();
+  }
+
+  /**
+   * Every lit surface of the HQ casts into the Order's sun's shadow map, so its light only comes in through
+   * windows, and receives it. That also blocks the battlefield's beacon, which used to shine through the walls.
+   * Stone gets a faint fill in its own colour, standing in for light bounced around the rooms.
+   */
+  private prepareForSunlight(): void {
+    const filled = new Set<THREE.Material>();
+    const visit = (obj: THREE.Object3D): void => {
+      if (obj === this.elsewhere.group) return;
+      const mesh = obj as THREE.Mesh;
+      const mat = mesh.material;
+      if (mesh.isMesh && mat instanceof THREE.MeshStandardMaterial) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        if (!filled.has(mat) && mat.map) {
+          filled.add(mat);
+          mat.emissiveMap = mat.map;
+          mat.emissive.copy(mat.color).multiplyScalar(HQ_BOUNCE_FILL);
+        }
+      }
+      for (const child of obj.children) visit(child);
+    };
+    visit(this.reliquaryGroup);
+  }
+
+  /**
+   * Graphics setting: the Order's sun as a real, shadowed light, or the painted patches of light on the floor
+   * instead. The light stays in the scene either way, so the light count never changes.
+   */
+  public setSunlight(on: boolean): void {
+    this.sunlightOn = on;
+    this.hqSun.castShadow = on;
+    this.hqSun.intensity = on && this.inReliquary ? HQ_SUN_INTENSITY : 0;
+    this.sunPatches.visible = !on;
+    this.sunShadowDirty = true;
+  }
+
+  /**
+   * Draws the Order's sun's shadow map from the HQ alone. The Reliquary stands in the world, under the
+   * canyon's ground, and the renderer's shadow pass would let the battlefield block all of its sunlight
+   * (it ignores the shadow camera's layers). The HQ never moves, so this runs once per entry or placement.
+   * Runs from `sunShadowHook`, inside a frame's render: the shadow renderer needs that frame's state.
+   */
+  private updateSunShadow(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    if (!this.sunShadowDirty || !this.inReliquary || !this.sunlightOn || !renderer.shadowMap.enabled) return;
+    this.sunShadowDirty = false;
+    this.reliquaryGroup.updateMatrixWorld(true);
+    this.reliquaryLightsGroup.updateMatrixWorld(true);
+    const shadows = renderer.shadowMap;
+    const wanted = shadows.needsUpdate;
+    shadows.needsUpdate = true;
+    this.hqSun.shadow.needsUpdate = true;
+    shadows.render([this.hqSun], this.reliquaryGroup as unknown as THREE.Scene, camera);
+    shadows.needsUpdate = wanted;
+  }
+
+  /** Inside: at the portal, keeping what is past it. Outside: nowhere. */
+  private aimWorldClip(): void {
+    const plane = this.worldClip[0];
+    if (!this.inReliquary) {
+      plane.normal.set(0, 1, 0);
+      plane.constant = WORLD_CLIP_OFF;
+      return;
+    }
+    plane.normal.set(this.forwardXZ.x, 0, this.forwardXZ.y);
+    plane.constant = -plane.normal.dot(this.thresholdPos) + PORTAL_CLIP_SLACK;
+  }
+
+  /**
+   * Gives every room material the portal clip, the Order's world outside excepted: its sky surrounds the
+   * room, and it already hides where the breach is. Runs again on placement, as cloning a material copies
+   * its planes instead of sharing them.
+   */
+  private clipAtPortal(): void {
+    const visit = (obj: THREE.Object3D): void => {
+      if (obj === this.elsewhere.group) return;
+      const mesh = obj as THREE.Mesh;
+      if (mesh.material) {
+        for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+          if (!(mat instanceof THREE.ShaderMaterial)) mat.clippingPlanes = this.portalClip;
+        }
+      }
+      for (const child of obj.children) visit(child);
+    };
+    visit(this.reliquaryGroup);
   }
 
   private toWorldXZ(localX: number, localZ: number): { x: number; z: number } {
@@ -691,9 +996,14 @@ export class ReliquarySystem {
       this.reliquaryColliders.addBox(wp.x, wp.z, 1.8, this.roomLength + 2, this.yaw, topY);
     }
 
-    // Back wall
-    const bp = this.toWorldXZ(0, -this.roomLength + 0.1);
-    this.reliquaryColliders.addBox(bp.x, bp.z, this.roomWidth + 2, 1.8, this.yaw, topY);
+    // Every wall of the HQ, the nave's back wall included, with gaps for its doors; the terrace parapets
+    const boxes: HqColliderBox[] = [];
+    for (const w of HQ_WALLS) hqColliderBoxes(w, boxes);
+    for (const w of HQ_PARAPETS) hqColliderBoxes(w, boxes);
+    for (const b of boxes) {
+      const p = this.toWorldXZ(b.x, b.z);
+      this.reliquaryColliders.addBox(p.x, p.z, b.width, b.depth, this.yaw, topY);
+    }
 
     // Front wall flanks leaving the vertical breach opening clear
     const flankW = halfW - halfB + 1.0;
@@ -754,11 +1064,13 @@ export class ReliquarySystem {
     const dz = worldZ - this.thresholdPos.z;
     const localZ = dx * this.forwardXZ.x + dz * this.forwardXZ.y;
     const localX = dx * this.rightXZ.x + dz * this.rightXZ.y;
-    return (
-      Math.abs(localX) <= this.roomWidth * 0.5 + sidePad &&
-      localZ >= -(this.roomLength + backPad) &&
-      localZ <= forwardPad
-    );
+    if (Math.abs(localX) <= this.roomWidth * 0.5 + sidePad && localZ >= -(this.roomLength + backPad) && localZ <= forwardPad) {
+      return true;
+    }
+    for (const r of HQ_ROOMS) {
+      if (localX >= r.x0 - sidePad && localX <= r.x1 + sidePad && localZ >= r.z0 - backPad && localZ <= Math.min(r.z1 + backPad, forwardPad)) return true;
+    }
+    return false;
   }
 
   /** Smooth stair/nave floor height query while `inReliquary === true`. */
@@ -769,8 +1081,11 @@ export class ReliquarySystem {
     const localZ = dx * this.forwardXZ.x + dz * this.forwardXZ.y;
     const localX = dx * this.rightXZ.x + dz * this.rightXZ.y;
 
-    if (Math.abs(localX) > this.roomWidth * 0.5 + 1.5) return null;
-    if (localZ < -this.roomLength - 1.0 || localZ > 0.4) return null;
+    if (Math.abs(localX) > this.roomWidth * 0.5 + 1.5 || localZ < -this.roomLength - 1.0 || localZ > 0.4) {
+      // Beyond the nave: the room of the HQ the point is in, all on one level for now
+      const room = hqRoomAt(localX, localZ);
+      return room ? this.thresholdPos.y + room.floor : null;
+    }
 
     if (localZ <= this.stairStartZ) {
       return this.thresholdPos.y + this.naveFloorY;
@@ -791,23 +1106,29 @@ export class ReliquarySystem {
     this.exitRiftMesh.visible = false;
     this.exitRiftTimer = 0;
     this.portalSpillLight.intensity = 42;
+    this.hqSun.intensity = this.sunlightOn ? HQ_SUN_INTENSITY : 0;
+    this.sunShadowDirty = true;
     for (let i = 0; i < this.brazierLights.length; i++) {
       this.brazierLights[i].light.intensity = this.brazierLights[i].base;
     }
+    this.aimWorldClip();
     this.syncWorldStencils();
   }
 
   /** Triggered when the player crosses from inside to outside across the breach plane. */
   public exitReliquary(): void {
     if (!this.inReliquary) return;
-    // Pick up materials cloned since the last sync so the restore below covers them too
-    this.syncWorldStencils();
+    // Pick up materials cloned since the last sync so the restore below covers them too. Adds no new
+    // clipping, which would recompile those shaders on the crossing frame
+    this.syncWorldStencils(false);
     this.inReliquary = false;
+    this.aimWorldClip();
     this.reliquaryGroup.visible = false;
     this.portalMaskMesh.visible = false;
     this.portalFieldMesh.visible = false;
     // Zero intensities while keeping lights visible so Three.js active light count stays constant (zero shader recompile hitch)
     this.portalSpillLight.intensity = 0;
+    this.hqSun.intensity = 0;
     for (let i = 0; i < this.brazierLights.length; i++) {
       this.brazierLights[i].light.intensity = 0;
     }
@@ -821,8 +1142,11 @@ export class ReliquarySystem {
     this.onCrossPortal?.();
   }
 
-  /** Apply stencil EqualStencilFunc == 1 to all outdoor materials so they render only inside the breach. */
-  public syncWorldStencils(): void {
+  /**
+   * Apply stencil EqualStencilFunc == 1 to all outdoor materials so they render only inside the breach, and
+   * clip them at the portal plane. `addClip` false only re-points materials that already have the clip.
+   */
+  public syncWorldStencils(addClip = true): void {
     if (!this.inReliquary) return;
     const skipRoots = new Set<THREE.Object3D>([
       this.reliquaryGroup,
@@ -851,6 +1175,11 @@ export class ReliquarySystem {
       mat.stencilFail = THREE.KeepStencilOp;
       mat.stencilZFail = THREE.KeepStencilOp;
       mat.stencilZPass = THREE.KeepStencilOp;
+      // A clone copies its planes rather than sharing them, so point it back at the live one.
+      // Custom shaders have no clipping code, and none of them sit inside the room
+      if (mat instanceof THREE.ShaderMaterial) return;
+      const planes = mat.clippingPlanes;
+      if (planes?.length === 1 || (addClip && !planes?.length)) mat.clippingPlanes = this.worldClip;
     };
 
     const visit = (obj: THREE.Object3D) => {
@@ -886,6 +1215,7 @@ export class ReliquarySystem {
   public update(dt: number, elapsed: number, camPos: THREE.Vector3): void {
     if (this.inReliquary) {
       this.fieldMat.uniforms.uTime.value = elapsed;
+      this.elsewhere.update(elapsed);
 
       for (let i = 0; i < this.flameMats.length; i++) {
         this.flameMats[i].uniforms.uTime.value = elapsed;

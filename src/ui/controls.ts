@@ -129,6 +129,9 @@ export class ExplorerControls {
   /** Upgrade bonuses for the current run. Kept apart from `stats`, which the F1 panel saves to disk. */
   public speedMult = 1;
   public bonusDashes = 0;
+  /** Seraph's Feather: extra jumps in the air, and the fastest fall while holding Space (0 for no glide). */
+  public bonusAirJumps = 0;
+  public glideFall = 0;
   public recoilStrength = 1.0;
   public recoilRecovery = 16.0;
   private recoilPitch = 0;
@@ -258,7 +261,7 @@ export class ExplorerControls {
     this.onSteep = false;
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
-    this.airJumpsLeft = this.stats.maxAirJumps;
+    this.airJumpsLeft = this.stats.maxAirJumps + this.bonusAirJumps;
     this.dashCharges = this.maxDashes;
     this.dashRechargeTimer = 0;
     this.dashTimer = 0;
@@ -779,6 +782,7 @@ export class ExplorerControls {
     // Gravity
     if (!this.grounded && this.dashTimer <= 0) {
       this.velocity.y -= s.gravity * dt;
+      if (this.glideFall > 0 && !this.isSlamming && this.keys.has('Space') && this.velocity.y < -this.glideFall) this.velocity.y = -this.glideFall;
     }
 
     const prevX = this.camera.position.x;
@@ -836,7 +840,7 @@ export class ExplorerControls {
       ground = this.slideOffSteepRock(ground, dt, sampler, params);
       if (!this.onSteep) {
         this.coyoteTimer = s.coyoteTime;
-        this.airJumpsLeft = s.maxAirJumps;
+        this.airJumpsLeft = s.maxAirJumps + this.bonusAirJumps;
       }
       this.velocity.y = 0;
       const targetCamY = ground + this.currentEyeHeight;

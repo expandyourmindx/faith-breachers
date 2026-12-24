@@ -89,6 +89,13 @@ const MAX_TRACKED_SPEED = 60;
 const MAX_TRACKED_TURN = 2.5;
 const FORWARD = new THREE.Vector3(0, 0, 1);
 const RING_CTRL_NAMES = ['Ctrl_1', 'Ctrl_2', 'Ctrl_3', 'Ctrl_4'] as const;
+/** Rings a dead wheel drops. */
+export const RINGS_PER_WHEEL = RING_CTRL_NAMES.length;
+/** Players rings can spin around. */
+const MAX_ORBIT_OWNERS = 4;
+/** How quickly a picked-up ring flies to its place beside the player, per second. */
+const ORBIT_PULL = 10;
+const ORBIT_TUMBLE = 6;
 
 interface QuatTrack {
   times: Float32Array;
@@ -177,6 +184,10 @@ interface FallingRing {
   groundY: number;
   settled: boolean;
   bounces: number;
+  /** The player it spins around (Wheel of the Ophanim), or -1. */
+  orbit: number;
+  /** Already picked up once, so it can never be picked up again. */
+  spent: boolean;
 }
 
 function sampleQuatTrack(track: QuatTrack, phase: number, out: THREE.Quaternion): void {
@@ -386,6 +397,11 @@ export class ThroneAngelSystem implements ShotTargets {
 
   private readonly ringNormalCol = new THREE.Color(1, 1, 1);
   private readonly ringDeadCol = new THREE.Color(0.55, 0.52, 0.5);
+  private readonly ringSpentCol = new THREE.Color(0.26, 0.25, 0.24);
+  /** Per player: where its rings spin, as x, y, z, radius, angle and size. Set by `setOrbit`. */
+  private readonly orbitCenters = new Float32Array(MAX_ORBIT_OWNERS * 6);
+  private readonly orbitTotals = new Int32Array(MAX_ORBIT_OWNERS);
+  private readonly orbitSeen = new Int32Array(MAX_ORBIT_OWNERS);
   private readonly eyeDimCol = new THREE.Color(0.42, 0.4, 0.36);
   private readonly eyeAlarmCol = new THREE.Color(2.0, 1.75, 1.2);
   private readonly eyeHuntCol = new THREE.Color(1.3, 1.18, 0.96);
@@ -989,13 +1005,69 @@ export class ThroneAngelSystem implements ShotTargets {
     this.strike(1e9, -1, sampler, params);
   }
 
+  /** Where `owner`'s rings spin: around (x, y, z) at `radius`, the first one at `angle`, `scale` times their size. Call every frame. */
+  public setOrbit(owner: number, x: number, y: number, z: number, radius: number, angle: number, scale: number): void {
+    const o = owner * 6;
+    this.orbitCenters[o] = x;
+    this.orbitCenters[o + 1] = y;
+    this.orbitCenters[o + 2] = z;
+    this.orbitCenters[o + 3] = radius;
+    this.orbitCenters[o + 4] = angle;
+    this.orbitCenters[o + 5] = scale;
+  }
+
+  /**
+   * Picks up every fallen ring within `radius` of (x, z) that nobody has had yet. Up to `room` of them start
+   * spinning around `owner`; the rest are used up. Returns how many were picked up.
+   */
+  public claimRings(owner: number, x: number, z: number, radius: number, room: number): number {
+    let claimed = 0;
+    for (const fr of this.fallingRings) {
+      if (fr.orbit >= 0 || fr.spent || (fr.x - x) ** 2 + (fr.z - z) ** 2 > radius * radius) continue;
+      fr.spent = true;
+      claimed++;
+      if (room <= 0) continue;
+      room--;
+      fr.orbit = owner;
+      fr.settled = false;
+      fr.angSpeed = ORBIT_TUMBLE;
+    }
+    return claimed;
+  }
+
+  public orbitCount(owner: number): number {
+    let n = 0;
+    for (const fr of this.fallingRings) if (fr.orbit === owner) n++;
+    return n;
+  }
+
+  public forEachOrbiting(owner: number, visit: (x: number, z: number) => void): void {
+    for (const fr of this.fallingRings) if (fr.orbit === owner) visit(fr.x, fr.z);
+  }
+
+  /** `owner`'s rings drop to the ground for good. */
+  public releaseRings(owner: number, sampler: WorldSampler, params: WorldParams): void {
+    for (const fr of this.fallingRings) {
+      if (fr.orbit !== owner) continue;
+      fr.orbit = -1;
+      fr.groundY = Math.max(sampler.groundHeight(fr.x, fr.z, params), params.waterLevel) + 0.18;
+      fr.vx *= 0.3;
+      fr.vz *= 0.3;
+      fr.vy = 2;
+      fr.bounces = 0;
+    }
+  }
+
   private spawnDeathRings(e: EnemyInstance, sampler: WorldSampler, params: WorldParams): void {
     const maxFalling = MAX_DEAD_RING_SETS * 4;
     const groundY = Math.max(sampler.groundHeight(e.x, e.z, params), params.waterLevel);
 
     for (let r = 0; r < 4; r++) {
       if (this.fallingRings.length >= maxFalling) {
-        this.fallingRings.shift();
+        // Never take back a ring that spins around a player
+        const oldest = this.fallingRings.findIndex((fr) => fr.orbit < 0);
+        if (oldest < 0) return;
+        this.fallingRings.splice(oldest, 1);
       }
       const ang = (r / 4) * Math.PI * 2 + Math.random() * 0.9;
       const spreadSpeed = 2.6 + Math.random() * 2.4;
@@ -1013,6 +1085,8 @@ export class ThroneAngelSystem implements ShotTargets {
         groundY: groundY + 0.18,
         settled: false,
         bounces: 0,
+        orbit: -1,
+        spent: false,
       });
     }
   }
@@ -1492,9 +1566,31 @@ export class ThroneAngelSystem implements ShotTargets {
 
     // 5. Update dying/fallen rings (shared InstancedMeshes — 0 extra draw calls!)
     const ringWriteCounts = [aliveCount, aliveCount, aliveCount, aliveCount];
+    this.orbitTotals.fill(0);
+    this.orbitSeen.fill(0);
+    for (let i = 0; i < this.fallingRings.length; i++) {
+      const owner = this.fallingRings[i].orbit;
+      if (owner >= 0) this.orbitTotals[owner]++;
+    }
+    const pull = Math.min(1, ORBIT_PULL * dt);
     for (let i = 0; i < this.fallingRings.length; i++) {
       const fr = this.fallingRings[i];
-      if (!fr.settled) {
+      if (fr.orbit >= 0) {
+        // Evenly spaced around the player, flying in from wherever it lay
+        const o = fr.orbit * 6;
+        const a = this.orbitCenters[o + 4] + (this.orbitSeen[fr.orbit]++ / this.orbitTotals[fr.orbit]) * Math.PI * 2;
+        const r = this.orbitCenters[o + 3];
+        const tx = this.orbitCenters[o] + Math.cos(a) * r;
+        const tz = this.orbitCenters[o + 2] + Math.sin(a) * r;
+        // Kept as velocity, so a released ring flies off the way it was going
+        fr.vx = ((tx - fr.x) * pull) / Math.max(dt, 1e-4);
+        fr.vz = ((tz - fr.z) * pull) / Math.max(dt, 1e-4);
+        fr.x += (tx - fr.x) * pull;
+        fr.y += (this.orbitCenters[o + 1] - fr.y) * pull;
+        fr.z += (tz - fr.z) * pull;
+        this.tmpDeltaQuat.setFromAxisAngle(fr.angAxis, fr.angSpeed * dt);
+        fr.quat.premultiply(this.tmpDeltaQuat);
+      } else if (!fr.settled) {
         fr.vy -= 18.0 * dt;
         fr.x += fr.vx * dt;
         fr.y += fr.vy * dt;
@@ -1525,13 +1621,14 @@ export class ThroneAngelSystem implements ShotTargets {
       if (writeIdx < MAX_INSTANCES && this.ringPairs[rIdx]) {
         const pair = this.ringPairs[rIdx];
         this.tmpPos.set(fr.x, fr.y, fr.z);
-        this.tmpScale.setScalar(MODEL_SCALE);
+        this.tmpScale.setScalar(fr.orbit >= 0 ? MODEL_SCALE * this.orbitCenters[fr.orbit * 6 + 5] : MODEL_SCALE);
         this.tmpMat.compose(this.tmpPos, fr.quat, this.tmpScale);
+        const spinning = fr.orbit >= 0;
         pair.ringInst.setMatrixAt(writeIdx, this.tmpMat);
-        pair.ringInst.setColorAt(writeIdx, this.ringDeadCol);
+        pair.ringInst.setColorAt(writeIdx, spinning ? this.ringNormalCol : fr.spent ? this.ringSpentCol : this.ringDeadCol);
         if (pair.eyeInst) {
           pair.eyeInst.setMatrixAt(writeIdx, this.tmpMat);
-          pair.eyeInst.setColorAt(writeIdx, this.eyeDimCol);
+          pair.eyeInst.setColorAt(writeIdx, spinning ? this.eyeHuntCol : this.eyeDimCol);
         }
         ringWriteCounts[rIdx]++;
       }

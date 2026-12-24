@@ -9,6 +9,7 @@ export interface GameSettings {
   resolution: ResolutionPreset;
   shadows: ShadowPreset;
   postFx: boolean; // valley mist, bloom, god rays & cinematic grade
+  interiorSun: boolean; // the Reliquary's sun as a real shadowed light; needs shadows on
   grass: GrassPreset;
   fov: number;
   masterVolume: number; // 0..1
@@ -30,6 +31,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   resolution: window.devicePixelRatio > 1.5 ? 'medium' : 'high',
   shadows: 'high',
   postFx: true,
+  interiorSun: true,
   grass: 'high',
   fov: 72,
   masterVolume: 1,
@@ -59,6 +61,7 @@ function sanitize(raw: Partial<Record<keyof GameSettings, unknown>>): GameSettin
     resolution: oneOf(raw.resolution, ['low', 'medium', 'high'] as const, d.resolution),
     shadows: oneOf(raw.shadows, ['off', 'low', 'high'] as const, d.shadows),
     postFx: typeof raw.postFx === 'boolean' ? raw.postFx : d.postFx,
+    interiorSun: typeof raw.interiorSun === 'boolean' ? raw.interiorSun : d.interiorSun,
     grass: oneOf(raw.grass, ['low', 'medium', 'high'] as const, d.grass),
     fov: num(raw.fov, FOV_RANGE.min, FOV_RANGE.max, d.fov),
     masterVolume: num(raw.masterVolume, 0, 1, d.masterVolume),

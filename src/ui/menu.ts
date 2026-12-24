@@ -1,21 +1,25 @@
 import { RunSummary } from '../game/runState';
+import { RELICS, RelicCounts, RelicDef, RelicId, rarityOf } from '../game/relics';
 import { FOV_RANGE, GameMode, GameSettings, SENSITIVITY_RANGE, SettingsStore } from '../game/settings';
 
 export interface MenuCallbacks {
   onEnter: () => void;
+  /** The relic to carry into the next run, or none. */
+  onChooseRelic: (id: RelicId | null) => void;
   onResume: () => void;
   onReturnToMenu: () => void;
 }
 
 export type MenuScreen = 'main' | 'settings' | 'pause' | 'end' | 'none';
 
-type SegmentedKey = 'resolution' | 'shadows' | 'postFx' | 'grass';
+type SegmentedKey = 'resolution' | 'shadows' | 'postFx' | 'interiorSun' | 'grass';
 type SliderKey = 'fov' | 'masterVolume' | 'sfxVolume' | 'musicVolume' | 'mouseSensitivity';
 
 const SEGMENTS: Array<{ key: SegmentedKey; label: string; options: Array<[string | boolean, string]> }> = [
   { key: 'resolution', label: 'Resolution Scale', options: [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']] },
   { key: 'shadows', label: 'Shadows', options: [['off', 'Off'], ['low', 'Low'], ['high', 'High']] },
   { key: 'postFx', label: 'Valley Mist / Post-FX', options: [[false, 'Off'], [true, 'On']] },
+  { key: 'interiorSun', label: 'Sunlight Indoors', options: [[false, 'Off'], [true, 'On']] },
   { key: 'grass', label: 'Grass Density', options: [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']] },
 ];
 
@@ -63,6 +67,7 @@ export class GameMenu {
     this.root.innerHTML = `
       <section class="menu-main" data-for="main">
         <h1>Faith Breachers</h1>
+        <div class="menu-relics" id="menu-relics"></div>
         <button type="button" class="menu-cta" id="menu-enter">Enter the Reliquary</button>
         <button type="button" class="menu-link" id="menu-settings">Settings</button>
         <div class="seg menu-mode" role="group" aria-label="Game mode">
@@ -95,6 +100,12 @@ export class GameMenu {
           <div><dt>Kills</dt><dd id="end-kills"></dd></div>
           <div><dt>Level</dt><dd id="end-level"></dd></div>
         </dl>
+        <div class="menu-relic" id="end-relic" hidden>
+          <span class="menu-relic-tag" id="end-relic-tag">Relic found</span>
+          <strong id="end-relic-name"></strong>
+          <p id="end-relic-effect"></p>
+        </div>
+        <p class="menu-carried" id="end-carried" hidden></p>
         <div class="menu-actions">
           <button type="button" class="menu-cta" id="end-return">Return to Menu</button>
         </div>
@@ -111,6 +122,11 @@ export class GameMenu {
     this.el('#set-back').addEventListener('click', () => this.back(cb));
     this.el('#set-return').addEventListener('click', cb.onReturnToMenu);
     this.el('#end-return').addEventListener('click', cb.onReturnToMenu);
+    this.el<HTMLDivElement>('#menu-relics').addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-relic]');
+      if (!btn || this.busy) return;
+      cb.onChooseRelic(btn.dataset.relic ? (btn.dataset.relic as RelicId) : null);
+    });
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-set]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -167,7 +183,39 @@ export class GameMenu {
     this.el('#set-back').textContent = screen === 'pause' ? 'Resume' : 'Back';
   }
 
-  public showEnd(s: RunSummary): void {
+  /**
+   * The shelf, until the Reliquary has a real one: every relic owned, with how many, and which one goes into the next run.
+   * Carrying one risks it: it is lost if the run is.
+   */
+  public setStash(counts: RelicCounts, chosen: RelicId | null): void {
+    const owned = RELICS.filter((r) => counts[r.id] > 0);
+    const el = this.el<HTMLDivElement>('#menu-relics');
+    if (owned.length === 0) {
+      el.innerHTML = '<span class="menu-relics-label">No relics on your shelf. Extract one to start.</span>';
+      return;
+    }
+    const button = (id: string, label: string, color: string, on: boolean): string =>
+      `<button type="button" data-relic="${id}" class="${on ? 'on' : ''}" style="--rarity:${color}">${label}</button>`;
+    el.innerHTML = `<span class="menu-relics-label">Bring a relic. Lose the run and you lose it</span>
+      <div class="menu-relics-list">${button('', 'Go in bare', '#8a857c', chosen === null)}${owned
+        .map((r) => button(r.id, `${r.name} <i>×${counts[r.id]}</i>`, rarityOf(r).color, chosen === r.id))
+        .join('')}</div>`;
+  }
+
+  /** What became of relics this run: the one the altar gave on a win, and the one carried in. */
+  public showEnd(s: RunSummary, relics: { found: RelicDef | null; carried: RelicDef | null; effect: string }): void {
+    const { found, carried } = relics;
+    this.el('#end-relic').hidden = !found;
+    if (found) {
+      const rarity = rarityOf(found);
+      this.el('#end-relic-tag').textContent = `${rarity.name} relic found`;
+      this.el('#end-relic').style.setProperty('--rarity', rarity.color);
+      this.el('#end-relic-name').textContent = found.name;
+      this.el('#end-relic-effect').textContent = `${relics.effect}. It waits on your shelf.`;
+    }
+    const carriedEl = this.el<HTMLParagraphElement>('#end-carried');
+    carriedEl.hidden = !carried;
+    if (carried) carriedEl.textContent = s.result === 'victory' ? `${carried.name} came home with you.` : `${carried.name} is lost.`;
     const m = Math.floor(s.timeSec / 60);
     const sec = Math.floor(s.timeSec % 60);
     this.el('#end-title').textContent = s.result === 'victory' ? 'Relic Extracted' : 'You Have Fallen';

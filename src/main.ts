@@ -53,6 +53,8 @@ import { PoiCaptureSystem } from './game/poiCaptures';
 import { rollDraft } from './game/upgrades';
 import { clashWith, isPowerLevel, POWERS, rollPowers } from './game/powers';
 import { PlayerPowers } from './player/powers';
+import { PlayerRelics } from './player/relics';
+import { noRelics, RelicDef, RelicId, RelicStash, relicDef, rollRelic } from './game/relics';
 import { WaveDirector } from './game/waveDirector';
 import { WEAPONS } from './game/weapons';
 import { DraftCard, UpgradeDraft } from './ui/upgradeDraft';
@@ -207,6 +209,8 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = !renderOpts.smartShadows;
 renderer.shadowMap.needsUpdate = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
+// The Reliquary clips its own walls at the portal plane (see `ReliquarySystem.portalClip`)
+renderer.localClippingEnabled = true;
 renderer.toneMappingExposure = 1.05;
 app.appendChild(renderer.domElement);
 
@@ -426,6 +430,7 @@ const propAssets = createSharedPropAssets();
 const chunkManager = new ChunkManager(scene, sampler, propAssets, atmosphere.waterMaterial);
 const setDressing = new SetDressingSystem(scene);
 const reliquary = new ReliquarySystem(scene, propAssets);
+reliquary.setSunlight(settings.values.interiorSun && settings.values.shadows !== 'off');
 chunkManager.setReliquaryExclusion((x, z) => reliquary.isInsideFootprint(x, z, 4, 10, 4));
 const objectives = new ObjectiveSystem(scene, propAssets, run, gameplay);
 const poiCaptures = new PoiCaptureSystem(scene, run, gameplay);
@@ -451,6 +456,11 @@ const throneAngels = new ThroneAngelSystem(scene, initialEnemyCfg);
 const hosts = new HostSystem(scene, gameplay);
 const shards = new XpShards(scene, gameplay);
 const powers = new PlayerPowers(gameplay, loadout, hosts, throneAngels);
+const relicStash = new RelicStash();
+const relics = new PlayerRelics(gameplay, noRelics(), hosts, throneAngels, scene);
+/** The relic taken off the shelf for this run. Lost on death. */
+let carriedRelic: RelicId | null = null;
+const feetTmp = new THREE.Vector3();
 const shotTargets: readonly ShotTargets[] = [hosts, throneAngels];
 /** Everyone the horde can go after. One player for now; co-op adds to this list. */
 const players: readonly THREE.Vector3[] = [camera.position];
@@ -472,6 +482,8 @@ const shotDirTmp = new THREE.Vector3();
 // Player health, 0.5s hit i-frames, god mode, and quick respawn
 const PLAYER_HIT_INVULN_SEC = 0.5;
 let playerHp = gameplay.playerMaxHp;
+/** Bloodied Grail: healing past full HP, used up before HP and fading over time. */
+let playerShield = 0;
 let playerInvulnTimer = 0;
 let godMode = false;
 
@@ -487,8 +499,11 @@ function playerMaxHp(): number {
 
 /** The gas stops small on-kill heals, or a leech build could simply live in it. */
 function healPlayer(amount: number, onKill = false): void {
-  if (amount <= 0 || playerHp <= 0 || (onKill && gasZone.inside)) return;
+  const grail = relics.active.bloodiedGrail;
+  if (amount <= 0 || playerHp <= 0 || (onKill && gasZone.inside && !grail)) return;
+  const over = playerHp + amount - playerMaxHp();
   playerHp = Math.min(playerMaxHp(), playerHp + amount);
+  if (grail && over > 0) playerShield = Math.min(playerMaxHp() * gameplay.grailShieldMax, playerShield + over);
   hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
 }
 
@@ -496,6 +511,8 @@ function healPlayer(amount: number, onKill = false): void {
 function applyLoadout(): void {
   controls.speedMult = loadout.speedMult;
   controls.bonusDashes = loadout.bonusDashes;
+  controls.bonusAirJumps = relics.active.seraphFeather ? gameplay.seraphAirJumps : 0;
+  controls.glideFall = relics.active.seraphFeather ? gameplay.seraphGlideFall : 0;
 }
 
 /** Shows the held gun's model. Also undoes a model picked for editing in Rig Studio. */
@@ -529,6 +546,13 @@ function startRun(): void {
   ballistics.clearDecalsAndTracers();
   loadout.reset();
   powers.reset();
+  relics.reset();
+  // The chosen relic leaves the shelf now, and only comes back with an extraction
+  for (const id of Object.keys(relics.active) as RelicId[]) relics.active[id] = false;
+  carriedRelic = relicStash.takeChosen();
+  if (carriedRelic) relics.active[carriedRelic] = true;
+  syncMenuRelics();
+  playerShield = 0;
   applyLoadout();
   syncHeldWeapon();
   director.reset();
@@ -570,8 +594,14 @@ throneAngels.onPlayerHit = (rawDamage) => {
   damagePlayer(rawDamage * loadout.damageTakenMult);
 };
 
-/** Applies damage as given. Callers handle resistance, i-frames and hit feedback. */
-function damagePlayer(damage: number, silent = false): void {
+/** Applies damage as given. Callers handle resistance, i-frames and hit feedback. `pierce` goes past the Grail's shield. */
+function damagePlayer(damage: number, silent = false, pierce = false): void {
+  if (!pierce && playerShield > 0) {
+    const absorbed = Math.min(playerShield, damage);
+    playerShield -= absorbed;
+    damage -= absorbed;
+    if (damage <= 0) return;
+  }
   timelineEditor.addLost(damage);
   playerHp = Math.max(0, playerHp - damage);
   hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
@@ -729,6 +759,10 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
     if (weaponCard.visible) swapWeapon();
     else if (!objectives.interact(camera.position)) swapWeapon();
   } else if (e.code === 'KeyQ') openEvolutions();
+  else if (e.code === 'KeyG' && !reliquary.inReliquary) {
+    camera.getWorldDirection(shotDirTmp);
+    relics.use(camera.position, shotDirTmp, sampler, params);
+  }
   else if (e.code === 'KeyF') {
     if (!reliquary.inReliquary) updateFacing();
     if (reliquary.inReliquary || powers.melee(camera.position, throneAngels.playerFacing)) viewmodel.playMelee(camera);
@@ -884,6 +918,8 @@ function creditKills(count: number): void {
   }
 }
 powers.onKills = creditKills;
+relics.onKills = creditKills;
+relics.onImpact = (strength) => controls.addShake(strength);
 powers.onImpact = (strength) => controls.addShake(strength);
 powers.onDashRefund = () => {
   controls.refundDash();
@@ -893,7 +929,8 @@ powers.onDashRefund = () => {
 powers.onLaunch = (height) => controls.launch(height);
 throneAngels.onReturnEnd = () => creditKills(1);
 controls.onSlam = (drop) => {
-  if (!reliquary.inReliquary && run.isLive) powers.slammed(camera.position, drop, sampler, params);
+  const feather = relics.active.seraphFeather ? gameplay.seraphSlamMult : 1;
+  if (!reliquary.inReliquary && run.isLive) powers.slammed(camera.position, drop * feather, sampler, params);
 };
 
 /** Where the player looks, flat. Wheels and melee both use it. */
@@ -970,7 +1007,7 @@ run.on('phase:change', ({ to }) => {
 });
 run.on('breach:spawn', ({ x, z }) => gasZone.closeOnExit(x, z));
 run.on('player:levelup', () => {
-  healPlayer(gameplay.levelUpHeal);
+  if (!relics.active.bloodiedGrail) healPlayer(gameplay.levelUpHeal);
   pendingDrafts++;
 });
 function enemyKilled(x: number, z: number, xp: number): void {
@@ -979,6 +1016,7 @@ function enemyKilled(x: number, z: number, xp: number): void {
   objectives.addKill();
 }
 throneAngels.onKilled = (x, y, z) => {
+  relics.wheelKilled();
   audioBus.emit('enemy:kill_wheel', { position: { x, y, z } });
   if (hosts.knockDown(x, z, gameplay.wheelBlastRadius, gameplay.wheelBlastPush, gameplay.wheelBlastDown) > 0) {
     audioBus.emit('enemy:knockdown', { position: { x, y, z } });
@@ -1246,6 +1284,19 @@ const devPanel = new DevPanel(gameplay, {
   },
   powers: loadout.powers,
   evolved: loadout.evolved,
+  relics: relics.active,
+  onRelicsChange: () => {
+    applyLoadout();
+  },
+  onGiveRelic: (id) => {
+    relicStash.add(id);
+    syncMenuRelics();
+  },
+  onEmptyShelf: () => {
+    for (const id of Object.keys(relicStash.counts) as RelicId[]) relicStash.counts[id] = 0;
+    relicStash.save();
+    syncMenuRelics();
+  },
   onPullShards: () => shards.pullAll(0),
   onKillWheel: () => throneAngels.killNearest(camera.position, sampler, params),
   onSkipGasStage: () => gasZone.skipStage(),
@@ -1282,6 +1333,10 @@ function devSkipToHoldout(): void {
 
 const menu = new GameMenu(settings, {
   onEnter: () => void enterFromMenu(),
+  onChooseRelic: (id) => {
+    relicStash.choose(id);
+    syncMenuRelics();
+  },
   onResume: resumeGame,
   onReturnToMenu: returnToMenu,
 });
@@ -1423,13 +1478,28 @@ function returnToMenu(): void {
   menu.show('main');
 }
 
+function syncMenuRelics(): void {
+  menu.setStash(relicStash.counts, relicStash.chosen);
+}
+syncMenuRelics();
+
 run.on('run:end', (summary) => {
+  // Extracting brings the carried relic home along with the altar's. Dying loses both
+  const carried = carriedRelic ? relicDef(carriedRelic) : null;
+  let found: RelicDef | null = null;
+  if (summary.result === 'victory') {
+    found = rollRelic(gameplay);
+    if (found) relicStash.add(found.id);
+    if (carried) relicStash.add(carried.id);
+  }
+  carriedRelic = null;
+  syncMenuRelics();
   pendingDrafts = 0;
   triggerHeld = false;
   closeDevPanels();
   controls.setEnabled(false);
   document.body.classList.add('in-menu');
-  menu.showEnd(summary);
+  menu.showEnd(summary, { found, carried, effect: found?.effect(gameplay) ?? '' });
   if (document.pointerLockElement) document.exitPointerLock();
 });
 
@@ -1472,8 +1542,13 @@ function applySettings(v: Readonly<GameSettings>, changed: ReadonlyArray<keyof G
     shadowDirty = true;
   }
   if (has('postFx')) applyPostFx();
-  // Both need shader programs that may not exist yet: take that hit now, in the menu, not mid-run
-  if (warmedUp && (has('shadows') || has('postFx'))) renderWarmUpFrame();
+  // Without shadows the Reliquary's sun would shine straight through its walls
+  if (has('interiorSun') || has('shadows')) {
+    reliquary.setSunlight(v.interiorSun && v.shadows !== 'off');
+    shadowDirty = true;
+  }
+  // All need shader programs that may not exist yet: take that hit now, in the menu, not mid-run
+  if (warmedUp && (has('shadows') || has('postFx') || has('interiorSun'))) renderWarmUpFrame();
   if (has('grass')) chunkManager.setGrassDensity(GRASS_FRACTION[v.grass]);
   if (has('fov')) controls.setBaseFov(v.fov);
   if (has('masterVolume') || has('sfxVolume') || has('musicVolume')) {
@@ -1644,6 +1719,7 @@ let lastGasEmitIntensity = 0;
 
 const playerHudFrame: PlayerHudFrame = {
   hp: playerMaxHp(),
+  shield: 0,
   maxHp: playerMaxHp(),
   xpToNext: 0,
   poiName: null,
@@ -1665,7 +1741,8 @@ function updateGas(dt: number): void {
     return;
   }
   const damage = gasZone.update(dt, camera.position.x, camera.position.z);
-  if (damage > 0 && !godMode && !params.flyMode) damagePlayer(damage, true);
+  // The gas ignores armor, the Grail's shield included
+  if (damage > 0 && !godMode && !params.flyMode) damagePlayer(damage, true, true);
 }
 
 const FIXED_DT = 1 / 60;
@@ -1831,6 +1908,8 @@ function animate(now: number): void {
     const { now, spawnRate } = director;
     updateFacing();
     powers.update(dt, camera.position, throneAngels.playerFacing, movementState.isDashing);
+    relics.update(dt, feetTmp.copy(camera.position).setY(camera.position.y - controls.stats.eyeHeight), camera.position, sampler, params);
+    if (playerShield > 0) playerShield = Math.max(0, playerShield - gameplay.grailDecay * dt);
     hosts.damageMult = now.damage;
     hosts.healthMult = now.health;
     hosts.quickShare = now.quick;
@@ -1917,6 +1996,7 @@ function animate(now: number): void {
   );
 
   playerHudFrame.hp = playerHp;
+  playerHudFrame.shield = playerShield;
   playerHudFrame.maxHp = playerMaxHp();
   playerHudFrame.xpToNext = run.level >= gameplay.maxLevel ? 0 : xpToNext(gameplay, run.level);
   const nearCrate = poiCaptures.nearCrate;
@@ -1933,6 +2013,7 @@ function animate(now: number): void {
   if (isDevMode()) timelineEditor.update(frameDt);
   playerHud.updateGas(gasZone, gameplay.gasWarnDistance, run.isLive && run.phase !== 'reliquary');
   playerHud.updateWeapon(loadout);
+  playerHud.updateRelics(relics, run.isLive);
 
   if (rigStudio.drawsFrame) {
     rigStudio.render(renderer);

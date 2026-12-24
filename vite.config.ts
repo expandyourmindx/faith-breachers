@@ -233,8 +233,9 @@ export default defineConfig({
   plugins: [rigSavePlugin()],
   server: {
     watch: {
-      // Avoid Windows EBUSY watcher crashes when copying large WAVs into public/audio/
-      ignored: ['**/public/audio/**'],
+      // Avoid Windows EBUSY watcher crashes when copying large WAVs into public/audio/, or when a browser
+      // is still writing a downloaded model into public/models/ (models are served as files, never hot-reloaded)
+      ignored: ['**/public/audio/**', '**/public/models/**', '**/*.zip'],
     },
   },
 });

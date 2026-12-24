@@ -1,6 +1,7 @@
 import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { HOST_TYPES, HostTypeId } from '../game/enemyTypes';
 import { POWERS, OwnedPowers } from '../game/powers';
+import { RELICS, RelicId, RelicSet } from '../game/relics';
 import { RARITIES, WEAPONS, WeaponDrop } from '../game/weapons';
 import { DEFAULT_GAMEPLAY_CONFIG, GAMEPLAY_SLIDERS, GameplayConfig } from '../game/gameConfig';
 
@@ -24,6 +25,12 @@ export interface DevPanelCallbacks {
   powers: OwnedPowers;
   /** Which of them are evolved. Edited directly. */
   evolved: OwnedPowers;
+  /** Relics in effect this run. Edited directly, then `onRelicsChange`. */
+  relics: RelicSet;
+  onRelicsChange: () => void;
+  /** Puts one more of a relic on the shelf. */
+  onGiveRelic: (id: RelicId) => void;
+  onEmptyShelf: () => void;
   /** Any tuning value changed. */
   onChange: () => void;
   getGodMode: () => boolean;
@@ -76,6 +83,12 @@ export class DevPanel {
         this.refresh();
       });
     }
+    const built = RELICS.filter((r) => r.built);
+    const relicFolder = this.gui.addFolder('Try a Relic');
+    for (const r of built) relicFolder.add(cb.relics, r.id).name(r.name).onChange(cb.onRelicsChange);
+    const shelfFolder = this.gui.addFolder('Fill the Shelf');
+    for (const r of built) shelfFolder.add({ fn: () => cb.onGiveRelic(r.id) }, 'fn').name(`+1 ${r.name}`);
+    shelfFolder.add({ fn: cb.onEmptyShelf }, 'fn').name('Empty the shelf');
     this.cheats = { godMode: cb.getGodMode() };
     tests.add(this.cheats, 'godMode').name('God mode').onChange((on: boolean) => cb.setGodMode(on));
 

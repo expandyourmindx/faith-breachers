@@ -158,6 +158,45 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   returnDistance: 55,
   returnRadius: 3,
   returnDamage: 100,
+  // Relics. The altar rolls a rarity by these weights, then a relic of that rarity
+  relicWeightCommon: 55,
+  relicWeightRare: 28,
+  relicWeightEpic: 13,
+  relicWeightLegendary: 4,
+  // Seraph's Feather
+  seraphAirJumps: 1, // on top of the usual double jump
+  seraphGlideFall: 3, // m/s: the fastest you fall while holding Space
+  seraphSlamMult: 2, // Hammerfall counts the fall as this many times as high
+  // The Severed Halo
+  haloSpeed: 42, // m/s
+  haloRange: 32, // meters out before it turns back
+  haloRadius: 1.6, // how wide it cuts
+  haloDamage: 40, // per hit
+  haloTick: 0.08, // seconds between hits on the same Host
+  haloCooldown: 0.6, // seconds after catching it
+  haloSize: 0.75, // meters, drawn
+  // Last Trumpet
+  trumpetRadius: 18,
+  trumpetDamage: 1000, // wheels too
+  trumpetShock: 1.6, // times the radius: everyone in here is thrown down
+  trumpetPush: 18,
+  trumpetDown: 2.5,
+  trumpetPerWheel: 0.25, // of a full charge
+  // Bloodied Grail
+  grailShieldMax: 0.5, // times max HP
+  grailDecay: 3, // shield lost per second
+  // Wheel of the Ophanim: a dead wheel's rings spin around the player
+  ophanimPickup: 5, // meters from a ring to pick it up
+  ophanimTime: 20, // seconds of spinning per wheel picked up
+  ophanimMaxTime: 60,
+  ophanimMaxRings: 8, // four per wheel; rings past this only add time
+  ophanimOrbit: 4.5, // meters from the player
+  ophanimHeight: 0.8, // meters above the feet
+  ophanimSize: 0.6, // times a ring's size on a wheel
+  ophanimSpin: 2.5, // rad/s around the player
+  ophanimHitRadius: 1.4,
+  ophanimDamage: 40, // per ring, per hit
+  ophanimTick: 0.15, // seconds between hits
   // Melee, power or not
   meleeRange: 4.5,
   meleePush: 20,
@@ -425,6 +464,41 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['relicPickupDelay', 'Pickup delay (s)', 0, 5, 0.05],
     ['relicPickupRadius', 'Walk-over radius', 2.5, 10, 0.1],
     ['relicInteractRadius', '[E] radius', 2.5, 14, 0.1],
+  ]),
+  ...folder('Relics', [
+    ['relicWeightCommon', 'Drop weight: Common', 0, 100, 1],
+    ['relicWeightRare', 'Drop weight: Rare', 0, 100, 1],
+    ['relicWeightEpic', 'Drop weight: Epic', 0, 100, 1],
+    ['relicWeightLegendary', 'Drop weight: Legendary', 0, 100, 1],
+    ['seraphAirJumps', 'Feather: air jumps', 0, 5, 1],
+    ['seraphGlideFall', 'Feather: glide fall m/s', 0.5, 15, 0.25],
+    ['seraphSlamMult', 'Feather: slam height ×', 1, 5, 0.1],
+    ['haloSpeed', 'Halo: speed', 5, 120, 1],
+    ['haloRange', 'Halo: range', 5, 100, 1],
+    ['haloRadius', 'Halo: width', 0.25, 6, 0.05],
+    ['haloDamage', 'Halo: damage', 0, 500, 5],
+    ['haloTick', 'Halo: s between hits', 0.02, 0.5, 0.01],
+    ['haloCooldown', 'Halo: cooldown', 0, 10, 0.1],
+    ['haloSize', 'Halo: size drawn', 0.1, 2, 0.05],
+    ['trumpetRadius', 'Trumpet: radius', 2, 60, 1],
+    ['trumpetDamage', 'Trumpet: damage', 0, 2000, 10],
+    ['trumpetShock', 'Trumpet: knockdown ×', 1, 4, 0.1],
+    ['trumpetPush', 'Trumpet: push', 0, 50, 1],
+    ['trumpetDown', 'Trumpet: down (s)', 0, 8, 0.1],
+    ['trumpetPerWheel', 'Trumpet: fill per wheel', 0, 1, 0.01],
+    ['grailShieldMax', 'Grail: most shield × HP', 0, 3, 0.05],
+    ['grailDecay', 'Grail: shield loss/s', 0, 30, 0.25],
+    ['ophanimPickup', 'Ophanim: pickup radius', 1, 15, 0.25],
+    ['ophanimTime', 'Ophanim: s per wheel', 1, 120, 1],
+    ['ophanimMaxTime', 'Ophanim: most s', 5, 300, 5],
+    ['ophanimMaxRings', 'Ophanim: most rings', 1, 24, 1],
+    ['ophanimOrbit', 'Ophanim: orbit radius', 1.5, 15, 0.25],
+    ['ophanimHeight', 'Ophanim: height', 0, 4, 0.1],
+    ['ophanimSize', 'Ophanim: ring size', 0.2, 1.5, 0.05],
+    ['ophanimSpin', 'Ophanim: spin (rad/s)', 0.2, 10, 0.1],
+    ['ophanimHitRadius', 'Ophanim: ring width', 0.25, 5, 0.05],
+    ['ophanimDamage', 'Ophanim: damage', 0, 500, 5],
+    ['ophanimTick', 'Ophanim: s between hits', 0.03, 1, 0.01],
   ]),
   ...folder('Exit Breach', [
     ['exitBreachMinDist', 'Min distance', 40, 400, 5],

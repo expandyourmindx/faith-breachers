@@ -7,3 +7,6 @@ Thumbs.db
 # Kept on this computer only: unknown owners, or a non-commercial license
 Reference Images/
 public/models/ww1_stielhandgranate_stick_grenade.glb
+
+# Model downloads before they are unpacked
+public/models/**/*.zip

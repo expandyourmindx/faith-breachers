@@ -35,6 +35,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/game/loadout.ts` | `Loadout`: held gun, ammo, reload, upgrade stacks, `computeWeaponStats` |
 | `src/game/upgrades.ts` | Stat upgrade list and draft rolls |
 | `src/game/powers.ts` | Power list, the levels that offer one, power rolls |
+| `src/game/relics.ts` | Relic list with rarities, drop rolls, and `RelicStash`: one player's shelf and the relic they carry |
 | `src/game/timeline.ts` | The clock: the timeline table and how it blends between rows |
 | `src/game/waveDirector.ts` | `WaveDirector`: run time to spawn rate, limits, pushes and breathers |
 | `src/game/poiCaptures.ts` | `PoiCaptureSystem`: POI rings, crates, floating guns |
@@ -51,7 +52,10 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/ui/hud.ts` | Telemetry, F1 world panel, crosshair, stamina/dash, flashes |
 | `src/ui/controls.ts` | First-person movement, look, pointer lock, shake |
 | `src/ui/atmosphereStudio.ts`, `soundPanel.ts` | F4 and F5 dev studios |
-| `src/world/reliquary.ts` | Start room and stencil portal |
+| `src/world/reliquary.ts` | Start room, its windows, and the stencil portal |
+| `src/world/hqLayout.ts` | The HQ as data: rooms, walls, doors, windows, terrace parapets. No Three.js |
+| `src/world/hqBuilder.ts` | Turns the layout into merged wall, floor and ceiling meshes, and collider boxes |
+| `src/world/elsewhere.ts` | The Order's sunny world outside the Reliquary's windows: sky, citadel, the siege of Heaven |
 | `src/world/xpShards.ts` | XP shards: drop, float, merge, fly to the player |
 | `src/world/obeliskAltar.ts` | Altar, capture ring, lightning, relic visuals |
 | `src/world/poiCrate.ts` | Crate, ring and beacon visuals |
@@ -69,6 +73,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/enemies/throneAngel.ts` | Wheels: patrols, rams, `startWave` |
 | `src/enemies/ramFlare.ts` | The glow that warns of a ram |
 | `src/player/powers.ts` | `PlayerPowers`: melee and what each power does. One per player |
+| `src/player/relics.ts` | `PlayerRelics`: what each relic in effect does in a run, and `[G]`. One per player |
 | `src/player/viewmodel.ts`, `ballistics.ts` | Arms, guns and their animations; hitscan |
 | `src/player/armRig.ts` | Arm bones, pose types, and `ArmSolver`, which bends an arm to reach a hand's place |
 | `src/player/clips.ts` | Gun animation clips: data, compiling, and sampling without allocations |
@@ -76,7 +81,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/audio/engine.ts`, `events.ts`, `config.ts` | Buses, user volumes, `audioBus` events, volume and voices per event |
 | `src/audio/runSounds.ts` | Turns run events and menu clicks into sound events |
 
-The rule of thumb for `src/game/`: `loadout`, `upgrades`, `weapons`, `timeline`, `waveDirector`, `enemyTypes` and `gasZone` never import Three.js, so `scripts/simulateBalance.ts` runs the real code.
+The rule of thumb for `src/game/`: `loadout`, `upgrades`, `weapons`, `relics`, `timeline`, `waveDirector`, `enemyTypes` and `gasZone` never import Three.js, so `scripts/simulateBalance.ts` runs the real code.
 
 ## Run state machine
 
@@ -138,6 +143,28 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **Draft:** most levels offer three stat upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap. A run fills about half the list, so builds differ.
 - **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Hammerfall's endless bounce is left in on purpose for now, for the user's friends to find; do not patch it until asked. Six exist: Last Rites, Empty Hand, Battering Ram, Hammerfall, Harvest, Return to Sender.
 - **Evolutions:** a crate that still holds the gun it opened with can evolve one owned power instead (`Q`). Each power evolves once, and that uses the crate up. This is what keeps POIs worth a detour after the first good gun. Check with `loadout.hasEvolved(id)`. One that is not plain to see in the world needs a sign on the HUD: gold ammo count for rounds that go through everyone, a jump and `power:refill` for anything given back.
+- **Relics (the meta loop, like Tarkov):** each player has a shelf of relics (`RelicStash`, `localStorage` `fb-relics-v2`), with any number of copies of each. Before a run they pick one to carry, or go in bare (the main menu picker, until the Reliquary hub has a real shelf). It leaves the shelf when the run starts. Extracting brings it home plus the altar's relic; dying, quitting or closing the page loses it.
+  - **Rarity** belongs to the relic and never changes: Common, Rare, Epic, Legendary. The altar rolls a rarity by `relicWeight*`, then a built relic of it. Rarities with nothing built yet are skipped, so for now drops are only Epic or Legendary.
+  - `RELICS` lists every planned relic so a shelf can show a slot for each; `built: false` ones never drop.
+  - **Co-op:** each player brings their own stash from their own machine, and gets their own `PlayerRelics`.
+  - `[G]` uses every relic in effect that has a move.
+  - **Seraph's Feather** (Legendary): `seraphAirJumps` more air jumps, glide while holding Space (`controls.glideFall`), Hammerfall counts the fall `seraphSlamMult` times as high.
+  - **The Severed Halo** (Legendary, `[G]`): flies `haloRange` out and homes back to the player, hitting Hosts under it every `haloTick`. Its mesh stays in the scene, hidden, for the warm-up.
+  - **Last Trumpet** (Legendary, `[G]`): one blast that kills Hosts and wheels within `trumpetRadius` and knocks down beyond. Starts charged; each wheel killed adds `trumpetPerWheel`.
+  - **Bloodied Grail** (Legendary): healing past full HP becomes a shield (up to `grailShieldMax` times max HP, fading at `grailDecay`) that takes hits before HP. The gas goes through it. Kill heals work in the gas, level-ups no longer heal.
+  - **Wheel of the Ophanim** (Epic): a dead wheel's rings can be walked over (`ophanimPickup`). Up to `ophanimMaxRings` spin around the player and hit Hosts every `ophanimTick`; each wheel's worth adds `ophanimTime` seconds, up to `ophanimMaxTime`. When time runs out they drop for good. A ring is picked up only once (`spent`, drawn darker). Rings do not hurt live wheels. The rings are the wheel system's own fallen rings (`claimRings`, `setOrbit`, `releaseRings` in `throneAngel.ts`), so they cost no extra draw calls.
+  - Next: the Reliquary hub, then the Epic, Rare and Common relics.
+
+## The Reliquary (in progress)
+
+The HQ of a militarized religious order bent on dethroning God, in a universe of its own. Phases, each tested by the user:
+0. **Built:** the breach's sliding black slab (the room's own walls past the portal plane) is clipped away.
+1. **Built:** lancet windows in the nave onto `Elsewhere`: a sunny land under a deep blue sky, the citadel's terraces and towers, iron siege towers and chains running up into a gold cloud bank (Heaven) over the left windows, airships. Sunlight from the right windows falls on the nave floor.
+2. **Built:** rooms as data (`hqLayout.ts`). Walls, floors, ceilings, floor height (`getFloorY`), colliders and the world-prop exclusion all come from the lists; the nave keeps its hand-built stairs, vault and windows. Behind the nave: Muster Hall, War Room (west), Armory (east), four cells, the Sanctum approach and the tall Sanctum. Doors out of the muster hall onto two walkable terraces along the nave, closed off before the breach so nobody walks around to it. Everything is on the nave's lower floor. To add a room: a rectangle in `HQ_ROOMS`, its walls with openings in `HQ_WALLS`; doors leave gaps in the colliders, windows do not.
+3. The muster hall's cells: one per player, each with that player's relic shelf (a niche per relic, rarity in the plaque's metal). Spawn in your cell; taking a relic with `E` replaces the menu picker.
+4. The war table (this run's map), the armory display, the terrace.
+5. Sound.
+6. Props, from models the user collects into `public/models/hq/`. Each needs its source and licence in `CREDITS.md`; no CC-BY-NC.
 - **Clashes:** Harvest keeps the magazine full, Last Rites and Empty Hand want it empty. `clashes` in `POWERS` puts a warning on the card.
 - **Damage carries over:** what a kill does not use hits the next enemy in line, so damage is never wasted on Hosts.
 - **Kills not made by a bullet** must go through `creditKills` in `main.ts`, or they give no heal and do not count.
@@ -214,6 +241,7 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 | --- | --- | --- |
 | `E` | Activate altar, take relic, swap guns | Both |
 | `Q` | Evolve a power at a crate | Both |
+| `G` | Use your relic (Halo, Trumpet) | Both |
 | `R` / `F` | Reload / melee | Both |
 | `Esc` | Pause and settings | Both |
 | Backquote | Run Tuning panel | Dev |
@@ -222,7 +250,7 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 | `3` / `4` / `5` | Kill all / full HP / god mode | Dev |
 | `K` | Restart the run | Dev |
 
-Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip time, skip a gas stage, pull in every shard, kill the nearest wheel, switch each power and evolution on or off, hold any gun at any rarity, spawn a crowd of any Host type. `window.__FAITH_RUN__` exposes the `RunState` in the console.
+Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip time, skip a gas stage, pull in every shard, kill the nearest wheel, switch each power and evolution on or off, hold any gun at any rarity, spawn a crowd of any Host type, switch any built relic on or off for this run (Try a Relic), and add relics to the shelf (Fill the Shelf). `window.__FAITH_RUN__` exposes the `RunState` in the console.
 
 ## Settings (`localStorage`: `fb-settings-v1`)
 
@@ -232,6 +260,7 @@ Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, resp
 | `resolution` | `low` 0.75, `medium` 1.0, `high` min(devicePixelRatio, 2) |
 | `shadows` | `off`, `low` 1024, `high` 2048 |
 | `postFx` | Boolean: mist, bloom, god rays, cinematic pass |
+| `interiorSun` | Boolean: the Reliquary's sun as a real shadowed light. Off, or shadows off, falls back to painted light patches |
 | `grass` | `low`, `medium`, `high` (`GRASS_FRACTION`) |
 | `fov` | 70-105 |
 | `masterVolume`, `sfxVolume`, `musicVolume` | 0-1; music also covers ambience |
@@ -285,6 +314,8 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `lastRites*`, `emptyHand*`, `ramDash*`, `hammer*`, `harvest*`, `return*` | | One group per power |
 | `lastRitesRefillPerRound`, `emptyHandBowlDown`, `ramDashRefund`, `hammerLaunch`, `returnPasses` | 5, 1.5, 10, 7, 2 | The evolutions |
 | `melee*` | | Shove with `F`: range, push, gap between swings |
+| `relicWeight*` | 55, 28, 13, 4 | Altar relic rarity odds |
+| `seraph*`, `halo*`, `trumpet*`, `grail*`, `ophanim*` | | One group per relic |
 | `gas*` | | Gas timings, radii and damage |
 
 Other tuning has its own `saved*.json` beside its system. `localStorage` still wins for all of it except sound and the rig, so a pull can look as if it changed nothing. The matching `localStorage` keys are at the top of `src/main.ts`.
@@ -296,6 +327,10 @@ Other tuning has its own `saved*.json` beside its system. `localStorage` still w
 - **Host collision** uses `CollisionWorld.pushOut`, a grid over the same colliders. A Host stuck far from the player drifts through props for two seconds on purpose.
 - **Capture rings** are draped over the terrain when placed (`drapeRing`), at the configured radius. Changing a ring radius needs a world rebuild to fit the ground again.
 - **Reliquary portal:** while `reliquary.inReliquary`, `syncWorldStencils()` patches every outdoor material to draw only where stencil equals 1. `exitReliquary()` restores them. A material cloned from a patched one inherits that state, which once made the Obelisk invisible after the crossing. `syncWorldStencils()` now detects this, so always go through it.
+- **Portal clip** (`renderer.localClippingEnabled`): two planes at the breach. Room materials carry `portalClip`, dropping anything of the room past the breach (the front wall, lintel and crest reach past it). World materials carry `worldClip` while inside, dropping world geometry on the room's side: the Reliquary sits in the world, and the Mega Statues plaza runs through the room at head height. That was the old black slab sliding over the breach. Outside, `worldClip` is moved where it clips nothing but stays attached, so no shader recompiles at the crossing; the exit's sync adds no new clipping for the same reason. Clones copy planes, so syncs point them back at the live array. Custom `ShaderMaterial`s and `Elsewhere` are exempt.
+- **HQ sunlight:** `hqSun` is a directional light in `reliquaryLightsGroup` (always present; intensity 0 outside). Its shadow map is drawn by `updateSunShadow` from `reliquaryGroup` alone, once per entry: the renderer's own pass ignores the shadow camera's layers, and the canyon ground above the HQ blocked all its light. It runs from an empty hook mesh's `onBeforeRender`, because three's shadow renderer crashes outside a frame's render. The sun is low in the east (`ELSEWHERE_SUN`): from behind, the HQ's tall back rooms shaded the nave. HQ meshes cast and receive shadows, so they also block the battlefield's beacon, which used to shine through the walls. Stone gets a fill in its own colour (`HQ_BOUNCE_FILL`, an emissive using its map) for bounced light. The stone is pale on purpose: the old near-black stone reflected about 2% of any light.
+- **HQ floors:** `getFloorY` returns null outside every room, and the player then stands on battlefield terrain. Every walkable spot must be inside a room in `HQ_ROOMS`. Terrace floors are drawn by `Elsewhere`, but they are rooms for the floor lookup.
+- **The Reliquary's windows** look onto `Elsewhere`, not the game world: the Order's HQ is in another universe. It lives in `reliquaryGroup`, so the portal's stencil patch skips it and it hides on the crossing. Its materials draw only where the stencil is *not* 1, or its sky would cover the battlefield's sky through the breach. It draws after the room (`renderOrder` 5-6) so the depth test skips pixels behind walls. Its lighting is baked into vertex colors from `ELSEWHERE_SUN`, and the sun patches on the floor are drawn, not lit: no lights were added.
 - **Shader warm-up:** `renderWarmUpFrame()` in `main.ts` draws everything once when the player enters. New meshes must already be in the scene (use `visible = false`), and passes that are skipped indoors must be forced there.
 - **Compile target:** Three.js keys programs by render target output, so compile against `worldRT`, never the default framebuffer.
 - **Shadow casters** without a texture can compile a depth shader mid-run, depending on draw order. Test new ones across a restart, or leave `castShadow` off as the crates do.

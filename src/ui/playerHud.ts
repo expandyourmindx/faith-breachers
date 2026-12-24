@@ -2,6 +2,8 @@ import { GasZone } from '../game/gasZone';
 import { POWERS } from '../game/powers';
 import { Loadout } from '../game/loadout';
 import { RunState } from '../game/runState';
+import { RELICS, rarityOf } from '../game/relics';
+import type { PlayerRelics } from '../player/relics';
 
 const OBJECTIVE_TEXT: Record<RunState['phase'], string> = {
   menu: '',
@@ -16,6 +18,8 @@ const OBJECTIVE_TEXT: Record<RunState['phase'], string> = {
 
 export interface PlayerHudFrame {
   hp: number;
+  /** Bloodied Grail's shield, on top of HP. */
+  shield: number;
   maxHp: number;
   /** 0 at the level cap. */
   xpToNext: number;
@@ -47,11 +51,12 @@ export class PlayerHud {
       <div data-el="prompt" id="ph-prompt"><span class="kbd">E</span><span data-el="promptText"></span></div>
       <div id="ph-vitals">
         <div class="ph-line"><span>HP</span><span data-el="hp"></span></div>
-        <div class="ph-track ph-hp"><i data-el="hpFill"></i></div>
+        <div class="ph-track ph-hp"><i data-el="hpFill"></i><b data-el="shieldFill"></b></div>
         <div class="ph-line"><span data-el="level"></span><span data-el="xp"></span></div>
         <div class="ph-track ph-xp"><i data-el="xpFill"></i></div>
       </div>
       <div id="ph-weapon">
+        <div data-el="relic" id="ph-relic"></div>
         <div data-el="powers" id="ph-powers"></div>
         <div data-el="weaponName" id="ph-weapon-name"></div>
         <div data-el="ammo" id="ph-ammo"><span data-el="ammoNow"></span><span data-el="ammoMax"></span></div>
@@ -95,6 +100,27 @@ export class PlayerHud {
   /** Last Rites filled the magazine: the count jumps. */
   public flashAmmo(): void {
     this.els.ammoNow.animate([{ transform: 'scale(1.7)', color: '#ffffff' }, { transform: 'scale(1)' }], { duration: 380, easing: 'ease-out' });
+  }
+
+  /** The relics in effect, with what each is doing. Only rebuilt when something shown changes. */
+  public updateRelics(r: PlayerRelics, live: boolean): void {
+    let mask = 0;
+    if (live) for (let i = 0; i < RELICS.length; i++) if (r.active[RELICS[i].id]) mask |= 1 << i;
+    const setChanged = this.changed('relicMask', mask);
+    const ophChanged = this.changed('relicOph', Math.ceil(r.ophanimLeft));
+    const trumpetChanged = this.changed('relicTrumpet', Math.floor(r.trumpetCharge * 100));
+    if (!(this.changed('relicHalo', r.haloReady) || setChanged || ophChanged || trumpetChanged)) return;
+    const lines: string[] = [];
+    for (let i = 0; i < RELICS.length; i++) {
+      if (!(mask & (1 << i))) continue;
+      const def = RELICS[i];
+      let state = '';
+      if (def.id === 'ophanim' && r.ophanimLeft > 0) state = ` · ${Math.ceil(r.ophanimLeft)} s`;
+      if (def.id === 'severedHalo') state = r.haloReady ? ' · G ready' : ' · out';
+      if (def.id === 'lastTrumpet') state = r.trumpetCharge >= 1 ? ' · G ready' : ` · ${Math.floor(r.trumpetCharge * 100)}%`;
+      lines.push(`<div style="color:${rarityOf(def).color}">${def.name}${state}</div>`);
+    }
+    this.els.relic.innerHTML = lines.join('');
   }
 
   public updateWeapon(gun: Loadout): void {
@@ -151,9 +177,12 @@ export class PlayerHud {
     }
 
     const hp = Math.max(0, Math.ceil(f.hp));
+    const shield = Math.ceil(f.shield);
     const hpChanged = this.changed('hp', hp);
-    if (this.changed('maxHp', f.maxHp) || hpChanged) {
-      e.hp.textContent = `${hp} / ${f.maxHp}`;
+    const shieldChanged = this.changed('shield', shield);
+    if (shieldChanged || this.changed('maxHp', f.maxHp) || hpChanged) {
+      e.hp.textContent = shield > 0 ? `${hp} / ${f.maxHp}  +${shield}` : `${hp} / ${f.maxHp}`;
+      e.shieldFill.style.transform = `scaleX(${Math.min(1, shield / f.maxHp)})`;
       e.hpFill.style.transform = `scaleX(${hp / f.maxHp})`;
       e.hpFill.classList.toggle('low', hp <= f.maxHp * 0.3);
     }
