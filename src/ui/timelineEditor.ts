@@ -13,6 +13,8 @@ export interface TimelineEditorDeps {
   /** Walkers and wheels alive right now. */
   alive: () => { walkers: number; wheels: number };
   onSave: () => Promise<string>;
+  /** The run was skipped ahead, or the table changed. */
+  onUsed: () => void;
 }
 
 /** Dev Mode: the clock as a table, a time skip, and what the run is doing right now. Opens with the Run Tuning panel. */
@@ -72,6 +74,7 @@ export class TimelineEditor {
     const key = input.dataset.key as keyof TimelineRow | undefined;
     if (!tr || !key) return;
     const rows = this.deps.config.timeline;
+    this.deps.onUsed();
     const row = rows[Number(tr.dataset.row)];
     const value = Number(input.value);
     if (input.value === '' || !Number.isFinite(value) || value < 0) {
@@ -102,6 +105,7 @@ export class TimelineEditor {
       config.timeline.push({ ...last, minute: last.minute + 1 });
     } else if (action === 'reset') config.timeline = cloneTimeline(DEFAULT_TIMELINE);
     else if (action === 'remove' && config.timeline.length > 1) config.timeline.splice(Number(el.closest<HTMLElement>('[data-row]')!.dataset.row), 1);
+    if (skip || to || action) this.deps.onUsed();
     if (skip || to) this.samples.length = 0;
     if (action) this.rebuild();
   }

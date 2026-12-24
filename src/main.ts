@@ -46,6 +46,7 @@ import savedMovementRaw from './player/savedMovement.json';
 import { loadSavedAudio } from './audio/savedConfig';
 import savedGameplayRaw from './game/savedGameplay.json';
 import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, xpToNext } from './game/gameConfig';
+import { changedValues, HurtBy, RunFacts, RunLog } from './game/runLog';
 import { ObjectiveSystem } from './game/objectives';
 import { GasZone } from './game/gasZone';
 import { cloneTimeline } from './game/timeline';
@@ -62,7 +63,7 @@ import { WaveDirector } from './game/waveDirector';
 import { WEAPONS } from './game/weapons';
 import { DraftCard, UpgradeDraft } from './ui/upgradeDraft';
 import { WeaponCard } from './ui/weaponCard';
-import { RunState } from './game/runState';
+import { RunPhase, RunState } from './game/runState';
 import {
   GameMode,
   GameSettings,
@@ -71,7 +72,7 @@ import {
   SettingsStore,
   SHADOW_MAP_SIZE,
 } from './game/settings';
-import { DevPanel } from './ui/devPanel';
+import { DevPanel, DevPanelCallbacks } from './ui/devPanel';
 import { applyModeClass, GameMenu } from './ui/menu';
 import { PlayerHud, PlayerHudFrame } from './ui/playerHud';
 
@@ -143,6 +144,9 @@ const gameplay: GameplayConfig = loadMerged(DEFAULT_GAMEPLAY_CONFIG, savedGamepl
 // Own copy: the Timeline table edits it in place
 gameplay.timeline = cloneTimeline(gameplay.timeline);
 const run = new RunState();
+const runLog = new RunLog(run);
+/** The phase the last run ended in. */
+let endedIn: RunPhase = 'menu';
 window.__FAITH_RUN__ = run;
 const isDevMode = (): boolean => settings.values.mode === 'dev';
 
@@ -551,6 +555,7 @@ function startDelayedSpawn(action: () => void, collapseAndLock = true): void {
       void controls.requestPointerLock();
     }
   }
+  runLog.devUsed('spawn');
   pendingSpawnAction = action;
   pendingSpawnTimer = 3.0;
   hud.setCountdown('3');
@@ -559,6 +564,7 @@ function startDelayedSpawn(action: () => void, collapseAndLock = true): void {
 /** Resets the player, enemies, and objectives, then starts a run inside the reliquary. */
 function startRun(): void {
   if (run.phase !== 'menu') run.transition('menu');
+  runLog.reset();
   pendingSpawnAction = null;
   pendingSpawnTimer = 0;
   hud.setCountdown(null);
@@ -608,7 +614,7 @@ hosts.onContact = (_player, rawDamage) => {
   if (!canBeHurt() || relics.graceLeft > 0 || relics.blockTouch(camera.position)) return;
   controls.kickCamera(0.03, 0.02);
   hud.triggerDamageFlash(0.8);
-  damagePlayer(rawDamage * loadout.damageTakenMult);
+  damagePlayer(rawDamage * loadout.damageTakenMult, 'touch');
 };
 
 throneAngels.onPlayerHit = (rawDamage) => {
@@ -616,11 +622,11 @@ throneAngels.onPlayerHit = (rawDamage) => {
   playerInvulnTimer = PLAYER_HIT_INVULN_SEC;
   controls.kickCamera();
   hud.triggerDamageFlash(1.0);
-  damagePlayer(rawDamage * loadout.damageTakenMult);
+  damagePlayer(rawDamage * loadout.damageTakenMult, 'wheel');
 };
 
 /** Applies damage as given. Callers handle resistance, i-frames and hit feedback. `pierce` goes past the Grail's shield. */
-function damagePlayer(damage: number, silent = false, pierce = false): void {
+function damagePlayer(damage: number, by: HurtBy, silent = false, pierce = false): void {
   if (relics.graceLeft > 0) return;
   if (!pierce && playerShield > 0) {
     const absorbed = Math.min(playerShield, damage);
@@ -629,6 +635,7 @@ function damagePlayer(damage: number, silent = false, pierce = false): void {
     if (damage <= 0) return;
   }
   timelineEditor.addLost(damage);
+  runLog.hurt(by, Math.min(damage, playerHp), damage >= playerHp);
   playerHp = Math.max(0, playerHp - damage);
   if (playerHp <= 0 && relics.cheatDeath()) {
     playerHp = 1;
@@ -782,7 +789,10 @@ const rigStudio = new RigStudio(viewmodel, renderer.domElement, window.innerWidt
 window.addEventListener('keydown', (e: KeyboardEvent) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   if (rigStudio.active || !isPlaying()) return;
-  if (isDevMode() && handleDevHotkey(e.code)) return;
+  if (isDevMode() && handleDevHotkey(e.code)) {
+    if (e.code.startsWith('Digit')) runLog.devUsed(e.code);
+    return;
+  }
 
   if (params.flyMode) return;
   if (e.code === 'KeyE') {
@@ -875,6 +885,7 @@ function reload(): void {
 function swapWeapon(): void {
   const next = poiCaptures.swap(loadout.weapon);
   if (!next) return;
+  runLog.event('gun', { gun: next.def.id, rarity: next.rarity.id, left: loadout.weapon.def.id });
   loadout.equip(next);
   syncHeldWeapon();
   audioBus.emit('player:swap', { weapon: next.def.id });
@@ -940,22 +951,23 @@ function fireShot(tearsThrough: boolean): void {
     if (hit.hit) lightFuel(hit.point.x, hit.point.y, hit.point.z);
   }
   if (!live) return;
-  creditKills(kills);
+  creditKills(kills, tearsThrough ? 'lastRites' : loadout.weapon.def.id);
   if (loadout.shotKilled(kills)) {
     audioBus.emit('power:refill', {});
     playerHud.flashAmmo();
   }
 }
 
-/** Kills by the player, whatever made them. */
-function creditKills(count: number): void {
+/** Kills by the player. `source` is the gun, power or relic that made them. */
+function creditKills(count: number, source: string): void {
+  runLog.killed(source, count);
   for (let i = 0; i < count; i++) {
     healPlayer(loadout.healPerKill, true);
     run.addKill();
   }
 }
 powers.onKills = creditKills;
-hosts.onPowerKill = () => creditKills(1);
+hosts.onPowerKill = (_player, power) => creditKills(1, power);
 relics.onKills = creditKills;
 relics.onImpact = (strength) => controls.addShake(strength);
 powers.onImpact = (strength) => controls.addShake(strength);
@@ -963,7 +975,7 @@ powers.onBurnPlayer = (_player, rawDamage) => {
   if (!canBeHurt() || relics.graceLeft > 0) return;
   controls.kickCamera(0.03, 0.02);
   hud.triggerDamageFlash(0.8);
-  damagePlayer(rawDamage * loadout.damageTakenMult);
+  damagePlayer(rawDamage * loadout.damageTakenMult, 'fire');
 };
 powers.onDashRefund = () => {
   controls.refundDash();
@@ -1035,6 +1047,7 @@ reliquary.onCrossPortal = () => {
   controls.triggerFovKick(5.5);
   hud.triggerPortalFlash(0.92);
   shadowDirty = true;
+  runLog.begin(carriedRelics.slice());
   run.transition('explore');
 };
 
@@ -1074,6 +1087,41 @@ run.on('phase:change', ({ to }) => {
     fillField(gameplay.relicWaveFill);
   }
 });
+run.on('phase:change', ({ from, to }) => {
+  if (to === 'victory' || to === 'dead') endedIn = from;
+  if (to !== 'menu') runLog.event('phase', { to });
+  else runLog.finish('quit', from, runFacts(null));
+});
+run.on('player:levelup', ({ level }) => runLog.event('level', { level }));
+run.on('relic:fed', ({ tier }) => runLog.event('relic_fed', { tier }));
+run.on('breach:open', () => runLog.event('exit_open'));
+// Closing the page ends the run too
+window.addEventListener('pagehide', () => runLog.finish('quit', run.phase, runFacts(null)));
+
+const ownedIds = (owned: Record<string, boolean>): string[] => Object.keys(owned).filter((id) => owned[id]);
+
+/** What the run log keeps about the player and the game as they are now. */
+function runFacts(relicFound: string | null): RunFacts {
+  const { resolution, shadows, postFx, grass } = settings.values;
+  return {
+    build: document.querySelector<HTMLMetaElement>('meta[name="build"]')?.content ?? 'unknown',
+    depth: run.depth,
+    boons: ownedIds(ascension.boons),
+    upgrades: { ...loadout.stacks },
+    powers: ownedIds(loadout.powers),
+    evolved: ownedIds(loadout.evolved),
+    gun: loadout.weapon.def.id,
+    rarity: loadout.weapon.rarity.id,
+    relicFound,
+    tuning: {
+      gameplay: changedValues(gameplay, DEFAULT_GAMEPLAY_CONFIG),
+      movement: changedValues(controls.stats, DEFAULT_PLAYER_STATS),
+      enemy: changedValues(throneAngels.config, DEFAULT_THRONE_ANGEL_CONFIG),
+    },
+    graphics: { resolution, shadows, postFx, grass, width: renderer.domElement.width, height: renderer.domElement.height },
+  };
+}
+
 run.on('breach:spawn', ({ x, z }) => gasZone.closeOnExit(x, z));
 run.on('player:levelup', () => {
   if (!relics.active.bloodiedGrail) healPlayer(gameplay.levelUpHeal);
@@ -1087,6 +1135,7 @@ function enemyKilled(x: number, z: number, xp: number): void {
 throneAngels.onKilled = (x, y, z, age) => {
   relics.wheelKilled();
   powers.wheelKilled(x, y, z, age, sampler.groundHeight(x, z, params), camera.position);
+  runLog.enemyDied('wheel');
   audioBus.emit('enemy:kill_wheel', { position: { x, y, z } });
   if (hosts.knockDown(x, z, gameplay.wheelBlastRadius, gameplay.wheelBlastPush, gameplay.wheelBlastDown) > 0) {
     audioBus.emit('enemy:knockdown', { position: { x, y, z } });
@@ -1094,6 +1143,7 @@ throneAngels.onKilled = (x, y, z, age) => {
   enemyKilled(x, z, gameplay.wheelXp);
 };
 hosts.onKilled = (x, y, z, type) => {
+  runLog.enemyDied(type);
   audioBus.emit('enemy:kill', { position: { x, y: y + 1, z } });
   enemyKilled(x, z, gameplay[HOST_TYPES[hostTypeIndex(type)].xp]);
 };
@@ -1107,7 +1157,11 @@ shards.onCollect = (_player, value, streak) => {
 };
 bindRunSounds(run);
 poiCaptures.onWave = sendWave;
-poiCaptures.onCaptured = () => healPlayer(gameplay.poiHeal);
+run.on('poi:captured', ({ name }) => runLog.event('poi', { name }));
+poiCaptures.onCaptured = (drop) => {
+  runLog.event('crate', { gun: drop.def.id, rarity: drop.rarity.id });
+  healPlayer(gameplay.poiHeal);
+};
 
 spawnPlayerWithObeliskSightline();
 const hudRoot = document.createElement('div');
@@ -1311,13 +1365,27 @@ const timelineEditor = new TimelineEditor({
   director,
   alive: () => ({ walkers: hosts.alive, wheels: throneAngels.getStats().alive }),
   onSave: saveGameplay,
+  onUsed: () => runLog.devUsed('timeline'),
 });
 
 function saveGameplay(): Promise<string> {
   return savePanelConfig('/__gameplay-save', GAMEPLAY_STORAGE_KEY, 'savedGameplay.json', gameplay);
 }
 
-const devPanel = new DevPanel(gameplay, {
+/** Every tool in the dev panel marks the run in the run log, or test runs would count as real ones. */
+function marksRun(cb: DevPanelCallbacks): DevPanelCallbacks {
+  const tools = cb as unknown as Record<string, unknown>;
+  for (const [name, fn] of Object.entries(tools)) {
+    if (!name.startsWith('on') || name === 'onSave' || name === 'onToggle' || typeof fn !== 'function') continue;
+    tools[name] = (...args: unknown[]) => {
+      runLog.devUsed(name);
+      fn(...args);
+    };
+  }
+  return cb;
+}
+
+const devPanel = new DevPanel(gameplay, marksRun({
   onSave: saveGameplay,
   onToggle: (open) => timelineEditor.setOpen(open),
   onSkipToHoldout: devSkipToHoldout,
@@ -1388,7 +1456,7 @@ const devPanel = new DevPanel(gameplay, {
   },
   getGodMode: () => godMode,
   setGodMode,
-});
+}));
 
 /** Dev Mode: a crowd standing where the player is looking. */
 function spawnCrowd(count: number, type: HostTypeId | null): void {
@@ -1413,6 +1481,7 @@ const menu = new GameMenu(settings, {
   onEnter: () => void enterFromMenu(),
   onResume: resumeGame,
   onReturnToMenu: returnToMenu,
+  onExportRuns: () => runLog.export(),
 });
 document.body.classList.add('in-menu');
 
@@ -1448,6 +1517,7 @@ function openDraft(): void {
     });
     showDraft(starting ? 'Old Soldier: choose a power' : `Level ${level}: choose a power`, cards, (i) => {
       audioBus.emit('power:gain', { id: offer[i].id });
+      runLog.event('draft', { kind: 'power', level: starting ? 0 : level, offered: offer.map((p) => p.id), picked: offer[i].id });
       loadout.addPower(offer[i].id);
     });
     return;
@@ -1461,6 +1531,7 @@ function openDraft(): void {
   showDraft(`Level ${level}`, cards, (i) => {
     const u = options[i];
     audioBus.emit('ui:pick', {});
+    runLog.event('draft', { kind: 'upgrade', level, offered: options.map((o) => o.id), picked: u.id });
     loadout.addUpgrade(u.id);
     applyLoadout();
     if (u.id === 'maxHp') healPlayer(gameplay.upMaxHp);
@@ -1475,6 +1546,7 @@ function openEvolutions(): void {
   const cards = offer.map((p): DraftCard => ({ name: `${p.name}\u00a0+`, kind: 'power', effect: p.evolved(gameplay, loadout.weapon.def), note: 'Uses up this crate' }));
   showDraft('Evolve a power', cards, (i) => {
     audioBus.emit('power:gain', { id: offer[i].id });
+    runLog.event('draft', { kind: 'evolution', level: run.level, offered: offer.map((p) => p.id), picked: offer[i].id });
     loadout.evolve(offer[i].id);
     poiCaptures.spend();
   }, true);
@@ -1619,6 +1691,7 @@ run.on('run:end', (summary) => {
     if (found) relicStash.add(found.id, 1, true);
     for (const r of carried) relicStash.add(r.id);
   }
+  runLog.finish(summary.result, endedIn, runFacts(found?.id ?? null));
   carriedRelics = [];
   syncShelf();
   pendingDrafts = 0;
@@ -1627,7 +1700,7 @@ run.on('run:end', (summary) => {
   closeDevPanels();
   controls.setEnabled(false);
   document.body.classList.add('in-menu');
-  menu.showEnd(summary, { found, carried, effect: found?.effect(gameplay) ?? '', shelf: `Your shelf is worth ${shelfValue(gameplay, relicStash.counts)} of the ${ascension.cost(gameplay)} it takes to break deeper.` });
+  menu.showEnd(summary, { found, carried, effect: found?.effect(gameplay) ?? '', shelf: `Your shelf is worth ${shelfValue(gameplay, relicStash.counts)} of the ${ascension.cost(gameplay)} it takes to break deeper.` }, runLog.count);
   if (document.pointerLockElement) document.exitPointerLock();
 });
 
@@ -1875,7 +1948,7 @@ function updateGas(dt: number): void {
   }
   const damage = relics.filterGas(gasZone.update(dt, camera.position.x, camera.position.z), gasZone.exposureSec);
   // The gas ignores armor, the Grail's shield included
-  if (damage > 0 && !godMode && !params.flyMode) damagePlayer(damage, true, true);
+  if (damage > 0 && !godMode && !params.flyMode) damagePlayer(damage, 'gas', true, true);
 }
 
 const FIXED_DT = 1 / 60;
@@ -2159,6 +2232,13 @@ function animate(now: number): void {
   playerHudFrame.inZone = objectives.inZone;
   playerHud.update(run, playerHudFrame);
   if (isDevMode()) timelineEditor.update(frameDt);
+  if (isPlaying()) {
+    if (godMode) runLog.devUsed('god');
+    if (params.flyMode) runLog.devUsed('fly');
+    if (runLog.tick(rawFrameMs / 1000)) {
+      runLog.sample({ hp: playerHp, maxHp: playerMaxHp(), walkers: hosts.alive, wheels: throneAngels.getStats().alive });
+    }
+  }
   playerHud.updateGas(gasZone, gameplay.gasWarnDistance, run.isLive && run.phase !== 'reliquary');
   playerHud.updateWeapon(loadout);
   let crateMeters = -1;

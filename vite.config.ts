@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
 
 /**
  * Dev-only middleware for Rig Studio (`F3`):
@@ -229,8 +230,24 @@ function rigSavePlugin() {
   };
 }
 
+/** Puts the git commit in the page, for the run log. Read on every page load, so it is right after a pull too. */
+function buildIdPlugin() {
+  return {
+    name: 'build-id',
+    transformIndexHtml() {
+      let id = 'unknown';
+      try {
+        id = execSync('git describe --always --dirty', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+      } catch {
+        // Not a git checkout
+      }
+      return [{ tag: 'meta', attrs: { name: 'build', content: id }, injectTo: 'head' as const }];
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [rigSavePlugin()],
+  plugins: [rigSavePlugin(), buildIdPlugin()],
   server: {
     watch: {
       // Avoid Windows EBUSY watcher crashes when copying large WAVs into public/audio/, or when a browser is

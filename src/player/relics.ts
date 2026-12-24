@@ -3,7 +3,7 @@ import { audioBus } from '../audio/events';
 import { HostSystem } from '../enemies/hostSystem';
 import { RINGS_PER_WHEEL, ThroneAngelSystem } from '../enemies/throneAngel';
 import { GameplayConfig } from '../game/gameConfig';
-import { RelicSet } from '../game/relics';
+import { RelicId, RelicSet } from '../game/relics';
 import { WorldSampler } from '../world/biomes';
 import { patchMaterialWithSharedFog } from '../world/sharedFog';
 import { WorldParams } from '../world/types';
@@ -23,7 +23,7 @@ export class PlayerRelics {
   /** Relics in effect this run: the carried one, or any mix from the dev panel. Edited directly. */
   public readonly active: RelicSet;
   /** Kills made by a relic. */
-  public onKills?: (count: number) => void;
+  public onKills?: (count: number, relic: RelicId) => void;
   /** Camera shake, 0-1. */
   public onImpact?: (strength: number) => void;
   /** Wheel of the Ophanim: seconds until the rings fall. */
@@ -112,7 +112,7 @@ export class PlayerRelics {
       if (this.hosts.knockDown(eye.x, eye.z, cfg.trumpetRadius * cfg.trumpetShock, cfg.trumpetPush, cfg.trumpetDown) > 0) {
         audioBus.emit('enemy:knockdown', { position: eye });
       }
-      if (kills > 0) this.onKills?.(kills);
+      if (kills > 0) this.onKills?.(kills, 'lastTrumpet');
       this.onImpact?.(1);
       used = true;
     }
@@ -198,7 +198,7 @@ export class PlayerRelics {
     if (this.haloTick <= 0) {
       this.haloTick = cfg.haloTick;
       const kills = this.hosts.hitArea(mesh.position.x, mesh.position.z, cfg.haloRadius, cfg.haloDamage);
-      if (kills > 0) this.onKills?.(kills);
+      if (kills > 0) this.onKills?.(kills, 'severedHalo');
     }
   }
 
@@ -219,7 +219,7 @@ export class PlayerRelics {
       this.tickWait = cfg.ophanimTick;
       this.tickKills = 0;
       wheels.forEachOrbiting(owner, this.hitRing);
-      if (this.tickKills > 0) this.onKills?.(this.tickKills);
+      if (this.tickKills > 0) this.onKills?.(this.tickKills, 'ophanim');
     }
 
     this.ophanimLeft -= dt;

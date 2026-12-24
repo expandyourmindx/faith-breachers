@@ -4,6 +4,7 @@ import { HostSystem } from '../enemies/hostSystem';
 import { ThroneAngelSystem } from '../enemies/throneAngel';
 import { GameplayConfig } from '../game/gameConfig';
 import { Loadout } from '../game/loadout';
+import type { PowerId } from '../game/powers';
 import { WorldSampler } from '../world/biomes';
 import { FuelTrail } from '../world/fuelTrail';
 import { Puffs } from '../world/puffs';
@@ -19,7 +20,7 @@ const EYE_TO_FEET = 2;
 /** Melee and the powers of one player. Fall in Line and You're Worth More as Ammo only change the gun, so `Loadout` has those. */
 export class PlayerPowers {
   /** Kills made by a power rather than a bullet. */
-  public onKills?: (count: number) => void;
+  public onKills?: (count: number, power: PowerId) => void;
   /** Camera shake, 0-1. */
   public onImpact?: (strength: number) => void;
   /** Make Way for Royalty, evolved: one dash back. */
@@ -89,7 +90,7 @@ export class PlayerPowers {
     const kills = this.hosts.hitArea(pos.x, pos.z, r, cfg.hammerDamage) + this.wheels.hitArea(pos.x, pos.z, r, cfg.hammerDamage, sampler, params);
     this.throwDown(pos, r * cfg.hammerShock, cfg.wheelBlastPush, cfg.wheelBlastDown);
     this.onImpact?.(0.5 + (0.5 * r) / cfg.hammerMax);
-    if (kills > 0) this.onKills?.(kills);
+    if (kills > 0) this.onKills?.(kills, 'hammerfall');
     if (this.loadout.hasEvolved('hammerfall')) this.onLaunch?.(cfg.hammerLaunch);
   }
 
@@ -116,7 +117,7 @@ export class PlayerPowers {
     audioBus.emit('power:die_first', { position: { x, y, z } });
     this.onImpact?.(Math.min(0.7, 12 / Math.max(1, Math.hypot(x - pos.x, z - pos.z))));
     const kills = this.hosts.hitArea(x, z, cfg.dieFirstRadius, cfg.dieFirstDamage);
-    if (kills > 0) this.onKills?.(kills);
+    if (kills > 0) this.onKills?.(kills, 'youDieFirst');
     if (this.loadout.hasEvolved('youDieFirst')) this.wheels.callNext();
   }
 
@@ -139,7 +140,7 @@ export class PlayerPowers {
     trail.update(dt);
     if (trail.state !== 'lit') return;
     const kills = this.hosts.burn(this.owner, trail, this.loadout.hasEvolved('followMe')) + this.wheels.burn(trail, cfg.followDamage, cfg.followAgain, sampler, params);
-    if (kills > 0) this.onKills?.(kills);
+    if (kills > 0) this.onKills?.(kills, 'followMe');
     for (let i = 0; i < players.length; i++) {
       this.burnWait[i] = (this.burnWait[i] ?? 0) - dt;
       const p = players[i];

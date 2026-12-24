@@ -6,6 +6,7 @@ export interface MenuCallbacks {
   onEnter: () => void;
   onResume: () => void;
   onReturnToMenu: () => void;
+  onExportRuns: () => void;
 }
 
 export type MenuScreen = 'main' | 'settings' | 'pause' | 'end' | 'none';
@@ -105,6 +106,7 @@ export class GameMenu {
         <p class="menu-carried" id="end-carried" hidden></p>
         <p class="menu-carried" id="end-shelf"></p>
         <div class="menu-actions">
+          <button type="button" class="menu-link" id="end-export">Export Run Data</button>
           <button type="button" class="menu-cta" id="end-return">Return to Menu</button>
         </div>
       </section>`;
@@ -120,6 +122,7 @@ export class GameMenu {
     this.el('#set-back').addEventListener('click', () => this.back(cb));
     this.el('#set-return').addEventListener('click', cb.onReturnToMenu);
     this.el('#end-return').addEventListener('click', cb.onReturnToMenu);
+    this.el('#end-export').addEventListener('click', cb.onExportRuns);
 
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-set]').forEach((btn) => {
@@ -178,7 +181,7 @@ export class GameMenu {
   }
 
   /** What became of relics this run: the one the altar gave on a win, and those carried in. `shelf` says what the shelf is worth now. */
-  public showEnd(s: RunSummary, relics: { found: RelicDef | null; carried: readonly RelicDef[]; effect: string; shelf: string }): void {
+  public showEnd(s: RunSummary, relics: { found: RelicDef | null; carried: readonly RelicDef[]; effect: string; shelf: string }, runsKept: number): void {
     const { found, carried } = relics;
     this.el('#end-relic').hidden = !found;
     if (found) {
@@ -199,6 +202,7 @@ export class GameMenu {
     this.el('#end-time').textContent = `${m}:${String(sec).padStart(2, '0')}`;
     this.el('#end-kills').textContent = String(s.kills);
     this.el('#end-level').textContent = String(s.level);
+    this.el('#end-export').title = `One file with ${runsKept === 1 ? 'the run' : `all ${runsKept} runs`} kept in this browser`;
     this.show('end');
   }
 

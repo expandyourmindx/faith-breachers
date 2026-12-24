@@ -145,7 +145,7 @@ export class HostSystem implements ShotTargets {
   /** Contact with a player, at most once per `contactInterval`. */
   public onContact?: (player: number, damage: number) => void;
   /** Someone died of what `player`'s powers left behind, rather than of a shot or a blow of theirs. */
-  public onPowerKill?: (player: number) => void;
+  public onPowerKill?: (player: number, power: 'haveFaith' | 'followMe') => void;
   /** Somebody on fire gives off a flame. */
   public onFlame?: (x: number, y: number, z: number) => void;
   /** Have a Little Faith, evolved, per player: whoever kills a convert becomes one. */
@@ -512,7 +512,7 @@ export class HostSystem implements ShotTargets {
         h.stagger = 1;
         if (h.hp <= 0) {
           this.kill(h);
-          this.onPowerKill?.(h.fireOwner);
+          this.onPowerKill?.(h.fireOwner, 'followMe');
         }
         continue;
       }
@@ -603,7 +603,7 @@ export class HostSystem implements ShotTargets {
         h.stagger = 0.6;
         if (h.hp <= 0) {
           this.kill(h);
-          this.onPowerKill?.(player);
+          this.onPowerKill?.(player, 'haveFaith');
           if (this.faithSpreads[player]) this.convert(foe, player);
           continue;
         }
@@ -614,7 +614,7 @@ export class HostSystem implements ShotTargets {
         foe.stagger = 1;
         if (foe.hp <= 0) {
           this.kill(foe);
-          this.onPowerKill?.(player);
+          this.onPowerKill?.(player, 'haveFaith');
         }
       }
     }
@@ -789,7 +789,7 @@ export class HostSystem implements ShotTargets {
         h.faithLeft -= dt;
         if (h.faithLeft <= 0) {
           this.kill(h);
-          this.onPowerKill?.(h.faith);
+          this.onPowerKill?.(h.faith, 'haveFaith');
           continue;
         }
       }

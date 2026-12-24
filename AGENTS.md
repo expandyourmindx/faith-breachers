@@ -43,6 +43,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/game/enemyTypes.ts` | Table of walking enemies (Host, Tough, Quick), and crowd contact damage |
 | `src/game/gasZone.ts` | `GasZone`: closing circle and gas damage (no rendering) |
 | `src/game/savedGameplay.json` | Saved tuning overrides, written by the Dev Mode panel |
+| `src/game/runLog.ts` | `RunLog`: a record of each run for balancing, and its export |
 | `src/game/settings.ts` | `SettingsStore`: player settings, presets, persistence |
 | `src/ui/menu.ts` | Main menu, settings, pause and end screens |
 | `src/ui/playerHud.ts` | HP, level/XP, ammo, objective, progress bar, gas status |
@@ -169,7 +170,7 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 
 - **Clashes:** You're Worth More as Ammo keeps the magazine full, Fall in Line and Back the Fuck Up! want it empty. `clashes` in `POWERS` puts a warning on the card.
 - **Damage carries over:** what a kill does not use hits the next enemy in line, so damage is never wasted on Hosts.
-- **Kills not made by a bullet** must go through `creditKills` in `main.ts`, or they give no heal and do not count.
+- **Kills not made by a bullet** must go through `creditKills` in `main.ts`, with what made them, or they give no heal and do not count.
 - **The clock:** the run's time drives the horde, never the player's level. Each row of `timeline` sets the limits and shares at one minute. The order is Hosts, Quicks, the wheel, Toughs. It gets harder through numbers first; health only rises after 10 minutes. Goal: still holding at 10 minutes, overwhelming by 12.
 - **Lighting the altar wakes Heaven** (`RunState.lightAltar`, `heavenAwake`): the horde's clock jumps to `altarClockMinute` (never back) and runs `altarClockRate` times as fast until the run ends. The field fills to `altarWaveFill` of that minute's limit at once, and to `relicWaveFill` when the relic is taken. It starts at the altar, not at the relic, because the player outruns every walker in the open: with the ramp only on the escape, the user rushed out in 2:48. In the ring they have to stay and kill, and a weak gun makes the holdout longer, which costs three times over on the clock.
 - **The sim's death rates are for comparing settings only.** `-- relic` shows them by when the altar is lit; they should fall until about minute 8 and rise again at 10. It assumes walkers reach the player after `KITE_SEC`, so it overrates how deadly an escape is.
@@ -270,6 +271,17 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 | `K` | Restart the run | Dev |
 
 Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip time, skip a gas stage, pull in every shard, kill the nearest wheel, switch each power and evolution on or off, hold any gun at any rarity, spawn a crowd of any Host type, switch any built relic on or off for this run (Try a Relic), and add relics to the shelf (Fill the Shelf). `window.__FAITH_RUN__` exposes the `RunState` in the console.
+
+## Run data
+
+`RunLog` records every run from the crossing on, including ones that are quit, and keeps the last 200 in `localStorage` (`fb-runs-v1`). Nothing is sent anywhere: **Export Run Data** on the end screen downloads all of them as one JSON file, for balancing with real numbers.
+
+- Times (`t`, `timeSec`) are real run seconds; `clock` is the horde's clock.
+- Ids are the code ids, not the names players see. `lastRites` in `killsBy` counts kills with rounds that tear through.
+- Leave out runs with anything in `dev`: dev tools were used. `tuning` lists values that differ from the code's defaults, `build` is the git commit.
+- Files from the same browser overlap. Tell runs apart by `id`.
+- A new power, relic or damage source must pass its id to `creditKills` or `damagePlayer`. A new dev tool must call `runLog.devUsed`; callbacks of the dev panel do so by themselves.
+- Changing what a field means: raise `FORMAT`.
 
 ## Settings (`localStorage`: `fb-settings-v1`)
 
