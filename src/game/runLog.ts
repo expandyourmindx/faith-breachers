@@ -22,6 +22,10 @@ export interface RunSample {
 /** Everything about the player and the game that is read once, when a run ends. */
 export interface RunFacts {
   build: string;
+  /** Kind of map and its seed. The two together give the same map again. */
+  place: string;
+  seed: string;
+  mood: string;
   depth: number;
   boons: string[];
   upgrades: Record<string, number>;
@@ -53,6 +57,8 @@ interface RunRecord {
   /** Dev tools used. Anything in here means the numbers cannot be trusted for balance. */
   dev: string[];
   relicsCarried: string[];
+  /** Moves the player had already made when the run began, in the HQ or in earlier runs. */
+  movesKnown: string[];
   /** Kills credited to the player per gun, power or relic, and enemies dead per type. */
   killsBy: Record<string, number>;
   enemiesKilled: Record<string, number>;
@@ -73,10 +79,10 @@ const add = (into: Record<string, number>, key: string, n: number): void => {
 const rounded = (from: Record<string, number>): Record<string, number> =>
   Object.fromEntries(Object.entries(from).map(([k, v]) => [k, round(v)]));
 
-/** The values of `config` that differ from `defaults`. */
+/** The values of `config` that differ from `defaults`. Leftovers of settings that no longer exist do not count. */
 export function changedValues(config: object, defaults: object): Record<string, unknown> {
   const base = defaults as Record<string, unknown>;
-  return Object.fromEntries(Object.entries(config).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(base[k])));
+  return Object.fromEntries(Object.entries(config).filter(([k, v]) => k in base && JSON.stringify(v) !== JSON.stringify(base[k])));
 }
 
 /**
@@ -102,11 +108,11 @@ export class RunLog {
   }
 
   /** The player crossed the breach. */
-  public begin(relicsCarried: string[]): void {
+  public begin(relicsCarried: string[], movesKnown: string[]): void {
     this.sampleAt = this.frames = this.frameSec = this.slow = this.lost = 0;
     this.current = {
       format: FORMAT, id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, startedAt: new Date().toISOString(),
-      result: 'quit', endedIn: 'explore', killedBy: null, timeSec: 0, clockSec: 0, kills: 0, level: 1, dev: [], relicsCarried,
+      result: 'quit', endedIn: 'explore', killedBy: null, timeSec: 0, clockSec: 0, kills: 0, level: 1, dev: [], relicsCarried, movesKnown,
       killsBy: {}, enemiesKilled: {}, hpLost: {}, avgFps: 0, slowFrames: 0, samples: [], events: [],
     };
   }

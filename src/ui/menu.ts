@@ -72,6 +72,9 @@ export class GameMenu {
           <button type="button" data-set="mode" data-value="player">Player Mode</button>
           <button type="button" data-set="mode" data-value="dev">Dev Mode</button>
         </div>
+        <label class="menu-check" title="Shows a key when its move would help. Untick and tick again to start over for a new player.">
+          <input type="checkbox" id="menu-tutorials" /> Tutorials
+        </label>
       </section>
 
       <section class="menu-card" data-for="settings pause">
@@ -116,6 +119,8 @@ export class GameMenu {
     this.enterBtn.addEventListener('click', () => {
       if (!this.busy) cb.onEnter();
     });
+    const tutorials = this.el<HTMLInputElement>('#menu-tutorials');
+    tutorials.addEventListener('change', () => store.set({ tutorials: tutorials.checked }));
     this.el('#menu-settings').addEventListener('click', () => {
       if (!this.busy) this.show('settings');
     });
@@ -156,6 +161,7 @@ export class GameMenu {
   /** Reflects the store in every control. */
   private sync(): void {
     const v = this.store.values;
+    this.el<HTMLInputElement>('#menu-tutorials').checked = v.tutorials;
     this.root.querySelectorAll<HTMLButtonElement>('[data-set]').forEach((btn) => {
       const on = String(v[btn.dataset.set as keyof GameSettings]) === btn.dataset.value;
       btn.classList.toggle('on', on);

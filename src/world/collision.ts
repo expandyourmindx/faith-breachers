@@ -378,11 +378,14 @@ export class CollisionWorld {
     return false;
   }
 
-  /** Push `pos` cleanly out of any overlapping solid collider (2 sliding passes). */
+  /** Push `pos` cleanly out of any overlapping solid collider (2 sliding passes), for bodies up to `CELL_MARGIN` in radius. */
   public resolve(pos: THREE.Vector3, playerRadius = 0.7): void {
+    if (this.cellCount !== this.colliders.length) this.buildCells();
     for (let pass = 0; pass < 2; pass++) {
-      for (let i = 0; i < this.colliders.length; i++) {
-        const c = this.colliders[i];
+      const list = this.cells.get(Math.floor(pos.x / CELL_SIZE) * CELL_STRIDE + Math.floor(pos.z / CELL_SIZE));
+      if (!list) return;
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
         // Allow flying freely over shorter props, walls, and trees
         if (pos.y > c.topY + 0.4) continue;
 

@@ -1,5 +1,6 @@
 import { Simplex2D, lerp, mulberry32, smoothstep } from './noise';
-import { TERRAIN as T } from './terrainConfig';
+import type { Prow } from './places';
+import { TerrainShape } from './terrainConfig';
 import { GAS_START_RADIUS } from './types';
 
 interface Massif {
@@ -36,9 +37,23 @@ export class RockWalls {
   private readonly crest: Simplex2D;
   private readonly normal = { x: 0, z: 0 };
 
-  constructor(seed: number, coverage: number, private readonly heightMult: number, keepOpen: KeepOpenFn) {
+  constructor(
+    seed: number,
+    coverage: number,
+    private readonly heightMult: number,
+    keepOpen: KeepOpenFn,
+    private readonly T: TerrainShape,
+    prows: readonly Prow[] = []
+  ) {
     this.outline = new Simplex2D(seed + 1901);
     this.crest = new Simplex2D(seed + 1902);
+    for (const p of prows) {
+      this.massifs.push({
+        x: p.x, z: p.z, a: p.a, b: p.b, cos: p.dirX, sin: p.dirZ, bend: 0,
+        peak: p.height * T.prowFooting,
+        reach: p.a + T.wallOutlineWarp + T.wallTalusWidth,
+      });
+    }
     this.place(mulberry32(seed + 1903), coverage, keepOpen);
   }
 
@@ -48,6 +63,7 @@ export class RockWalls {
 
   /** Largest first, so big shapes claim the open country and smaller ones fill in between. */
   private place(rand: () => number, coverage: number, keepOpen: KeepOpenFn): void {
+    const T = this.T;
     const goal = coverage * Math.PI * GAS_START_RADIUS * GAS_START_RADIUS;
     let area = 0;
     for (let step = 0; step < SIZE_STEPS; step++) {
@@ -80,6 +96,7 @@ export class RockWalls {
   }
 
   private fits(m: Massif, keepOpen: KeepOpenFn): boolean {
+    const T = this.T;
     if (keepOpen(m.x, m.z) < m.b) return false;
     for (const o of this.massifs) {
       if (this.ellipseDistance(o, m.x, m.z) < m.b + T.wallGap) return false;
@@ -114,11 +131,12 @@ export class RockWalls {
   private warp(x: number, z: number): number {
     const broad = this.outline.noise(x * 0.028, z * 0.028);
     const ribs = 1 - Math.abs(this.outline.noise(x * 0.071 + 17.3, z * 0.071 - 5.1));
-    return T.wallOutlineWarp * (broad * 0.55 + (ribs * ribs - 0.5) * 0.9);
+    return this.T.wallOutlineWarp * (broad * 0.55 + (ribs * ribs - 0.5) * 0.9);
   }
 
   /** Meters to the nearest wall, negative inside one. Capped at `FAR`. */
   public distance(x: number, z: number): number {
+    const T = this.T;
     let d = T.rimRadius - Math.hypot(x, z);
     for (const m of this.massifs) {
       const dx = x - m.x;
@@ -153,7 +171,7 @@ export class RockWalls {
   private nearest(x: number, z: number): number {
     let best = -1;
     // The rim counts as no wall: nothing has to go around it
-    let bestD = T.rimRadius - Math.hypot(x, z);
+    let bestD = this.T.rimRadius - Math.hypot(x, z);
     for (let i = 0; i < this.massifs.length; i++) {
       const m = this.massifs[i];
       if (Math.hypot(x - m.x, z - m.z) > m.reach + bestD) continue;
@@ -227,6 +245,7 @@ export class RockWalls {
 
   /** Height the walls add to the ground at (x, z). `distance` is the value from `distance(x, z)`. */
   public height(x: number, z: number, distance: number): number {
+    const T = this.T;
     if (distance >= T.wallTalusWidth) return 0;
     const slope = 1 - Math.max(0, distance) / T.wallTalusWidth;
     const talus = T.wallTalusHeight * slope * slope;

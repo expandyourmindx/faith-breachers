@@ -39,6 +39,16 @@ export interface PathInfo {
 
 export type BaseSamplerFn = (x: number, z: number, params: WorldParams) => { height: number; riverFactor: number };
 
+/** Shared by every map, so that a mood can set its strength. */
+export const SKY_FLARE_MATERIAL = new THREE.MeshBasicMaterial({
+  color: new THREE.Color('#ff6a33'),
+  transparent: true,
+  opacity: 0.22,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+
 export class ObeliskPathLayout {
   public readonly obeliskPos: Vec2;
   public readonly spawnPos: Vec2;
@@ -52,7 +62,8 @@ export class ObeliskPathLayout {
 
   private gradedProfile: Float32Array | null = null;
 
-  constructor(baseSample: BaseSamplerFn, params: WorldParams) {
+  /** `anchors`: a place's own positions. Without them, high ground and a far dry spot are searched for. */
+  constructor(baseSample: BaseSamplerFn, params: WorldParams, anchors: { obelisk: Vec2; spawn: Vec2; road: Vec2[] } | null = null) {
     // 1. Find highest natural point inside r = 165..340m for the Obelisk
     let bestObs: Vec2 = { x: 230, z: -155 };
     let bestH = -Infinity;
@@ -68,6 +79,7 @@ export class ObeliskPathLayout {
         }
       }
     }
+    if (anchors) bestObs = anchors.obelisk;
     this.obeliskPos = bestObs;
 
     // 2. Find a dry Player Spawn 290..540m away from the Obelisk inside r <= 355m
@@ -95,7 +107,7 @@ export class ObeliskPathLayout {
         }
       }
     }
-    this.spawnPos = bestSpawn;
+    this.spawnPos = anchors ? anchors.spawn : bestSpawn;
 
     const dx = this.obeliskPos.x - this.spawnPos.x;
     const dz = this.obeliskPos.z - this.spawnPos.z;
@@ -124,7 +136,8 @@ export class ObeliskPathLayout {
     // Stop the valley road at the foot of the Obelisk hill (radius = 90m)
     const hillFootR = 90;
     const valleyEndDist = Math.max(60, chordLen - hillFootR);
-    for (const def of controlDefs) {
+    for (const p of anchors?.road ?? []) ctrlPts.push(new THREE.Vector3(p.x, 0, p.z));
+    for (const def of anchors ? [] : controlDefs) {
       const baseX = this.spawnPos.x + chordDirX * (valleyEndDist * def.t);
       const baseZ = this.spawnPos.z + chordDirZ * (valleyEndDist * def.t);
 
@@ -585,15 +598,7 @@ export class ObeliskPathLayout {
     obGroup.add(beamHalo);
 
     // Wide upper flare blooming into the storm clouds
-    const skyFlareMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#ff6a33'),
-      transparent: true,
-      opacity: 0.22,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const skyFlare = new THREE.Mesh(new THREE.SphereGeometry(115, 16, 12), skyFlareMat);
+    const skyFlare = new THREE.Mesh(new THREE.SphereGeometry(115, 16, 12), SKY_FLARE_MATERIAL);
     skyFlare.scale.set(1.3, 0.32, 1.3);
     skyFlare.position.y = 490;
     obGroup.add(skyFlare);

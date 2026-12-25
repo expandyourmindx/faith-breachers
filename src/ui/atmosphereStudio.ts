@@ -1,6 +1,8 @@
 import {
   AtmosphereConfig,
   DEFAULT_ATMOSPHERE_CONFIGS,
+  MOOD_IDS,
+  MOOD_NAMES,
   MistQualityId,
   SavedAtmosphereData,
   mergeAtmosphereConfig,
@@ -88,6 +90,8 @@ const SECTIONS: Array<{
       { key: 'mistFadeStart', label: 'Mist Fade Start', min: 20, max: 200, step: 2 },
       { key: 'mistFadeEnd', label: 'Mist Fade End', min: 5, max: 140, step: 2 },
       { key: 'mountainRimStrength', label: 'Mountain Rim', min: 0, max: 2, step: 0.02 },
+      { key: 'mountainHaze', label: 'Mountain Haze', min: 0, max: 1, step: 0.02 },
+      { key: 'skyFlare', label: 'Sky Flare', min: 0, max: 0.5, step: 0.01 },
       { key: 'terrainScatterStrength', label: 'Terrain Haze', min: 0, max: 3, step: 0.05 },
       { key: 'obeliskHaze', label: 'Obelisk Haze', min: 0, max: 1.0, step: 0.02 },
     ],
@@ -151,7 +155,7 @@ export class AtmosphereStudio {
       const local = localStorage.getItem(STORAGE_KEY);
       if (local) {
         const parsed = JSON.parse(local) as SavedAtmosphereData;
-        for (const id of ['crimson', 'beacon', 'overcast'] as AtmospherePresetId[]) {
+        for (const id of MOOD_IDS) {
           if (parsed[id]) {
             this.saved[id] = { ...(this.saved[id] ?? {}), ...parsed[id] };
           }
@@ -184,15 +188,11 @@ export class AtmosphereStudio {
     presetRow.className = 'atmo-preset-row';
     presetRow.innerHTML = `<label>Preset</label>`;
     this.presetSelect = document.createElement('select');
-    this.presetSelect.innerHTML = `
-      <option value="crimson">Crimson Miasma</option>
-      <option value="beacon">Beacon Dusk</option>
-      <option value="overcast">Overcast Bleak</option>
-    `;
+    this.presetSelect.innerHTML = MOOD_IDS.map((id) => `<option value="${id}">${MOOD_NAMES[id]}</option>`).join('');
     this.presetSelect.value = this.currentPreset;
     this.presetSelect.addEventListener('change', () => {
       const next = this.presetSelect.value as AtmospherePresetId;
-      this.selectPreset(next);
+      this.show(next);
       this.callbacks.setPreset(next);
     });
     presetRow.appendChild(this.presetSelect);
@@ -386,12 +386,12 @@ export class AtmosphereStudio {
     return mergeAtmosphereConfig(presetId, this.saved[presetId]);
   }
 
-  public selectPreset(presetId: AtmospherePresetId): void {
+  /** Puts the sliders on a mood without changing or saving anything. */
+  public show(presetId: AtmospherePresetId): void {
     this.currentPreset = presetId;
     this.presetSelect.value = presetId;
     this.currentConfig = mergeAtmosphereConfig(presetId, this.saved[presetId]);
     this.syncInputs();
-    this.emitChange();
   }
 
   public setOpen(next: boolean): void {

@@ -34,6 +34,9 @@ const ROCK = new THREE.Color('#77736c');
 const ROAD = new THREE.Color('#b3a37f');
 const WATER = new THREE.Color('#3d4c57');
 const OUTSIDE = new THREE.Color('#2a221c');
+const CHAR = new THREE.Color('#2b2521');
+/** Meters a tree darkens on the map: about one grid step. */
+const TREE_CELL = 7;
 
 export class WarTable {
   public readonly group = new THREE.Group();
@@ -88,6 +91,10 @@ export class WarTable {
     const pos = geo.getAttribute('position') as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
     const c = new THREE.Color();
+    // A forest shows as dark stipple
+    const wooded = new Set<number>();
+    const cellOf = (x: number, z: number): number => Math.floor(x / TREE_CELL) * 4096 + Math.floor(z / TREE_CELL);
+    for (const t of sampler.trunks) if (t.kind !== 'fallen' && t.height > 6) wooded.add(cellOf(t.x, t.z));
     for (let i = 0; i < pos.count; i++) {
       // Map x is the HQ's right, map z its forward: towards the breach
       const u = pos.getX(i) / SCALE;
@@ -103,6 +110,7 @@ export class WarTable {
         if (h < floor + 0.2) c.copy(WATER);
         else if (s.wallDistance < 1) c.copy(ROCK);
         else c.copy(EARTH).lerp(ROAD, Math.min(1, s.pathFactor * 1.4));
+        if (wooded.has(cellOf(w.x, w.z))) c.lerp(CHAR, 0.75);
       }
       pos.setY(i, y + BASE);
       colors[i * 3] = c.r;

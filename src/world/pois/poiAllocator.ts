@@ -1,4 +1,5 @@
 import { hash2D } from '../noise';
+import type { Landform, PoiId } from '../places';
 import { ObeliskPathLayout, Vec2 } from '../obeliskPath';
 import { GAS_START_RADIUS, WorldParams } from '../types';
 
@@ -21,20 +22,24 @@ export class PoiAllocator {
   private baseSample: (x: number, z: number, params: WorldParams) => { height: number; riverFactor: number };
   private params: WorldParams;
   private seed: number;
+  private land: Landform | null;
 
   constructor(
     layout: ObeliskPathLayout,
     baseSample: (x: number, z: number, params: WorldParams) => { height: number; riverFactor: number },
     params: WorldParams,
-    seed: number
+    seed: number,
+    land: Landform | null = null
   ) {
     this.layout = layout;
     this.baseSample = baseSample;
     this.params = params;
     this.seed = seed;
+    this.land = land;
   }
 
   public claimSlot(
+    poi: PoiId,
     poiRadius: number,
     minDistFromObelisk = 210,
     minDistFromSpawn = 180,
@@ -44,6 +49,9 @@ export class PoiAllocator {
     const sectorCount = 7;
     const baseAngle = ((this.seed % 360) * Math.PI) / 180;
     const maxR = GAS_START_RADIUS - poiRadius - 24;
+    // Good ground is scarce where the land has a shape of its own, so look in more spots and nearer the road
+    const perSector = this.land ? 60 : 4;
+    const minR = this.land ? 120 : 225;
 
     let bestCenter: Vec2 | null = null;
     let bestLink: Vec2 = { x: 0, z: 0 };
@@ -54,15 +62,15 @@ export class PoiAllocator {
     for (let pass = 0; pass < 2 && !bestCenter; pass++) {
       const reqObs = pass === 0 ? minDistFromObelisk : minDistFromObelisk * 0.7;
       const reqSpawn = pass === 0 ? minDistFromSpawn : minDistFromSpawn * 0.7;
-      const reqPath = pass === 0 ? minDistFromPath : 75;
+      const reqPath = pass === 0 ? minDistFromPath * (this.land ? 0.8 : 1) : 75;
       const reqPoi = pass === 0 ? minDistBetweenPois : 155;
 
       // Sample 5 angular wedges × 4 jittered candidates each = 20 well-distributed outer slots
       for (let sIdx = 0; sIdx < sectorCount; sIdx++) {
-        for (let sub = 0; sub < 4; sub++) {
+        for (let sub = 0; sub < perSector; sub++) {
           const jitterA = (hash2D(sIdx * 13 + sub, this.claimed.length * 7, this.seed + 1001) - 0.5) * 0.65;
           const ang = baseAngle + (sIdx / sectorCount) * Math.PI * 2 + jitterA;
-          const r = 225 + hash2D(sIdx * 19 - sub, this.claimed.length * 11, this.seed + 1002) * Math.max(40, maxR - 225);
+          const r = minR + hash2D(sIdx * 19 - sub, this.claimed.length * 11, this.seed + 1002) * Math.max(40, maxR - minR);
           const x = Math.cos(ang) * r;
           const z = Math.sin(ang) * r;
 
@@ -90,10 +98,13 @@ export class PoiAllocator {
           const sample = this.baseSample(x, z, this.params);
           if (pass === 0 && sample.riverFactor > 0.15) continue;
 
+          const site = this.land ? this.land.siteScore(poi, x, z, poiRadius) : 0;
+          if (site === null) continue;
+
           // Score favors true off-road frontier exploration (~175m off the road) + wide POI separation
           const pathScore = 100 - Math.abs(pInfo.dist - 175) * 0.45;
           const sepScore = minOtherDist * 0.35;
-          const score = pathScore + sepScore + sample.height * 0.25;
+          const score = pathScore + sepScore + (this.land ? site : sample.height * 0.25);
 
           if (score > bestScore) {
             bestScore = score;

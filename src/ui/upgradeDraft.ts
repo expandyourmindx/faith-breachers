@@ -1,6 +1,9 @@
 /** Ignores input this long after opening, so held fire can't pick a card by accident. */
 const INPUT_DELAY_MS = 350;
 
+/** Said in words: a new player took the colors to mean that some cards help and others hurt. */
+const KIND_LABEL: Record<DraftCard['kind'], string> = { offense: 'Attack', survival: 'Survival', power: 'Power' };
+
 export interface DraftCard {
   name: string;
   kind: 'offense' | 'survival' | 'power';
@@ -50,7 +53,7 @@ export class UpgradeDraft {
       <div class="draft-cards">${cards
         .map((c, i) => `
         <button type="button" data-i="${i}" class="${c.kind}">
-          <span class="kbd">${i + 1}</span>
+          <span class="draft-top"><span class="kbd">${i + 1}</span><span class="draft-kind">${KIND_LABEL[c.kind]}</span></span>
           <strong>${c.name}</strong>
           <span class="draft-effect">${c.effect}</span>
           <span class="draft-count">${c.warning ? `<em>${c.warning}</em>` : ''}${c.note}</span>

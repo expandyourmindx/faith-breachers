@@ -3,6 +3,8 @@ import { WorldSampler } from './biomes';
 import { CollisionWorld } from './collision';
 import { hash2D } from './noise';
 import { SharedPropAssets } from './props';
+import { buildProws } from './prowMesh';
+import { TrunkMeshes } from './trunkMesh';
 import {
   OBELISK_SCATTER_MULT,
   PROP_CULL_ENABLED,
@@ -40,6 +42,20 @@ const COLOR_CLIFF_ROCK = new THREE.Color('#36383e');
 /** Paler than small cliffs: most wall faces see only ambient light, and dark rock turns into a black hole. */
 const COLOR_WALL_ROCK = new THREE.Color(1.5, 1.36, 1.3);
 
+/**
+ * Point lights in the world on every map, whatever stands on it. Lights without a job stay at zero. A different
+ * count would recompile every lit shader.
+ */
+const WORLD_POINT_LIGHTS = 12;
+
+/** Frees the meshes of a world that is being replaced. Shared ones simply upload again on their next use. */
+export function disposeMeshes(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    if (obj instanceof THREE.InstancedMesh) obj.dispose();
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) obj.geometry.dispose();
+  });
+}
+
 interface ChunkData {
   key: string;
   cx: number;
@@ -75,6 +91,10 @@ export class ChunkManager {
   private bombedTempleGroup: THREE.Group | null = null;
   private hangingTreeGroup: THREE.Group | null = null;
   private trainDepotGroup: THREE.Group | null = null;
+  private prowGroup: THREE.Group | null = null;
+  private forestGroup: THREE.Group | null = null;
+  private readonly trunkMeshes: TrunkMeshes;
+  private readonly spareLights = new THREE.Group();
   private built = false;
   private readonly groundHeights = new Float32Array(GRID_SIZE * GRID_SIZE);
   private propCullingEnabled = true;
@@ -87,6 +107,7 @@ export class ChunkManager {
     waterMaterial: THREE.Material
   ) {
     this.scene = scene;
+    this.scene.add(this.spareLights);
     this.sampler = sampler;
     this.assets = assets;
     this.waterMaterial = waterMaterial;
@@ -102,6 +123,8 @@ export class ChunkManager {
       flatShading: false,
     });
     this.installTerrainSplatShader(this.terrainMaterial, assets.textures);
+    this.trunkMeshes = new TrunkMeshes(assets.deadTreeMat);
+    patchMaterialWithSharedFog(this.trunkMeshes.material);
     patchMaterialWithSharedFog(this.terrainMaterial);
     patchMaterialWithSharedFog(assets.grassMat);
     patchMaterialWithSharedFog(assets.deadTreeMat);
@@ -269,6 +292,17 @@ export class ChunkManager {
   }
 
   public clearAll(): void {
+    for (const g of [...this.poiGroups, ...this.landmarks.values(), this.obeliskGroup, this.prowGroup, this.forestGroup]) {
+      if (g) disposeMeshes(g);
+    }
+    if (this.prowGroup) {
+      this.scene.remove(this.prowGroup);
+      this.prowGroup = null;
+    }
+    if (this.forestGroup) {
+      this.scene.remove(this.forestGroup);
+      this.forestGroup = null;
+    }
     for (const chunk of this.chunks.values()) {
       this.disposeChunk(chunk);
     }
@@ -324,8 +358,7 @@ export class ChunkManager {
 
   private disposeChunk(chunk: ChunkData): void {
     this.scene.remove(chunk.group);
-    chunk.terrainGeo.dispose();
-    chunk.waterGeo?.dispose();
+    disposeMeshes(chunk.group);
   }
 
   public update(cameraPos: THREE.Vector3, params: WorldParams): number {
@@ -421,6 +454,22 @@ export class ChunkManager {
       this.scene.add(this.trainDepotGroup);
     }
 
+    if (this.sampler.land) {
+      this.prowGroup = buildProws(
+        this.sampler.land.prows,
+        this.sampler.seedNum,
+        this.assets.spikeMat,
+        (x, z) => this.sampler.groundHeight(x, z, params),
+        this.collisions
+      );
+      this.scene.add(this.prowGroup);
+    }
+    if (this.sampler.trunks.length > 0) {
+      this.forestGroup = this.trunkMeshes.build(this.sampler.trunks, CHUNK_SIZE, (x, z) => this.sampler.groundHeight(x, z, params), this.collisions);
+      this.scene.add(this.forestGroup);
+    }
+    this.fillLights();
+
     // Apply shared fog uniformly to all built POI & landmark meshes
     for (const lm of this.landmarks.values()) applySharedFogToGroup(lm);
     if (this.obeliskGroup) {
@@ -449,6 +498,15 @@ export class ChunkManager {
     return this.chunks.size;
   }
 
+  /** Adds or drops idle lights until the world has as many as every other map. */
+  private fillLights(): void {
+    let used = 0;
+    for (const g of [...this.poiGroups, this.obeliskGroup]) g?.traverse((obj) => (used += obj instanceof THREE.PointLight ? 1 : 0));
+    if (used > WORLD_POINT_LIGHTS) console.warn(`[World] ${used} point lights, more than WORLD_POINT_LIGHTS`);
+    this.spareLights.clear();
+    for (let i = used; i < WORLD_POINT_LIGHTS; i++) this.spareLights.add(new THREE.PointLight('#000000', 0, 1));
+  }
+
   private buildChunk(cx: number, cz: number, params: WorldParams): ChunkData {
     const group = new THREE.Group();
     const worldX = cx * CHUNK_SIZE;
@@ -464,6 +522,9 @@ export class ChunkManager {
     const tmpColor = new THREE.Color();
     const onWall = new Uint8Array(pos.count);
     let hasWater = false;
+    const { place } = this.sampler;
+    const burned = place.ash ? new THREE.Color(place.ash) : COLOR_BURNED;
+    const road = place.roadColor ? new THREE.Color(place.roadColor) : COLOR_PATH;
 
     for (let i = 0; i < pos.count; i++) {
       const lx = pos.getX(i);
@@ -485,7 +546,7 @@ export class ChunkManager {
 
       const waterProx = Math.max(0, Math.min(1, 1.0 - (s.height - params.waterLevel) / 1.4));
       const wetness = Math.min(1, Math.max(waterProx * 0.9, s.riverFactor, s.trenchFactor * 0.72, s.craterFactor * 0.55));
-      const elevSnow = Math.max(0, Math.min(1, (s.height - (params.waterLevel + 3.2)) / 8.5));
+      const elevSnow = Math.max(0, Math.min(1, (s.height - (params.waterLevel + place.ashFrom)) / place.ashRange));
       featAttr[i * 3] = s.riverFactor < 0.35 ? s.pathFactor : 0;
       featAttr[i * 3 + 1] = wetness;
       featAttr[i * 3 + 2] = elevSnow;
@@ -497,21 +558,21 @@ export class ChunkManager {
       // Blend biome base colors
       tmpColor.setRGB(
         COLOR_TUNDRA.r * s.biomes.tundra +
-          COLOR_BURNED.r * s.biomes.burned +
+          burned.r * s.biomes.burned +
           COLOR_SPIKES.r * s.biomes.spikes +
           COLOR_TRENCHES.r * s.biomes.trenches,
         COLOR_TUNDRA.g * s.biomes.tundra +
-          COLOR_BURNED.g * s.biomes.burned +
+          burned.g * s.biomes.burned +
           COLOR_SPIKES.g * s.biomes.spikes +
           COLOR_TRENCHES.g * s.biomes.trenches,
         COLOR_TUNDRA.b * s.biomes.tundra +
-          COLOR_BURNED.b * s.biomes.burned +
+          burned.b * s.biomes.burned +
           COLOR_SPIKES.b * s.biomes.spikes +
           COLOR_TRENCHES.b * s.biomes.trenches
       );
 
       // Subtle elevation shading so ridges, plateaus, and valleys read clearly
-      const elevBoost = Math.max(0, Math.min(1, (s.height - params.waterLevel) / 22.0));
+      const elevBoost = Math.max(0, Math.min(1, (s.height - params.waterLevel) / (place.ashFrom + 18.8)));
       if (elevBoost > 0.1) {
         tmpColor.lerp(COLOR_RIDGE_HIGHLIGHT, elevBoost * 0.24);
       }
@@ -527,7 +588,7 @@ export class ChunkManager {
         tmpColor.lerp(COLOR_ASH_CHAR, Math.min(1, s.craterFactor * 0.72));
       }
       if (s.pathFactor > 0.05 && s.riverFactor < 0.35) {
-        tmpColor.lerp(COLOR_PATH, Math.min(1, s.pathFactor * 0.9));
+        tmpColor.lerp(road, Math.min(1, s.pathFactor * 0.9));
       }
 
       colors[i * 3] = tmpColor.r;
@@ -624,7 +685,7 @@ export class ChunkManager {
     }
 
     // 2. Dead/Burned Trees & Tundra Pines
-    const treeAttempts = Math.floor(38 * params.foliageDensity);
+    const treeAttempts = Math.floor(38 * params.foliageDensity * this.sampler.place.trees);
     for (let i = 0; i < treeAttempts; i++) {
       const rx = hash2D(cx * 313 + i, cz * 419 - i, seed + 21);
       const rz = hash2D(cx * 179 + i, cz * 293 + i, seed + 22);

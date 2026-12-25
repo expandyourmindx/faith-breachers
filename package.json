@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "sim": "esbuild scripts/simulateBalance.ts --bundle --platform=node --format=esm --log-level=warning --outfile=node_modules/.cache/sim.mjs && node node_modules/.cache/sim.mjs"
+    "sim": "esbuild scripts/simulateBalance.ts --bundle --platform=node --format=esm --log-level=warning --outfile=node_modules/.cache/sim.mjs && node node_modules/.cache/sim.mjs",
+    "maps": "esbuild scripts/checkMaps.ts --bundle --platform=node --format=esm --log-level=warning --outfile=node_modules/.cache/maps.mjs && node node_modules/.cache/maps.mjs"
   },
   "dependencies": {
     "three": "^0.170.0"

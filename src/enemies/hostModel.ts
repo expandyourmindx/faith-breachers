@@ -97,11 +97,19 @@ function createHostGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-/** One draw call for every Host, standing or fallen. */
+/** How long a Host that lies on the ground is, as a share of its height: it curls up a little. */
+export const LYING_LENGTH = 0.8;
+
+/**
+ * One draw call for every Host. The dead and the knocked down must never look alike: the dead leave flat, dark, empty
+ * cloth, while those that will get up again keep their body, lie at full length and struggle.
+ */
 export class HostMesh {
   public readonly mesh: THREE.InstancedMesh;
   /** Per Host: sway phase, collapse 0-1, stagger 0-1, forward lean. */
   public readonly motion: THREE.InstancedBufferAttribute;
+  /** Per Host: which way it lies on the ground times how far it is down (0-1), in its own axes, and the ground's slope that way. */
+  public readonly lie: THREE.InstancedBufferAttribute;
   private readonly time = { value: 0 };
 
   constructor(capacity: number) {
@@ -109,6 +117,9 @@ export class HostMesh {
     this.motion = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
     this.motion.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aMotion', this.motion);
+    this.lie = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+    this.lie.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aLie', this.lie);
 
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -120,14 +131,17 @@ export class HostMesh {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uHostTime = this.time;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec4 aMotion;\nuniform float uHostTime;')
+        .replace('#include <common>', '#include <common>\nattribute vec4 aMotion;\nattribute vec3 aLie;\nuniform float uHostTime;')
         .replace(
           '#include <begin_vertex>',
           /* glsl */ `#include <begin_vertex>
           {
             float up = position.y;
             float fall = aMotion.y * aMotion.y * (3.0 - 2.0 * aMotion.y);
-            float alive = 1.0 - fall;
+            float lieLen = length(aLie.xy);
+            float lie = lieLen * lieLen * (3.0 - 2.0 * lieLen);
+            float body = 1.0 - fall;
+            float alive = body * (1.0 - lie);
             float ph = aMotion.x;
             transformed.x += sin(uHostTime * 1.5 + ph) * 0.05 * up * alive;
             transformed.z += (sin(uHostTime * 1.13 + ph * 1.7) * 0.03 + aMotion.w * 0.09) * up * alive;
@@ -136,15 +150,35 @@ export class HostMesh {
             transformed.y += (0.5 + 0.5 * sin(uHostTime * 2.1 + ph * 2.3)) * 0.06 * alive;
             // Shot: knocked back from the chest up
             transformed.z -= aMotion.z * up * up * 0.11;
+            // Knocked down: the whole figure tips over around its middle, and struggles until it is back up
+            if (lie > 0.0) {
+              vec2 dir = aLie.xy / lieLen;
+              // Wide figures are not taller lying down
+              float k = instanceMatrix[1].y / max(1e-4, length(instanceMatrix[0].xyz));
+              float along = dot(transformed.xz, dir);
+              vec2 across = transformed.xz - dir * along;
+              float chest = smoothstep(0.9, 2.3, up);
+              float high = transformed.y * k * (1.0 - ${(1 - LYING_LENGTH).toFixed(2)} * lie - 0.25 * sin(lie * 3.1416));
+              along *= 1.0 - 0.4 * lie;
+              float ca = cos(lie * 1.5);
+              float sa = sin(lie * 1.5);
+              // Tries to sit up again and again, so from the feet you see a head and not a rock
+              float heave = (0.25 + 0.75 * max(0.0, sin(uHostTime * 4.0 + ph))) * 0.85 * chest * lie * body;
+              float s = along * ca + high * sa - ${((HOST_HEIGHT * LYING_LENGTH) / 2).toFixed(2)} * k * lie;
+              across += vec2(-dir.y, dir.x) * sin(uHostTime * 3.7 + ph * 1.3) * 0.16 * (up - 1.2) * lie * body;
+              transformed.xz = across + dir * s;
+              transformed.y = max(0.03, (high * ca - along * sa + 0.42 * lie + heave) / k);
+            }
             // Collapse: the body goes, the cloth drops forward and settles in folds
             float fold = fract(sin(dot(floor(position.xz * 9.0), vec2(12.9, 78.2)) + ph) * 437.5);
-            transformed.y = mix(transformed.y, 0.05 + fold * 0.24, fall);
-            transformed.z += up * 0.34 * fall;
+            transformed.y = mix(transformed.y, 0.04 + fold * 0.17, fall);
+            transformed.z += up * 0.34 * fall * (1.0 - lie);
             transformed.xz *= 1.0 + 0.3 * fall * fold;
+            transformed.y += aLie.z * dot(transformed.xz, aLie.xy);
           }`
         );
     };
-    mat.customProgramCacheKey = () => 'fb-host-v1';
+    mat.customProgramCacheKey = () => 'fb-host-v3';
     patchMaterialWithSharedFog(mat);
 
     this.mesh = new THREE.InstancedMesh(geo, mat, capacity);
@@ -173,6 +207,7 @@ export class HostMesh {
     };
     upload(this.mesh.instanceMatrix);
     upload(this.motion);
+    upload(this.lie);
     upload(this.mesh.instanceColor!);
   }
 }

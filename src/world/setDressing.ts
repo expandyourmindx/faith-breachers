@@ -1,15 +1,23 @@
 import * as THREE from 'three';
 import { WorldSampler } from './biomes';
+import { disposeMeshes } from './chunkManager';
 import { CollisionWorld } from './collision';
 import { hash2D } from './noise';
 import { SharedPropAssets } from './props';
 import { GAS_START_RADIUS, WorldParams } from './types';
 
-interface EmberLight {
-  light: THREE.PointLight;
-  baseIntensity: number;
+interface Ember {
+  x: number;
+  y: number;
+  z: number;
   phase: number;
+  distSq: number;
 }
+
+/** Only the embers nearest the player are lit, always by the same few lights: their number must never change. */
+const EMBER_LIGHTS = 3;
+const EMBER_INTENSITY = 2.2;
+const nearestFirst = (a: Ember, b: Ember): number => a.distSq - b.distSq;
 
 interface BirdInstance {
   mesh: THREE.Mesh;
@@ -32,7 +40,8 @@ interface BirdInstance {
 export class SetDressingSystem {
   private scene: THREE.Scene;
   private group: THREE.Group | null = null;
-  private embers: EmberLight[] = [];
+  private readonly embers: Ember[] = [];
+  private readonly emberLights: THREE.PointLight[] = [];
   private birds: BirdInstance[] = [];
   private birdMat: THREE.MeshBasicMaterial;
   private wireMat: THREE.LineBasicMaterial;
@@ -41,6 +50,11 @@ export class SetDressingSystem {
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
+    for (let i = 0; i < EMBER_LIGHTS; i++) {
+      const light = new THREE.PointLight(new THREE.Color('#ff5e1f'), 0, 24, 1.6);
+      this.emberLights.push(light);
+      scene.add(light);
+    }
     this.birdMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#0c0b0c'),
       side: THREE.DoubleSide,
@@ -86,9 +100,10 @@ export class SetDressingSystem {
   public clear(): void {
     if (this.group) {
       this.scene.remove(this.group);
+      disposeMeshes(this.group);
       this.group = null;
     }
-    this.embers = [];
+    this.embers.length = 0;
     this.birds = [];
   }
 
@@ -296,7 +311,7 @@ export class SetDressingSystem {
   ): void {
     const step = 40;
     let count = 0;
-    const maxEmbers = 8;
+    const { embers: maxEmbers, embersInCraters } = sampler.place;
 
     for (let z = -GAS_START_RADIUS + 24; z <= GAS_START_RADIUS - 24 && count < maxEmbers; z += step) {
       for (let x = -GAS_START_RADIUS + 24; x <= GAS_START_RADIUS - 24 && count < maxEmbers; x += step) {
@@ -304,17 +319,14 @@ export class SetDressingSystem {
         const wx = x + (rx - 0.5) * 14;
         const wz = z + (hash2D(x * 19, z * 5, seed + 842) - 0.5) * 14;
         const s = sampler.sample(wx, wz, params);
-        if (s.biomes.burned > 0.45 && s.craterFactor > 0.28 && s.height > params.waterLevel + 0.25) {
+        if (s.biomes.burned > 0.45 && (embersInCraters ? s.craterFactor > 0.28 : rx > 0.55 && s.pathFactor < 0.05) && s.height > params.waterLevel + 0.25) {
           const emberGeo = new THREE.CircleGeometry(0.95 + rx * 0.85, 8);
           emberGeo.rotateX(-Math.PI / 2);
           const emberMesh = new THREE.Mesh(emberGeo, this.emberMat);
           emberMesh.position.set(wx, s.height + 0.14, wz);
           group.add(emberMesh);
 
-          const light = new THREE.PointLight(new THREE.Color('#ff5e1f'), 2.2, 24, 1.6);
-          light.position.set(wx, s.height + 1.1, wz);
-          group.add(light);
-          this.embers.push({ light, baseIntensity: 2.2, phase: rx * Math.PI * 2 });
+          this.embers.push({ x: wx, y: s.height + 1.1, z: wz, phase: rx * Math.PI * 2, distSq: 0 });
           count++;
         }
       }
@@ -338,6 +350,8 @@ export class SetDressingSystem {
     ]);
     birdGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
 
+    const midX = (layout.spawnPos.x + layout.obeliskPos.x) * 0.45;
+    const midZ = (layout.spawnPos.z + layout.obeliskPos.z) * 0.45;
     const flocks = [
       {
         center: new THREE.Vector3(layout.obeliskPos.x, obsY + 135, layout.obeliskPos.z),
@@ -345,11 +359,7 @@ export class SetDressingSystem {
         count: 14,
       },
       {
-        center: new THREE.Vector3(
-          (layout.spawnPos.x + layout.obeliskPos.x) * 0.45,
-          34,
-          (layout.spawnPos.z + layout.obeliskPos.z) * 0.45
-        ),
+        center: new THREE.Vector3(midX, sampler.sample(midX, midZ, params).height + 31, midZ),
         radius: 22,
         count: 8,
       },
@@ -373,11 +383,20 @@ export class SetDressingSystem {
     }
   }
 
-  public update(dt: number, elapsed: number): void {
-    // Flicker smoldering ember fires gently
-    for (const e of this.embers) {
-      e.light.intensity =
-        e.baseIntensity * (0.78 + Math.sin(elapsed * 7.5 + e.phase) * 0.16 + Math.sin(elapsed * 13.2 + e.phase * 2) * 0.08);
+  public update(dt: number, elapsed: number, camPos: THREE.Vector3): void {
+    // Flicker the smoldering ember fires nearest the player gently
+    for (const e of this.embers) e.distSq = (e.x - camPos.x) ** 2 + (e.z - camPos.z) ** 2;
+    this.embers.sort(nearestFirst);
+    for (let i = 0; i < this.emberLights.length; i++) {
+      const light = this.emberLights[i];
+      const e = this.embers[i];
+      if (!e) {
+        light.intensity = 0;
+        continue;
+      }
+      light.position.set(e.x, e.y, e.z);
+      light.intensity =
+        EMBER_INTENSITY * (0.78 + Math.sin(elapsed * 7.5 + e.phase) * 0.16 + Math.sin(elapsed * 13.2 + e.phase * 2) * 0.08);
     }
 
     // Circle crows steadily around the Obelisk & valley

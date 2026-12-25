@@ -1,9 +1,8 @@
 import * as THREE from 'three';
-import { ATMOSPHERE_PRESETS } from './atmosphere';
 import { MistQualityId } from './atmosphereConfig';
 import { WorldSampler } from './biomes';
 import { hash2D } from './noise';
-import { AtmospherePresetId, GAS_START_RADIUS, WorldParams } from './types';
+import { GAS_START_RADIUS, WorldParams } from './types';
 
 const DEPTH_HELPERS_GLSL = /* glsl */ `
 uniform sampler2D uDepthTex;
@@ -195,11 +194,7 @@ export class ValleyMistSystem {
   private fogColor = new THREE.Color('#1c0808');
   private beaconColor = new THREE.Color('#ff6a30');
 
-  constructor(_scene: THREE.Scene, presetId: AtmospherePresetId, waterLevel: number) {
-    const preset = ATMOSPHERE_PRESETS[presetId];
-    this.fogColor.copy(preset.fogColor);
-    this.beaconColor.copy(preset.sunColor);
-
+  constructor(_scene: THREE.Scene, waterLevel: number) {
     const baseMistCol = this.fogColor.clone().lerp(new THREE.Color('#c8c4be'), 0.2);
 
     // Keep ONLY the single lowest horizontal valley mist plane
@@ -314,7 +309,10 @@ export class ValleyMistSystem {
 
     const baseMistCol = this.fogColor.clone().lerp(new THREE.Color('#c8c4be'), 0.2);
 
+    const { mist, mistHeight } = sampler.place;
     for (const c of candidates) {
+      c.op *= mist;
+      c.h *= mistHeight;
       const mat = new THREE.ShaderMaterial({
         vertexShader: BANK_VERT,
         fragmentShader: BANK_FRAG,
@@ -388,11 +386,6 @@ export class ValleyMistSystem {
       b.mat.uniforms.uCameraNear.value = camera.near;
       b.mat.uniforms.uCameraFar.value = camera.far;
     }
-  }
-
-  public applyPreset(presetId: AtmospherePresetId): void {
-    const preset = ATMOSPHERE_PRESETS[presetId];
-    this.setConfig(preset.fogColor.getStyle(), preset.sunColor.getStyle(), this.opacityScale, this.scatterScale);
   }
 
   public setConfig(

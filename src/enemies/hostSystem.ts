@@ -5,7 +5,7 @@ import { GameplayConfig } from '../game/gameConfig';
 import { WorldSampler } from '../world/biomes';
 import { CollisionWorld } from '../world/collision';
 import { WorldParams } from '../world/types';
-import { HOST_HEIGHT, HostMesh } from './hostModel';
+import { HOST_HEIGHT, HostMesh, LYING_LENGTH } from './hostModel';
 import { ShotTargets } from './shotTargets';
 
 /** Technical limits, not balance: the most Hosts that can walk, and the most cloth left lying around. */
@@ -21,6 +21,11 @@ const STAGGER_SEC = 0.28;
 /** Knocked over: how fast they drop, how flat they lie, how fast the shock spreads (m/s), how soon the slide stops. */
 const KNOCK_FALL_SEC = 0.28;
 const KNOCK_FALL = 0.88;
+/** From this far over it counts as lying down: it no longer turns, and bullets hit it along its length. */
+const LYING = 0.4;
+const LYING_TOP = 0.5;
+/** How dark the cloth of the dead gets. */
+const DEAD_SHADE = 0.5;
 const SHOCK_SPEED = 32;
 const SLIDE_DRAG = 4;
 /** Share of its speed that a thrown Host passes on to the one it hits. */
@@ -36,6 +41,10 @@ const SPAWN_TRIES = 10;
 const FRONT_SPREAD = 0.3;
 /** Cosine of half the view, a little wider than the screen. */
 const VIEW_COS = 0.5;
+/** Hosts that one Tough stands for in a pack. */
+const TOUGH_WORTH = 4;
+/** Well inside the view, for `nearestAhead`. */
+const AHEAD_COS = 0.85;
 const SIGHT_STEPS = 8;
 const SIDESTEP_SEC = 0.7;
 /** Checked this often for progress. Stuck far from the player: it drifts through props until it is free. */
@@ -74,8 +83,13 @@ interface Host {
   size: number;
   hp: number;
   alive: boolean;
-  /** Collapse: 1 is a heap of cloth, 0 is standing. New Hosts start at 1. */
+  /** How far from standing: 1 is on the ground, 0 is up. New Hosts start at 1, as a heap of cloth. */
   fall: number;
+  /** The part of `fall` that is a body knocked over, not cloth, which way it lies, and the ground's slope that way. */
+  lie: number;
+  lieX: number;
+  lieZ: number;
+  lieSlope: number;
   stagger: number;
   /** Knocked over: seconds until the shock arrives, seconds left on the ground, and the slide in m/s. */
   shockIn: number;
@@ -139,11 +153,15 @@ export class HostSystem implements ShotTargets {
   /** Share of the groups made of each variant. */
   public quickShare = 0;
   public toughShare = 0;
+  /** Whether the run is far enough along for big packs. */
+  public bigPacks = false;
   /** Where each player looks, flat and unit length, so nobody appears in plain sight. */
   public readonly facings: Array<{ readonly x: number; readonly z: number }> = [];
   public onKilled?: (x: number, y: number, z: number, type: HostTypeId) => void;
   /** Contact with a player, at most once per `contactInterval`. */
   public onContact?: (player: number, damage: number) => void;
+  /** During `onContact`: the way to each Host touching that player, flat and unit length. x and z take turns. */
+  public readonly contactFrom: number[] = [];
   /** Someone died of what `player`'s powers left behind, rather than of a shot or a blow of theirs. */
   public onPowerKill?: (player: number, power: 'haveFaith' | 'followMe') => void;
   /** Somebody on fire gives off a flame. */
@@ -159,6 +177,9 @@ export class HostSystem implements ShotTargets {
   private moanTimer = 0;
   private spawnBudget = 0;
   private nextGroup = 0;
+  private nextBig = false;
+  /** Seconds until the next big pack may come. */
+  private bigTimer = 0;
   private nextType = 0;
   /** The directions groups come from right now, as angles around the player. */
   private readonly fronts: number[] = [];
@@ -189,6 +210,25 @@ export class HostSystem implements ShotTargets {
     this.rollGroup();
   }
 
+  /** Meters from the closest Host still in the horde to its nearest player, or Infinity. */
+  public get nearest(): number {
+    // The list is sorted nearest first
+    for (const h of this.hosts) if (h.alive && h.faith < 0) return Math.sqrt(h.distSq);
+    return Infinity;
+  }
+
+  /** The same for the closest one in front of someone at `p` looking along `facing`. */
+  public nearestAhead(p: THREE.Vector3, facing: { readonly x: number; readonly z: number }): number {
+    for (const h of this.hosts) {
+      if (!h.alive || h.faith >= 0) continue;
+      const dx = h.x - p.x;
+      const dz = h.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (dx * facing.x + dz * facing.z > d * AHEAD_COS) return d;
+    }
+    return Infinity;
+  }
+
   public clear(): void {
     for (const h of this.hosts) this.spare.push(h);
     this.hosts.length = 0;
@@ -198,6 +238,8 @@ export class HostSystem implements ShotTargets {
     this.spawnBudget = 0;
     this.returnSpot.uses = 0;
     this.frontTimer = 0;
+    this.bigPacks = false;
+    this.bigTimer = 0;
     this.rollGroup();
     this.contactTimers.length = 0;
     this.lastX.length = 0;
@@ -217,21 +259,40 @@ export class HostSystem implements ShotTargets {
     const quick = this.quickShare;
     const tough = this.toughShare;
     this.nextType = hostTypeIndex(r < quick ? 'quick' : r < quick + tough ? 'tough' : 'host');
-    const lo = Math.min(c.hostClusterMin, c.hostClusterMax);
-    const hi = Math.max(c.hostClusterMin, c.hostClusterMax);
-    const size = lo + Math.random() * (hi - lo);
-    // A Tough is worth several Hosts, so they come in ones and twos
-    this.nextGroup = Math.max(1, Math.round(HOST_TYPES[this.nextType].id === 'tough' ? size / 4 : size));
+    this.nextBig = this.bigPacks && this.bigTimer <= 0;
+    if (this.nextBig) this.bigTimer = c.packBigEvery * (0.75 + Math.random() * 0.5);
+    this.nextGroup = this.nextBig ? this.between(c.packBigMin, c.packBigMax) : this.rollSize();
+    if (HOST_TYPES[this.nextType].id !== 'tough') return;
+    // A Tough is worth several Hosts. Rounded by chance, or small packs would bring more of them than their share
+    const toughs = Math.floor(this.nextGroup / TOUGH_WORTH + Math.random());
+    if (toughs > 0) this.nextGroup = toughs;
+    else this.nextType = hostTypeIndex('host');
+  }
+
+  /** Small or medium. */
+  private rollSize(): number {
+    const c = this.cfg;
+    return Math.random() < c.packMediumShare ? this.between(c.packMediumMin, c.packMediumMax) : this.between(c.packSmallMin, c.packSmallMax);
+  }
+
+  /** A whole number from `a` to `b`, both included. */
+  private between(a: number, b: number): number {
+    const lo = Math.max(1, Math.round(Math.min(a, b)));
+    return lo + Math.floor(Math.random() * (Math.round(Math.max(a, b)) - lo + 1));
   }
 
   /** Steady stream of groups at `rate` Hosts per second while fewer than `cap` are up. */
   public stream(dt: number, rate: number, cap: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
     this.frontTimer -= dt;
-    if (rate <= 0 || this.alive >= Math.min(cap, MAX_HOSTS)) return;
+    this.bigTimer -= dt;
+    const room = Math.min(cap, MAX_HOSTS) - this.alive;
+    if (rate <= 0 || room <= 0) return;
     this.spawnBudget += dt * rate;
     if (this.spawnBudget < this.nextGroup) return;
-    this.spawnBudget -= this.nextGroup;
-    this.spawnGroup(this.nextType, this.nextGroup, players, sampler, params);
+    // A big pack on a full field would go far past the limit
+    const n = Math.min(this.nextGroup, Math.max(room, this.cfg.packMediumMax));
+    this.spawnBudget -= n;
+    this.spawnGroup(this.nextType, n, players, sampler, params, this.nextBig);
     this.rollGroup();
   }
 
@@ -240,7 +301,7 @@ export class HostSystem implements ShotTargets {
     while (count > 0) {
       this.rollGroup();
       const n = Math.min(count, this.nextGroup);
-      this.spawnGroup(this.nextType, n, players, sampler, params);
+      this.spawnGroup(this.nextType, n, players, sampler, params, this.nextBig);
       count -= n;
     }
   }
@@ -257,10 +318,10 @@ export class HostSystem implements ShotTargets {
     }
   }
 
-  private spawnGroup(type: number, count: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
+  private spawnGroup(type: number, count: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams, big: boolean): void {
     if (this.frontTimer <= 0) this.rollFronts();
     const player = Math.floor(Math.random() * players.length);
-    const front = this.fronts[Math.floor(Math.random() * this.fronts.length)];
+    const front = big ? this.frontAhead(player) : this.fronts[Math.floor(Math.random() * this.fronts.length)];
     const spot = this.pickSpot(players[player], player, front, FRONT_SPREAD, sampler, params);
     const spread = HOST_TYPES[type].radius * this.cfg.hostSpacing * 1.6 * Math.sqrt(count);
     const { x, z } = spot;
@@ -269,6 +330,21 @@ export class HostSystem implements ShotTargets {
       const d = Math.sqrt(Math.random()) * spread;
       this.add(type, x + Math.cos(a) * d, z + Math.sin(a) * d, sampler, params);
     }
+  }
+
+  /** The direction closest to where the player looks. */
+  private frontAhead(player: number): number {
+    const f = this.facings[player];
+    let best = this.fronts[0];
+    if (!f) return best;
+    let bestDot = -Infinity;
+    for (const a of this.fronts) {
+      const dot = Math.cos(a) * f.x + Math.sin(a) * f.z;
+      if (dot <= bestDot) continue;
+      bestDot = dot;
+      best = a;
+    }
+    return best;
   }
 
   /** New directions for the groups: spread over the circle, except for one open side. */
@@ -331,6 +407,10 @@ export class HostSystem implements ShotTargets {
     h.hp = this.cfg[HOST_TYPES[type].health] * this.healthMult;
     h.alive = true;
     h.fall = 1;
+    h.lie = 0;
+    h.lieX = 0;
+    h.lieZ = 1;
+    h.lieSlope = 0;
     h.stagger = 0;
     h.shockIn = 0;
     h.down = 0;
@@ -374,23 +454,29 @@ export class HostSystem implements ShotTargets {
     for (const h of this.hosts) {
       if (!h.alive || h.shot === shot) continue;
       const def = HOST_TYPES[h.type];
-      const rx = origin.x - h.x;
-      const rz = origin.z - h.z;
-      const b = rx * dir.x + rz * dir.z;
       const r = def.radius * 1.1 + width;
-      const disc = b * b - flat * (rx * rx + rz * rz - r * r);
-      if (disc < 0) continue;
-      const root = Math.sqrt(disc);
-      const out = (-b + root) / flat;
-      if (out < 0) continue;
-      const t = Math.max(0, (-b - root) / flat);
-      if (t >= best) continue;
-      const y0 = origin.y + dir.y * t - h.y;
-      const y1 = origin.y + dir.y * out - h.y;
-      const top = HOST_HEIGHT * def.height * h.size * (1 - h.fall * 0.85);
-      if (Math.max(y0, y1) < 0 || Math.min(y0, y1) > top) continue;
-      best = t;
-      this.traced = h;
+      // Lying down it is as long as it was tall: one shape at the middle, one at each end, up to its raised head
+      const lying = h.lie > LYING;
+      const top = HOST_HEIGHT * def.height * h.size * (lying ? LYING_TOP : 1 - h.fall * 0.85);
+      const reach = lying ? Math.max(0, (HOST_HEIGHT * LYING_LENGTH * def.height * h.size) / 2 - def.radius) : 0;
+      for (let end = lying ? -1 : 0; end <= (lying ? 1 : 0); end++) {
+        const rx = origin.x - h.x - h.lieX * reach * end;
+        const rz = origin.z - h.z - h.lieZ * reach * end;
+        const b = rx * dir.x + rz * dir.z;
+        const disc = b * b - flat * (rx * rx + rz * rz - r * r);
+        if (disc < 0) continue;
+        const root = Math.sqrt(disc);
+        const out = (-b + root) / flat;
+        if (out < 0) continue;
+        const t = Math.max(0, (-b - root) / flat);
+        if (t >= best) continue;
+        const base = h.y + h.lieSlope * reach * end;
+        const y0 = origin.y + dir.y * t - base;
+        const y1 = origin.y + dir.y * out - base;
+        if (Math.max(y0, y1) < 0 || Math.min(y0, y1) > top) continue;
+        best = t;
+        this.traced = h;
+      }
     }
     return this.traced ? best : Infinity;
   }
@@ -647,6 +733,8 @@ export class HostSystem implements ShotTargets {
 
   private kill(h: Host): void {
     h.alive = false;
+    // From here on `fall` is only the cloth. A body on the ground goes flat where it lies
+    h.fall = Math.max(0, h.fall - h.lie);
     h.clothTime = 0;
     this.alive--;
     this.cloth++;
@@ -729,13 +817,15 @@ export class HostSystem implements ShotTargets {
       const s = this.pickSpot(p, player, moving ? Math.atan2(this.headZ[player], this.headX[player]) : 0, moving ? 1.1 : Math.PI, sampler, params);
       r.x = s.x;
       r.z = s.z;
-      r.uses = this.cfg.hostClusterMax;
+      r.uses = this.rollSize();
       r.age = 0;
     }
     r.uses--;
     h.x = r.x + (Math.random() - 0.5) * 7;
     h.z = r.z + (Math.random() - 0.5) * 7;
     h.fall = 1;
+    h.lie = 0;
+    h.lieSlope = 0;
     h.shockIn = 0;
     h.down = 0;
     h.wall = -1;
@@ -770,10 +860,20 @@ export class HostSystem implements ShotTargets {
       if (down) {
         h.down -= dt;
         if (h.fall < KNOCK_FALL) h.fall = Math.min(KNOCK_FALL, h.fall + dt / KNOCK_FALL_SEC);
+        // Over the way it was thrown. One already on the ground stays as it lies
+        const push = Math.hypot(h.slideX, h.slideZ);
+        if (h.lie === 0) {
+          h.lieX = push > 0 ? h.slideX / push : -Math.sin(h.yaw);
+          h.lieZ = push > 0 ? h.slideZ / push : -Math.cos(h.yaw);
+        }
+        h.lie = Math.min(KNOCK_FALL, h.lie + dt / KNOCK_FALL_SEC);
         h.markTime = 0;
         h.markX = h.x;
         h.markZ = h.z;
-      } else if (h.fall > 0) h.fall = Math.max(0, h.fall - dt / RISE_SEC);
+      } else if (h.fall > 0) {
+        h.fall = Math.max(0, h.fall - dt / RISE_SEC);
+        h.lie = Math.min(h.fall, Math.max(0, h.lie - dt / RISE_SEC));
+      }
       // Thrown or shoved
       if (h.shockIn <= 0 && (h.slideX !== 0 || h.slideZ !== 0)) {
         h.x += h.slideX * dt;
@@ -949,8 +1049,13 @@ export class HostSystem implements ShotTargets {
 
       const ground = Math.max(sampler.groundHeight(h.x, h.z, params), params.waterLevel);
       h.y += (ground - h.y) * (Math.abs(ground - h.y) > 3 ? 1 : settle);
-      // Knocked over, it topples the way it was thrown
-      const want = down ? (h.slideX || h.slideZ ? Math.atan2(h.slideX, h.slideZ) : h.yaw) : Math.atan2(dirX, dirZ);
+      if (h.lie > 0) {
+        const slope = sampler.groundHeight(h.x + h.lieX, h.z + h.lieZ, params) - sampler.groundHeight(h.x - h.lieX, h.z - h.lieZ, params);
+        h.lieSlope += (Math.max(-1, Math.min(1, slope / 2)) - h.lieSlope) * settle;
+      }
+      // Turning on the ground would roll it like a log
+      if (down || h.lie > LYING) continue;
+      const want = Math.atan2(dirX, dirZ);
       h.yaw += Math.atan2(Math.sin(want - h.yaw), Math.cos(want - h.yaw)) * turn;
     }
     return close;
@@ -973,6 +1078,7 @@ export class HostSystem implements ShotTargets {
       const p = players[i];
       let count = 0;
       let strongest = 0;
+      this.contactFrom.length = 0;
       for (const h of this.hosts) {
         if (!h.alive || h.faith >= 0 || h.fall > 0.5 || h.down > 0) continue;
         const def = HOST_TYPES[h.type];
@@ -982,6 +1088,8 @@ export class HostSystem implements ShotTargets {
         if (dx * dx + dz * dz > reach * reach || Math.abs(p.y - 1.5 - h.y) > TOUCH_HEIGHT) continue;
         count++;
         strongest = Math.max(strongest, this.cfg[def.damage]);
+        const d = Math.hypot(dx, dz) || 1;
+        this.contactFrom.push(-dx / d, -dz / d);
       }
       if (count === 0) continue;
       this.contactTimers[i] = this.cfg.contactInterval;
@@ -1008,6 +1116,7 @@ export class HostSystem implements ShotTargets {
     const { hosts, model } = this;
     const m = model.mesh.instanceMatrix.array as Float32Array;
     const motion = model.motion.array as Float32Array;
+    const lie = model.lie.array as Float32Array;
     const color = model.mesh.instanceColor!.array as Float32Array;
     let n = 0;
     for (let i = 0; i < hosts.length; i++) {
@@ -1044,10 +1153,15 @@ export class HostSystem implements ShotTargets {
       m[o + 15] = 1;
       const a = n * 4;
       motion[a] = h.phase;
-      motion[a + 1] = h.fall;
+      motion[a + 1] = h.alive ? Math.max(0, h.fall - h.lie) : h.fall;
       motion[a + 2] = h.stagger;
       motion[a + 3] = h.faith >= 0 ? FAITH_LEAN : 1;
-      const shade = 0.82 + (h.phase % 1) * 0.36;
+      const l = n * 3;
+      const over = h.lie / KNOCK_FALL;
+      lie[l] = (cos * h.lieX - sin * h.lieZ) * over;
+      lie[l + 1] = (sin * h.lieX + cos * h.lieZ) * over;
+      lie[l + 2] = (h.lieSlope * sw) / sh;
+      const shade = (0.82 + (h.phase % 1) * 0.36) * (h.alive ? 1 : 1 - (1 - DEAD_SHADE) * h.fall);
       const tint = h.fire > 0 && h.alive ? FIRE_TINT : h.faith >= 0 ? FAITH_TINT : def.tint;
       this.tint.setRGB(tint[0] * shade, tint[1] * shade, tint[2] * shade).toArray(color, n * 3);
       n++;

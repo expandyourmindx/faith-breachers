@@ -3,10 +3,17 @@ export const GAS_START_RADIUS = 425;
 
 export type BiomeId = 'tundra' | 'burned' | 'spikes' | 'trenches';
 
-export type AtmospherePresetId = 'overcast' | 'crimson' | 'beacon';
+/** The kinds of map, defined in `places.ts`. */
+export type PlaceId = 'battlefield' | 'valley' | 'forest';
+
+/** The moods. See `MOOD_NAMES`. */
+export type AtmospherePresetId = 'crimson' | 'lastLight' | 'paleAsh';
 
 export interface WorldParams {
   seed: string;
+  place: PlaceId;
+  /** Dev Mode: play this seed and place every run instead of a new random map. */
+  holdMap: boolean;
   atmosphere: AtmospherePresetId;
   fogDensity: number;
   waterLevel: number;

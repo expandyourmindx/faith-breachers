@@ -1,75 +1,6 @@
 import * as THREE from 'three';
 import { AtmosphereConfig } from './atmosphereConfig';
 import { SHARED_FOG_GLSL, SHARED_FOG_UNIFORMS } from './sharedFog';
-import { AtmospherePresetId } from './types';
-
-export interface AtmospherePreset {
-  name: string;
-  skyTop: THREE.Color;
-  skyHorizon: THREE.Color;
-  fogColor: THREE.Color;
-  sunColor: THREE.Color;
-  ambientColor: THREE.Color;
-  ambientIntensity: number;
-  sunLightColor: THREE.Color;
-  sunLightIntensity: number;
-  hemiSky: THREE.Color;
-  hemiGround: THREE.Color;
-  waterColor: THREE.Color;
-  particleColor: THREE.Color;
-  defaultFogDensity: number;
-}
-
-export const ATMOSPHERE_PRESETS: Record<AtmospherePresetId, AtmospherePreset> = {
-  overcast: {
-    name: 'Overcast Bleak',
-    skyTop: new THREE.Color('#090b0f'),
-    skyHorizon: new THREE.Color('#2a2f36'),
-    fogColor: new THREE.Color('#1a1e24'),
-    sunColor: new THREE.Color('#cfd6dc'),
-    ambientColor: new THREE.Color('#1c2029'),
-    ambientIntensity: 0.14,
-    sunLightColor: new THREE.Color('#dce4ec'),
-    sunLightIntensity: 0.0,
-    hemiSky: new THREE.Color('#3a424d'),
-    hemiGround: new THREE.Color('#0a0b0e'),
-    waterColor: new THREE.Color('#0b0f14'),
-    particleColor: new THREE.Color('#ffb884'),
-    defaultFogDensity: 0.0086,
-  },
-  crimson: {
-    name: 'Crimson Miasma',
-    skyTop: new THREE.Color('#080203'),
-    skyHorizon: new THREE.Color('#330908'),
-    fogColor: new THREE.Color('#1c0808'),
-    sunColor: new THREE.Color('#ff6440'),
-    ambientColor: new THREE.Color('#1c1a26'),
-    ambientIntensity: 0.12,
-    sunLightColor: new THREE.Color('#ff9a76'),
-    sunLightIntensity: 0.0,
-    hemiSky: new THREE.Color('#3d1a1c'),
-    hemiGround: new THREE.Color('#0a090d'),
-    waterColor: new THREE.Color('#120404'),
-    particleColor: new THREE.Color('#ff6e38'),
-    defaultFogDensity: 0.0088,
-  },
-  beacon: {
-    name: 'Beacon Dusk',
-    skyTop: new THREE.Color('#05060a'),
-    skyHorizon: new THREE.Color('#2c140a'),
-    fogColor: new THREE.Color('#170b07'),
-    sunColor: new THREE.Color('#ffba59'),
-    ambientColor: new THREE.Color('#181a24'),
-    ambientIntensity: 0.11,
-    sunLightColor: new THREE.Color('#ffbc70'),
-    sunLightIntensity: 0.0,
-    hemiSky: new THREE.Color('#382319'),
-    hemiGround: new THREE.Color('#08080c'),
-    waterColor: new THREE.Color('#0e0a08'),
-    particleColor: new THREE.Color('#ffaa55'),
-    defaultFogDensity: 0.0084,
-  },
-};
 
 const SKY_VERTEX = /* glsl */ `
   varying vec3 vWorldDir;
@@ -342,6 +273,7 @@ const MOUNTAIN_FRAGMENT = /* glsl */ `
   uniform vec3 uBeaconDir;
   uniform float uFogDensity;
   uniform float uRimStrength;
+  uniform float uHaze;
   varying float vHeight;
   varying float vRidgeLayer;
   varying vec3 vWorldDir;
@@ -358,7 +290,7 @@ const MOUNTAIN_FRAGMENT = /* glsl */ `
     // Base blends seamlessly into the horizon fog
     float heightFade = smoothstep(-5.0, 58.0, vHeight);
     float haze = clamp(uFogDensity * 28.0, 0.18, 0.68);
-    vec3 col = mix(uFogColor, peakDark, heightFade * (1.0 - haze * 0.52));
+    vec3 col = mix(uFogColor, peakDark, heightFade * (1.0 - haze * 0.52) * (1.0 - uHaze));
 
     // Backlit atmospheric rim scattering along ridge crests facing ONLY the obelisk
     float beacAlign = pow(max(dot(dirXZ, beacXZ), 0.0), 5.0);
@@ -438,8 +370,15 @@ export class AtmosphereSystem {
   private beaconTargetPos = new THREE.Vector3(0, 155, -200);
   private beaconElevation = 68;
 
-  constructor(scene: THREE.Scene, presetId: AtmospherePresetId) {
-    const preset = ATMOSPHERE_PRESETS[presetId];
+  /** `cfg` only sets the stage: `applyConfig` takes over before the first frame. */
+  constructor(scene: THREE.Scene, cfg: AtmosphereConfig) {
+    const preset = {
+      skyTop: new THREE.Color(cfg.skyTop),
+      skyHorizon: new THREE.Color(cfg.skyHorizon),
+      fogColor: new THREE.Color(cfg.fogColor),
+      sunColor: new THREE.Color(cfg.sunLightColor),
+      waterColor: new THREE.Color(cfg.waterColor),
+    };
 
     // Sky dome
     this.skyMaterial = new THREE.ShaderMaterial({
@@ -476,8 +415,9 @@ export class AtmosphereSystem {
         uSunDir: { value: new THREE.Vector3(0.55, 0.26, -0.78).normalize() },
         uBeaconColor: { value: new THREE.Color('#ff6a30') },
         uBeaconDir: { value: new THREE.Vector3(0.0, 0.9, -0.4).normalize() },
-        uFogDensity: { value: preset.defaultFogDensity },
+        uFogDensity: { value: cfg.fogDensity },
         uRimStrength: { value: 0.58 },
+        uHaze: { value: 0 },
       },
     });
     this.mountainMesh = new THREE.Mesh(createMountainGeometry(), this.mountainMaterial);
@@ -485,19 +425,19 @@ export class AtmosphereSystem {
     scene.add(this.mountainMesh);
 
     // Exponential fog
-    this.fog = new THREE.FogExp2(preset.fogColor.getHex(), preset.defaultFogDensity);
+    this.fog = new THREE.FogExp2(preset.fogColor.getHex(), cfg.fogDensity);
     scene.fog = this.fog;
     scene.background = preset.fogColor.clone();
 
     // Lighting
-    this.ambientLight = new THREE.AmbientLight(preset.ambientColor, preset.ambientIntensity);
+    this.ambientLight = new THREE.AmbientLight(cfg.ambientColor, cfg.ambientIntensity);
     scene.add(this.ambientLight);
 
-    this.hemiLight = new THREE.HemisphereLight(preset.hemiSky, preset.hemiGround, 0.16);
+    this.hemiLight = new THREE.HemisphereLight(cfg.hemiSky, cfg.hemiGround, cfg.hemiIntensity);
     scene.add(this.hemiLight);
 
     // Sun disabled — the obelisk beam is the sole light source
-    this.sunLight = new THREE.DirectionalLight(preset.sunLightColor, 0.0);
+    this.sunLight = new THREE.DirectionalLight(cfg.sunLightColor, 0.0);
     this.sunLight.position.set(110, 65, -150);
     this.sunLight.castShadow = false;
     scene.add(this.sunLight);
@@ -534,7 +474,7 @@ export class AtmosphereSystem {
         uBeaconColor: { value: new THREE.Color('#ff6a30') },
         uBeaconDir: { value: new THREE.Vector3(0.0, 0.9, -0.4).normalize() },
         uFogColor: { value: preset.fogColor.clone() },
-        uFogDensity: { value: preset.defaultFogDensity },
+        uFogDensity: { value: cfg.fogDensity },
         uBeamReflStrength: { value: 1.0 },
         uSharedBeaconDir: SHARED_FOG_UNIFORMS.uSharedBeaconDir,
         uSharedBeaconColor: SHARED_FOG_UNIFORMS.uSharedBeaconColor,
@@ -564,47 +504,12 @@ export class AtmosphereSystem {
       uniforms: {
         uTime: { value: 0 },
         uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
-        uColor: { value: preset.particleColor.clone() },
+        uColor: { value: new THREE.Color(cfg.beaconColor) },
       },
     });
     this.particles = new THREE.Points(pGeo, this.particleMaterial);
     this.particles.frustumCulled = false;
     scene.add(this.particles);
-  }
-
-  public applyPreset(presetId: AtmospherePresetId, fogDensity: number, scene: THREE.Scene): void {
-    const preset = ATMOSPHERE_PRESETS[presetId];
-    this.skyMaterial.uniforms.uTopColor.value.copy(preset.skyTop);
-    this.skyMaterial.uniforms.uHorizonColor.value.copy(preset.skyHorizon);
-    this.skyMaterial.uniforms.uSunColor.value.copy(preset.sunColor);
-    this.skyMaterial.uniforms.uEclipse.value = 0.0;
-    this.skyMaterial.uniforms.uSunEnabled.value = 0.0;
-
-    this.mountainMaterial.uniforms.uFogColor.value.copy(preset.fogColor);
-    this.mountainMaterial.uniforms.uTopColor.value.copy(preset.skyTop);
-    this.mountainMaterial.uniforms.uSunColor.value.copy(preset.sunColor);
-    this.mountainMaterial.uniforms.uFogDensity.value = fogDensity;
-
-    this.fog.color.copy(preset.fogColor);
-    this.fog.density = fogDensity;
-    if (scene.background instanceof THREE.Color) {
-      scene.background.copy(preset.fogColor);
-    }
-
-    this.ambientLight.color.copy(preset.ambientColor);
-    this.ambientLight.intensity = preset.ambientIntensity;
-    this.hemiLight.color.copy(preset.hemiSky);
-    this.hemiLight.groundColor.copy(preset.hemiGround);
-    this.sunLight.color.copy(preset.sunLightColor);
-    this.sunLight.intensity = preset.sunLightIntensity;
-
-    this.waterMaterial.uniforms.uWaterColor.value.copy(preset.waterColor);
-    this.waterMaterial.uniforms.uHorizonColor.value.copy(preset.skyHorizon);
-    this.waterMaterial.uniforms.uTopColor.value.copy(preset.skyTop);
-    this.waterMaterial.uniforms.uSunColor.value.copy(preset.sunColor);
-    this.waterMaterial.uniforms.uFogColor.value.copy(preset.fogColor);
-    this.waterMaterial.uniforms.uFogDensity.value = fogDensity;
-    this.particleMaterial.uniforms.uColor.value.copy(preset.particleColor);
   }
 
   public applyConfig(cfg: AtmosphereConfig, scene: THREE.Scene): void {
@@ -619,6 +524,7 @@ export class AtmosphereSystem {
     this.mountainMaterial.uniforms.uBeaconColor.value.set(cfg.beaconColor);
     this.mountainMaterial.uniforms.uFogDensity.value = cfg.fogDensity;
     this.mountainMaterial.uniforms.uRimStrength.value = cfg.mountainRimStrength;
+    this.mountainMaterial.uniforms.uHaze.value = cfg.mountainHaze;
 
     this.fog.color.set(cfg.fogColor);
     this.fog.density = cfg.fogDensity;

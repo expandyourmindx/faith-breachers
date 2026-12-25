@@ -19,6 +19,7 @@ Single source of truth for every coding agent on this repo (Antigravity/Gemini a
 | `npm run dev` | Vite dev server, including the `/__*-save` routes that write tuning JSON into `src/` |
 | `npm run build` | Type-check and bundle |
 | `npm run sim` | Headless balance check. Run it after changing weapon, upgrade, XP, enemy, crate or relic clock numbers. `-- builds`, `relic`, `stay` or `layers` prints one table |
+| `npm run maps` | Headless map check. Run it after changing a place, terrain, walls, POI placement or movement. `-- valley 40 out.png` checks 40 maps of one place and draws one from above |
 
 Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes from `three/examples/jsm/libs/lil-gui.module.min.js`, not a separate dependency.
 
@@ -33,6 +34,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/game/gameConfig.ts` | `GameplayConfig` defaults, slider definitions, `xpToNext`, `scaleByTime` |
 | `src/game/weapons.ts` | Weapon list, rarities, crate rolls |
 | `src/game/loadout.ts` | `Loadout`: held gun, ammo, reload, upgrade stacks, `computeWeaponStats` |
+| `src/game/draftQueue.ts` | `DraftQueue`: levels whose cards are still to be picked, and when the game may stop for them |
 | `src/game/upgrades.ts` | Stat upgrade list and draft rolls |
 | `src/game/powers.ts` | Power list, the levels that offer one, power rolls |
 | `src/game/relics.ts` | Relic list with rarities, drop rolls, and `RelicStash`: one player's shelf and the relic they carry |
@@ -44,9 +46,11 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/game/gasZone.ts` | `GasZone`: closing circle and gas damage (no rendering) |
 | `src/game/savedGameplay.json` | Saved tuning overrides, written by the Dev Mode panel |
 | `src/game/runLog.ts` | `RunLog`: a record of each run for balancing, and its export |
+| `src/game/hints.ts` | `Hints`: which key hint to show, and which moves the player knows |
 | `src/game/settings.ts` | `SettingsStore`: player settings, presets, persistence |
 | `src/ui/menu.ts` | Main menu, settings, pause and end screens |
 | `src/ui/playerHud.ts` | HP, level/XP, ammo, objective, progress bar, gas status |
+| `src/ui/hitMarks.ts` | `HitMarks`: arcs around the crosshair pointing at whatever hit the player |
 | `src/ui/upgradeDraft.ts` | Level-up screen |
 | `src/ui/weaponCard.ts` | Pickup card beside a crate's gun |
 | `src/ui/timelineEditor.ts` | Timeline table, time skip and live run stats, beside the dev panel |
@@ -65,6 +69,13 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/world/poiCrate.ts` | Crate, ring and beacon visuals |
 | `src/world/exitBreach.ts` | Exit placement search, portal, cyan beacon |
 | `src/world/objectiveShaders.ts` | Shared ring and light-column shaders |
+| `src/world/places.ts` | The places a run can happen in: terrain, POIs, fog and trees of each, and the roll for the next run |
+| `src/world/valley.ts` | `ValleyLand`: the landform of the Valley |
+| `src/world/forest.ts`, `trunkMesh.ts` | `ForestLand`: the landform of the Burned Forest and where its trees stand; the trunks' meshes and colliders |
+| `src/world/atmosphereConfig.ts`, `sceneLook.ts` | The moods and the roll for the next run; the part of a mood that must not touch the HQ |
+| `src/world/prowMesh.ts` | Meshes of the huge leaning slabs |
+| `src/world/mapCheck.ts` | `checkMap`: throws out bad maps, in the game and in `npm run maps` |
+| `scripts/checkMaps.ts`, `headless.ts` | `npm run maps`: a sprinting bot and the real horde on many maps |
 | `src/world/chunkManager.ts`, `biomes.ts`, `obeliskPath.ts` | Terrain chunks, sampling, layout and the Obelisk |
 | `src/world/rockWalls.ts` | Rock walls: placement, distance, height, and ways around them |
 | `src/world/terrainConfig.ts` | Proportions of the ground, battlefields, walls and lanes |
@@ -149,6 +160,7 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **XP:** only from shards. A kill gives none; the enemy drops one where it died, worth its `*Xp` value. Shards never expire, and above `shardMergeAt` the farthest merge without losing value. Level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build, so do not add XP bonuses. Past it, XP is lost until the exit opens.
 - **The dare** (`run.feeding`, `run.relicTier`, `relicFeed*`): once the exit is open and the player is at the max level, XP makes the relic at least Rare, then Epic, then Legendary. The gas swallows the exit's circle over `gasSqueezeSec`, so there is no room to kite and no way to stay for good. It must only count while the player could leave: when all XP past the max level fed it, waiting was simply the right thing to do and Legendary was guaranteed.
 - **Draft:** most levels offer three stat upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap. A run fills about half the list, so builds differ.
+- **Stops for cards** are at least `draftGapSec` of play apart (`DraftQueue`), and everything earned meanwhile is picked in one stop: a new player was stopped three times in 17 seconds. That only holds back stops nobody asked for: `Tab` opens waiting cards at once, and the HUD names the key. It used to count down instead, and the user watched the clock rather than the fight. Nothing waits once the altar is lit: there the delay cost about 6 more deaths per 100 runs in the sim. Cards say Attack, Survival or Power in words, and only that label is colored, because colored names read as good or bad.
 - **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Taste My Boot's endless bounce is left in on purpose for now, for the user's friends to find; do not patch it until asked. Eight exist (code ids in brackets, which keep their old names): Fall in Line (`lastRites`), Back the Fuck Up! (`emptyHand`), Make Way for Royalty (`batteringRam`), Taste My Boot (`hammerfall`), You're Worth More as Ammo (`harvest`), You Die First (`youDieFirst`), Have a Little Faith (`haveFaith`), Follow Me (`followMe`).
   - **You Die First:** a wheel killed within `dieFirstWindow` of spawning explodes on the Hosts around it. A wheel's `age` starts over when it is recycled. The power lets `dieFirstWheels` wheels come before the timeline has any (`PlayerPowers.wheelLimit`), the first one at once. Every wheel that appears fires `enemy:wheel_spawn`, with or without the power. Evolved, the explosion sends the next wheel at once (`callNext`), breather or not, but never past the limit.
   - **Have a Little Faith:** shoved Hosts change sides (`HostSystem.recruit`, `Host.faith` holds the player's index). They are bait: Hosts within `faithLure` go after them, and `faithDamage` over `faithHitSec` keeps their kills well below a gun's. Bullets and powers hurt them like any Host, on purpose. What they kill, and their own deaths, reach the player through `onPowerKill`.
@@ -178,9 +190,12 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **Ascension** (`Ascension`, `localStorage` `fb-ascension-v1`): once the shelf is worth `ascendCost` + `ascendCostStep` per layer broken, `[E]` at the war table burns **every** relic and breaks one layer deeper. The user decided both rules: nothing on the shelf is kept, and dying still loses the relics carried. Many players will hoard and never carry one, so most boons must be worth taking for them.
   - One boon per ascension, for good: **Old Soldier** (a power at the start of every run), **Open Eyes** (four choices per draft), **Second Hand** (carry two relics; `relicStash.chosen` is a list).
   - Each layer (`run.depth`) runs the horde's clock `depthClockRate` faster and makes Common relics rarer (`depthRarity`).
-- **Next, agreed with the user:** each layer becomes its own map style, harder, with powers and relics not found above. Planned: the battlefield, the Outer Wall, the Throne with God at the end. For now every layer is the same map.
+- **Next, agreed with the user:** layers get harder, with powers and relics not found above, down to the Outer Wall and the Throne with God at the end. For now a layer does not change which places come up. How layers and places fit together is an open question, see "Open items".
 - **Packs:** walkers come from `hostFronts` directions at a time, and one side stays open as a way out. Nobody rises in view closer than `hostSpawnSeen`.
-- **Hosts:** walk straight at the nearest player and hurt by touch, every `contactInterval`, harder the more of them touch. Either starting gun kills a Host in one hit until the timeline raises health. Contact gives no i-frames. Any left behind return ahead of the player.
+  - Sizes are mixed: mostly `packSmall*`, some `packMedium*`, and from `packBigFrom` on a big one about every `packBigEvery` seconds. When every pack was 4 to 8 strong, a new player saw "spawn group of 8, spawn group of 8". Sizes never change how many come: that is the timeline's `rate`.
+  - A big pack is an event: it comes from the direction closest to where the player looks, never as a surprise from behind if another side is open.
+- **Hosts:** walk straight at the nearest player and hurt by touch, every `contactInterval`, harder the more of them touch. Either starting gun kills a Host in one hit until the timeline raises health. Contact gives no i-frames. Each side that is touched gets its own hit mark (`contactFrom`): one average direction would point at nobody when a pack stands on both sides. Any left behind return ahead of the player.
+- **Dead or only knocked down** must be clear at a glance: a new player could not tell, because both used to melt into the same heap of cloth. The dead leave flat, dark cloth (`Host.fall`, `DEAD_SHADE`). Those that will get up keep their body and color, lie at full length the way they were thrown, and keep trying to sit up (`Host.lie`). Bullets hit them along that whole length.
 - **Wheels:** rare (`wheelShare`, and the timeline's limit), fast and dead in two shots: a priority target. Do not change their count, speed, health or rams without asking. One shot dead knocks over the Hosts around it (`HostSystem.knockDown`, `wheelBlast*`), which cannot hurt or block anyone until they get up. Damage rises with the clock, health never does. Patrols are off by default (`exploreEnemyPatrols`).
 - **Pushes** alternate with the timeline's breathers, except in the holdout and inside a POI ring.
 - **Rams:** a wheel winds up (`windupTime`), locks its aim for the last `ramLock` seconds with a white flash, lunges in a straight line, then sits stunned. Only `ramSlots` may ram at once; the others circle at `standoff`. It aims along the player's path, curves included, so changing course after the flash is the only dodge. Those values are in the F1 enemy panel (`savedEnemy.json`).
@@ -242,11 +257,48 @@ Anything else added to the room goes through `adopt()`: portal clip, shadows and
 - Left silent on purpose: `player:shot`, `player:sprint_stop`, `shot:*`, `world:*`.
 - Sounds only load from the dev server. A production build strips WAVs and has no manifest, so it is silent.
 
+## Places
+
+Every run gets a new map (`newMap()` in `main.ts`): a random place, never the same twice in a row, and a random seed. It is rolled when a run that crossed the breach ends or restarts. The mood is rolled with it. Entering the HQ and leaving again keeps both. A map that fails `checkMap` is rolled again, up to 8 times.
+
+| Place | What makes it itself |
+| --- | --- |
+| `battlefield` | The first map, unchanged: a bit of everything, all POIs, the statues at the breach |
+| `valley` | The breach stands high on a shelf over a wide valley, a river winds to the Obelisk, huge slabs of rock lean out over it. Few trees, thin fog, long sight |
+| `forest` | One straight cut between tall black trunks leads to the Obelisk, on pale ash. Off the cut you see a few trunks deep, so the horde is close when you notice it, and trunks stop bullets. Winding lanes, no rock walls |
+
+- **Each place must be distinct. The user cannot stress this enough.** Three tests: you can name it from the first look through the breach, you fight differently there, and it has one big thing no other place has. The checker cannot judge this: show the user views of several seeds, they decide.
+- The Obelisk must be visible from the Reliquary through the breach. The top two thirds are enough: a new player should just know where to go.
+- Every place needs room to outrun the horde, circle back and pick up shards, and ground that never snags or launches a fast player.
+- **To add one:** a `PlaceId`, a row in `PLACES`, and a `Landform` if the ground has its own shape (proportions in `terrainConfig.ts`). `keepOpen()` keeps walls off its road and views. Then `npm run maps -- <id> 40`, look at it in the game, and show the user.
+- **Forests:** a landform with `placeTrunks` fills `sampler.trunks`, once, only for maps that get built. Game and `npm run maps` use the same list. The walls' margins (`roadLane`, `poiMargin` and so on) hold the trees back there. Keep `trunkGap` above about 4 or a sprinting player catches on trunks, and `trunkRadius` below 0.9. Fallen trunks have no collider on purpose.
+- Wheels fly through trees, in every place.
+- Ask the sampler where things are: `sampler.breach` for the breach and its direction, `sampler.pois` for the POIs. Not every place has every POI.
+- **Fixed map for testing:** F1 World panel, place and seed. Picking one, or a mood there or in F4, ticks "Keep this map and mood every run" (`holdMap`), which only works in Dev Mode. The seed in `savedWorldParams.json` counts only while it is ticked.
+- **Console, dev server only:** `__FAITH_VIEW__(back, up, side)` puts the camera at the breach facing the Obelisk (negative `back` is outside), `__FAITH_WORLD__()` hands out the sampler, camera, scene and horde. Test at `http://[::1]:<port>` instead of `localhost`: it has its own `localStorage`, so test runs stay out of the user's run data, relics and hints.
+
+## Moods
+
+Every run also rolls a mood (`params.atmosphere`), never the same twice in a row and independent of the place: sky, fog, light, mist and film look.
+
+| Mood | Look |
+| --- | --- |
+| `crimson` | Crimson Miasma. **Tuned by the user in `savedAtmosphere.json`: do not change it** |
+| `lastLight` | Last Light: night sky over a golden horizon, long shadows |
+| `paleAsh` | Pale Ash: a dead grey day, black shapes, the beam is the only warm thing |
+
+- **To add one:** an id in `types.ts`, a name in `MOOD_NAMES` and values in `DEFAULT_ATMOSPHERE_CONFIGS`, starting from `TUNED_SCALE`. Tune it in F4 and look at it in every place: Hosts, shards, the gas and the Obelisk must stay easy to see.
+- `beaconColor` colors half the sky, not just the beam. Keep it dark or the sky washes out.
+- **The HQ keeps Crimson's light in every mood** (`ROOM_MOOD`). Fill light, exposure and film look are shared by the whole scene, so `applyLook` blends them at the crossing. A new value that also falls on the room belongs in `SceneLook`.
+- Change it only through `setMood()`, never during a run: it bakes the gun's reflections anew.
+- A place scales a mood's fog and mist (`fog`, `mist`) and may have its own ground colors (`ash`, `roadColor`).
+
 ## Terrain and movement
 
 - **Shape:** calm, wide ground with a few huge rock walls. The walls carry the drama, so do not add bumps underfoot. Trenches and craters only appear where the trench biome dominates.
 - **Walls:** separate ellipses, at least `wallGap` apart, so there are no dead ends. `buildKeepOpen()` in `biomes.ts` keeps the road, spur trails, railway, POIs, spawn, Obelisk and the view to it clear. A new POI or road must be added there.
-- **Coverage:** lanes win over coverage. About 15% of the map fits, plus the rim. `wallCoverage` is an upper limit.
+- **Coverage:** lanes win over coverage. About 15% of the map fits, plus the rim. `wallCoverage` is an upper limit, and each place scales it (`walls`).
+- **Leaning slabs** grow out of fixed rock masses in `RockWalls`, so they block players, Hosts and lanes like any wall. The part that leans out only stops bullets.
 - **Tuning:** F1 World panel for coverage, height and hills, F1 movement panel for air control and slope limits, `terrainConfig.ts` for the rest.
 - **Height:** use `sampler.groundHeight()` for anything that stands on, hits or moves over the ground. It reads the drawn mesh. `sample()` is the generator: slower, and up to several meters off at sharp edges.
 - **Placement:** check `sample().wallDistance` (or `sampler.walls.distance()`) before placing anything. It is negative inside rock.
@@ -261,6 +313,7 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 | --- | --- | --- |
 | `E` | Activate altar, take relic, swap guns | Both |
 | `Q` | Evolve a power at a crate | Both |
+| `Tab` | Pick the cards that are waiting | Both |
 | `G` | Use your relic (Halo, Trumpet) | Both |
 | `R` / `F` | Reload / melee | Both |
 | `Esc` | Pause and settings | Both |
@@ -272,13 +325,42 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 
 Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, respawn exit breach, level up to a target, open the nearest crate, skip time, skip a gas stage, pull in every shard, kill the nearest wheel, switch each power and evolution on or off, hold any gun at any rarity, spawn a crowd of any Host type, switch any built relic on or off for this run (Try a Relic), and add relics to the shelf (Fill the Shelf). `window.__FAITH_RUN__` exposes the `RunState` in the console.
 
+## Tutorials
+
+One line of text below the crosshair names a key at the moment its move would help (`Hints`). A new player never sprinted, dashed or jumped, because Player Mode showed no controls. The user's rule: nothing worse than a bad tutorial. So:
+
+- A hint never pauses the game, never has to be dismissed, and only one shows at a time.
+- Making the move, prompted or not, ends its hint for good. Whoever knows the controls sees none.
+- Ignored `hintMaxShows` times, it gives up for good.
+- It must be true at that moment: "Shoot" needs a Host in front, "Jump over them" means a double jump, since a single one does not clear a Host.
+- Teach before the fight what can be taught there. A second playtest run ended after 83 seconds with dash, sprint and shove each shown twice and none learned: nobody reads while being hit. So Shift is taught on the way to the breach. Dashes in the HQ do not count as knowing "Dash away".
+- "Dash away" is `urgent`: it replaces any other hint, because being hit from behind is what kills new players.
+
+| Hint | Shown when |
+| --- | --- |
+| `dash` | A Host just hit the player |
+| `shoot` | A Host is close and in front, and the player has never fired |
+| `shove` | A Host is in reach during a reload |
+| `jump` | Hit again once dashing is known, or its hint has given up |
+| `slide` | A sprint is running out of stamina |
+| `sprint` | Walking for a while without shooting or being hit |
+| `shift` | Walking in the HQ. Stays up in there until the player holds Shift or has dashed `hintDashes` times |
+| `move` | Standing still in the HQ |
+
+The Tutorials checkbox on the main menu turns them off. **Ticking it again forgets what was learned:** do that before handing the game to a new playtester. State is in `localStorage` `fb-hints-v1`.
+
+To add one: an id and a row in `HINTS`, when it helps in `helps()`, and how it counts as learned.
+
 ## Run data
 
 `RunLog` records every run from the crossing on, including ones that are quit, and keeps the last 200 in `localStorage` (`fb-runs-v1`). Nothing is sent anywhere: **Export Run Data** on the end screen downloads all of them as one JSON file, for balancing with real numbers.
 
 - Times (`t`, `timeSec`) are real run seconds; `clock` is the horde's clock.
 - Ids are the code ids, not the names players see. `lastRites` in `killsBy` counts kills with rounds that tear through.
+- `place`, `seed` and `mood` say which map it was and how it looked.
 - Leave out runs with anything in `dev`: dev tools were used. `tuning` lists values that differ from the code's defaults, `build` is the git commit.
+- `hint` and `learned` events say which key hint appeared, and when the player first made a move. Moves first made in the HQ, or known from earlier runs, are in `movesKnown`; hints shown in the HQ are not recorded.
+- `cards_asked`: the player opened waiting cards with `Tab`.
 - Files from the same browser overlap. Tell runs apart by `id`.
 - A new power, relic or damage source must pass its id to `creditKills` or `damagePlayer`. A new dev tool must call `runLog.devUsed`; callbacks of the dev panel do so by themselves.
 - Changing what a field means: raise `FORMAT`.
@@ -288,6 +370,7 @@ Quick tests in the Run Tuning panel: skip to holdout, instant 100% capture, resp
 | Key | Values |
 | --- | --- |
 | `mode` | `player`, `dev` |
+| `tutorials` | Boolean: key hints, on the main menu |
 | `resolution` | `low` 0.75, `medium` 1.0, `high` min(devicePixelRatio, 2) |
 | `shadows` | `off`, `low` 1024, `high` 2048 |
 | `postFx` | Boolean: mist, bloom, god rays, cinematic pass |
@@ -306,7 +389,8 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `altarInteractRadius` | 5 | `[E]` range at the altar |
-| `host*`, `tough*`, `quick*` | | Health, speed (m/s) and damage per type; Host groups, spawn ring, spacing |
+| `host*`, `tough*`, `quick*` | | Health, speed (m/s) and damage per type; spawn ring, spacing |
+| `pack*` | | Host pack sizes, the share of medium ones, and when big ones come |
 | `contact*` | | Contact damage: gap between hits, crowd bonus and limit |
 | `timeline` | | The clock, one row per point in time. Edited in the table, not with sliders |
 | `rampMinutes` | 10 | When every other `Min`/`Max` pair reaches its `Max` |
@@ -332,6 +416,7 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `exploreEnemyPatrols` | false | Seed wheel patrols at run start |
 | `starterWeaponId` | `mannlicher_m1896` | Weapon at run start (no slider) |
 | `maxLevel`, `xpBase`, `xpStep`, `levelUpHeal` | 25, 5, 6, 5 | Level curve, in XP |
+| `draftGapSec` | 45 | Seconds of play between two stops for cards, until the altar is lit or the player presses `Tab` |
 | `hostXp`, `quickXp`, `toughXp`, `wheelXp` | 1, 1, 6, 20 | Shard value |
 | `shardPickupRadius`, `shardPullSpeed`, `shardMergeAt` | 4.5, 42, 350 | Shard pickup. Pull speed must stay above the player's top speed |
 | `killHealOn`, `killHeal` | true, 0.1 | HP per kill for everyone. Vampire Survivor adds to it |
@@ -356,6 +441,8 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `ascendCost`, `ascendCostStep` | 40, 20 | Shelf worth to break the next layer, and more per layer |
 | `depthClockRate`, `depthRarity` | 0.15, 0.5 | Per layer: faster clock, fewer Commons |
 | `gas*` | | Gas timings, radii and damage |
+| `hitMarkSec`, `hitMarkMergeDeg` | 1.2, 40 | Hit marks: seconds on screen, and how close two hits share one |
+| `hint*` | | When key hints appear, for how long and how often |
 
 Other tuning has its own `saved*.json` beside its system. `localStorage` still wins for all of it except sound and the rig, so a pull can look as if it changed nothing. The matching `localStorage` keys are at the top of `src/main.ts`.
 
@@ -371,10 +458,12 @@ Other tuning has its own `saved*.json` beside its system. `localStorage` still w
 - **HQ space:** `toWorldXZ`, `getFloorY` and `isInsideFootprint` must use the same axes as `reliquaryGroup`'s rotation. Its `rightXZ` was once mirrored, which went unnoticed while the room was symmetric; the shelf exposed it.
 - **New public files:** Vite only serves public files its watcher knows. `server.watch.ignored` skips `public/models/Props/` (the user's raw downloads, ignored by git) and zips, which crashed it with EBUSY while being written; it must not skip the rest of `public/models/`, or files added while it runs come back as the HTML page until a restart.
 - **The Reliquary's windows** look onto `Elsewhere`, not the game world: the Order's HQ is in another universe. It lives in `reliquaryGroup`, so the portal's stencil patch skips it and it hides on the crossing. Its materials draw only where the stencil is *not* 1, or its sky would cover the battlefield's sky through the breach. It draws after the room (`renderOrder` 5-6) so the depth test skips pixels behind walls. Its lighting is baked into vertex colors from `ELSEWHERE_SUN`, and the sun patches on the floor are drawn, not lit: no lights were added.
+- **A hidden or covered browser pane draws no frames**, so the game stands still in a test and looks broken. Check `requestAnimationFrame` before hunting for a bug.
 - **Shader warm-up:** `renderWarmUpFrame()` in `main.ts` draws everything once when the player enters. New meshes must already be in the scene (use `visible = false`), and passes that are skipped indoors must be forced there.
 - **Compile target:** Three.js keys programs by render target output, so compile against `worldRT`, never the default framebuffer.
 - **Shadow casters** without a texture can compile a depth shader mid-run, depending on draw order. Test new ones across a restart, or leave `castShadow` off as the crates do.
-- **Lights:** keep the light count constant. Turn a light off with `intensity = 0`, never `visible = false`.
+- **Lights:** keep the light count constant. Turn a light off with `intensity = 0`, never `visible = false`. Every map must have exactly `WORLD_POINT_LIGHTS` point lights outdoors: places with fewer get spare dark ones, and one with more logs a warning. The embers share three lights that move to the nearest embers.
+- **New maps free the old one:** `ChunkManager.clearAll` disposes what the last map built. Anything new built per map must be disposed there too, or memory grows every run.
 - **Terrain rebuilds** clear all colliders. Call `objectives.rebuild(...)` and then `poiCaptures.rebuild(...)` after each one, or the altar and crates lose their colliders and positions.
 - **Run upgrades** never touch saved stats. Movement bonuses go through `controls.speedMult` / `bonusDashes`, because the F1 panel saves `controls.stats` to disk.
 - **Enemy speed** is based on `controls.stats.baseSpeed`. Do not pass the upgraded speed, or move-speed upgrades do nothing.
@@ -383,3 +472,33 @@ Other tuning has its own `saved*.json` beside its system. `localStorage` still w
 - **Controls** start disabled; `controls.setEnabled(true)` runs when a run starts.
 - **Pointer lock:** Chrome refuses to re-lock for about a second after `Esc`, so use `lockPointer()`, which retries.
 - **Saving a dev panel** writes JSON into `src/`, which makes Vite reload the page and return to the menu. Rig Studio is the exception.
+
+## Open items
+
+What is agreed but not built. When the user asks what is still open, answer from this list. Remove an item once it is done.
+
+**Places**, in this order:
+
+0. **First:** the user plays the Valley and the Burned Forest. If the two do not feel different to play, fix the approach before building more.
+1. **Red bog.**
+2. **Trench front:** the battlefield becomes this.
+3. **Dead city:** needs building models, and Hosts that find their way around corners.
+
+Maybe: leaning rocks you can run up and leap from.
+
+**Moods:** maybe a fourth, an eclipse behind the beam in a black sky (reference "Beacon Light 2").
+
+**POI tasks:** each POI asks for something different, the same task on every map. Three or four POIs per map, suited to the place. Never standing still, and always doable with the starting gun.
+
+| POI | Task idea |
+| --- | --- |
+| Train Depot | The kill ring rides a cart down the track |
+| Battle Line | Kills load the giant gun. Lure the horde into its blast |
+| Crashed Airship | Grab the scattered supplies before the fire does |
+| Radar Array | Hit three dishes before time runs out |
+| Hanging Tree | Shoot the ropes |
+| Bombed Temple | Hunt one big target and its guards |
+
+**Draft:** the war table shows each POI's task and reward, so picks can be planned. Change the draft itself only after two places have been played. No upgrades like "more damage in forests".
+
+**Questions for the user:** which of these places excites them least, and is one missing? Do deeper layers unlock new places and make them harder?

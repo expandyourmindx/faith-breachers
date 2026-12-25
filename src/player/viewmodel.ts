@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { audioBus } from '../audio/events';
 import { AtmosphereConfig } from '../world/atmosphereConfig';
-import { AtmospherePresetId } from '../world/types';
 import { PlayerMovementState } from '../ui/controls';
 import { ARM_BONES, ArmSolver, GunPose, HandPose, setQuat, Side, SIDES, toTriple, Triple } from './armRig';
 import {
@@ -219,7 +218,7 @@ export class ViewmodelSystem {
   private readonly wristPos = new THREE.Vector3();
   private readonly wristQuat = new THREE.Quaternion();
 
-  constructor(aspect: number, _atmosphere: AtmospherePresetId = 'crimson') {
+  constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(this.config.fov, aspect, 0.01, 10.0);
 
     // Low ambient/hemi fill — the rotated PMREM environment map provides the primary fill
@@ -911,10 +910,6 @@ export class ViewmodelSystem {
     const { visible: _visible, ...framing } = this.config;
     const round = (_key: string, v: unknown): unknown => (typeof v === 'number' ? Number(v.toFixed(5)) : v);
     return JSON.parse(JSON.stringify({ activeWeapon: this.activeWeaponId, viewmodel: framing, weapons: this.weaponProfiles }, round));
-  }
-
-  public applyAtmosphere(_preset: AtmospherePresetId): void {
-    // World lighting is driven live by `applyAtmosphereConfig` + `updateWorldLighting`.
   }
 
   public applyAtmosphereConfig(cfg: AtmosphereConfig): void {

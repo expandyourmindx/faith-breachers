@@ -6,6 +6,7 @@ export type GrassPreset = 'low' | 'medium' | 'high';
 
 export interface GameSettings {
   mode: GameMode;
+  tutorials: boolean; // key hints when a move would help
   resolution: ResolutionPreset;
   shadows: ShadowPreset;
   postFx: boolean; // valley mist, bloom, god rays & cinematic grade
@@ -27,6 +28,7 @@ export const SHADOW_MAP_SIZE: Record<Exclude<ShadowPreset, 'off'>, number> = { l
 
 export const DEFAULT_SETTINGS: GameSettings = {
   mode: 'player',
+  tutorials: true,
   // High-density displays start on Medium so the first run holds 60 FPS
   resolution: window.devicePixelRatio > 1.5 ? 'medium' : 'high',
   shadows: 'high',
@@ -58,6 +60,7 @@ function sanitize(raw: Partial<Record<keyof GameSettings, unknown>>): GameSettin
   const d = DEFAULT_SETTINGS;
   return {
     mode: oneOf(raw.mode, ['player', 'dev'] as const, d.mode),
+    tutorials: typeof raw.tutorials === 'boolean' ? raw.tutorials : d.tutorials,
     resolution: oneOf(raw.resolution, ['low', 'medium', 'high'] as const, d.resolution),
     shadows: oneOf(raw.shadows, ['off', 'low', 'high'] as const, d.shadows),
     postFx: typeof raw.postFx === 'boolean' ? raw.postFx : d.postFx,

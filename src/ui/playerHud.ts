@@ -1,4 +1,5 @@
 import { GasZone } from '../game/gasZone';
+import type { HintDef } from '../game/hints';
 import { POWERS } from '../game/powers';
 import { Loadout } from '../game/loadout';
 import { RunState } from '../game/runState';
@@ -25,6 +26,8 @@ export interface PlayerHudFrame {
   xpToNext: number;
   /** The exit is open and XP raises the relic's rarity. */
   feeding: boolean;
+  /** Levels already gained whose cards are still to be picked. */
+  cardsWaiting: number;
   /** POI ring in progress, or null. */
   poiName: string | null;
   poiProgress: number;
@@ -56,6 +59,7 @@ export class PlayerHud {
         <div data-el="gas" id="ph-gas"></div>
       </div>
       <div data-el="prompt" id="ph-prompt"><span class="kbd">E</span><span data-el="promptText"></span></div>
+      <div data-el="hint" id="ph-hint"><span class="kbd" data-el="hintKey"></span><span data-el="hintText"></span></div>
       <div id="ph-vitals">
         <div class="ph-line"><span>HP</span><span data-el="hp"></span></div>
         <div class="ph-track ph-hp"><i data-el="hpFill"></i><b data-el="shieldFill"></b></div>
@@ -102,6 +106,15 @@ export class PlayerHud {
       this.els.gas.textContent = text[stage];
     }
     if (this.changed('gasWarn', warn)) this.els.gas.classList.toggle('warning', warn);
+  }
+
+  /** The text stays while it fades out. */
+  public updateHint(hint: HintDef | null): void {
+    if (!this.changed('hint', hint?.id ?? '')) return;
+    this.els.hint.classList.toggle('on', hint !== null);
+    if (!hint) return;
+    this.els.hintKey.textContent = hint.key;
+    this.els.hintText.textContent = hint.text;
   }
 
   /** Fall in Line filled the magazine: the count jumps. */
@@ -216,7 +229,12 @@ export class PlayerHud {
       e.hpFill.style.transform = `scaleX(${hp / f.maxHp})`;
       e.hpFill.classList.toggle('low', hp <= f.maxHp * 0.3);
     }
-    if (this.changed('level', run.level)) e.level.textContent = `Level ${run.level}`;
+    const levelChanged = this.changed('level', run.level);
+    if (this.changed('cardsWaiting', f.cardsWaiting) || levelChanged) {
+      // No countdown: with one, the player watches the clock instead of the fight
+      const n = f.cardsWaiting;
+      e.level.innerHTML = `Level ${run.level}${n > 0 ? ` <span class="ph-cards"><span class="kbd">Tab</span> ${n === 1 ? 'Pick a card' : `Pick ${n} cards`}</span>` : ''}`;
+    }
     const xpChanged = this.changed('xp', run.xp);
     const tierChanged = this.changed('relicTier', f.feeding ? run.relicTier : -1);
     if (tierChanged) e.xpFill.style.background = f.feeding ? RELIC_RARITIES[Math.min(RELIC_RARITIES.length - 1, run.relicTier + 1)].color : '';

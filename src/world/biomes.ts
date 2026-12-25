@@ -1,4 +1,4 @@
-import { BiomeId, BiomeWeights, TerrainSample, WorldParams } from './types';
+import { BiomeId, BiomeWeights, PlaceId, TerrainSample, WorldParams } from './types';
 import { Simplex2D, hashSeed, hash2D, lerp, smoothstep } from './noise';
 import { ObeliskPathLayout } from './obeliskPath';
 import { BattleLinePOI } from './pois/battleLine';
@@ -9,8 +9,8 @@ import { MegaStatuesPOI } from './pois/megaStatues';
 import { PoiAllocator } from './pois/poiAllocator';
 import { RadarArrayPOI } from './pois/radarArray';
 import { TrainDepotPOI } from './pois/trainDepot';
+import { Landform, PLACES, Place, PoiId, Trunk } from './places';
 import { RockWalls } from './rockWalls';
-import { TERRAIN } from './terrainConfig';
 
 export interface TerrainPad {
   x: number;
@@ -30,6 +30,9 @@ export interface HeightGrid {
 
 export class WorldSampler {
   public readonly seedNum: number;
+  public readonly place: Place;
+  /** The big shape of this place, if it has one. */
+  public land: Landform | null = null;
   public layout: ObeliskPathLayout | null = null;
   public megaStatues: MegaStatuesPOI | null = null;
   public radarArray: RadarArrayPOI | null = null;
@@ -40,6 +43,8 @@ export class WorldSampler {
   public trainDepot: TrainDepotPOI | null = null;
   public walls: RockWalls | null = null;
   private pads: TerrainPad[] = [];
+  private forest: Trunk[] | null = null;
+  private breachY = 0;
   private heightGrid: HeightGrid | null = null;
   private elevationNoise: Simplex2D;
   private detailNoise: Simplex2D;
@@ -49,7 +54,8 @@ export class WorldSampler {
   private warpNoise: Simplex2D;
   private trenchNoise: Simplex2D;
 
-  constructor(seed: string) {
+  constructor(seed: string, place: PlaceId) {
+    this.place = PLACES[place];
     this.seedNum = hashSeed(seed || 'faith-breachers');
     this.elevationNoise = new Simplex2D(this.seedNum + 101);
     this.detailNoise = new Simplex2D(this.seedNum + 202);
@@ -61,6 +67,7 @@ export class WorldSampler {
   }
 
   public getBiomes(x: number, z: number): BiomeWeights {
+    if (this.land) return this.land.at(x, z).biomes;
     // Domain warp biome boundaries for organic transitions
     const wx = x + this.warpNoise.fbm(x * 0.004, z * 0.004, 2) * 45;
     const wz = z + this.warpNoise.fbm(x * 0.004 + 19.3, z * 0.004 - 7.1, 2) * 45;
@@ -100,6 +107,27 @@ export class WorldSampler {
     return { tundra, burned, spikes, trenches, dominant };
   }
 
+  /** Every POI on this map. */
+  public get pois(): Array<{ center: { x: number; z: number }; groundY: number; isInside(x: number, z: number, margin?: number): boolean }> {
+    return [
+      this.megaStatues, this.radarArray, this.battleLine, this.crashedAirship,
+      this.bombedTemple, this.hangingTree, this.trainDepot,
+    ].filter((p) => p !== null);
+  }
+
+  /** Middle of the breach's sill, and the flat direction it faces. */
+  public get breach(): { x: number; y: number; z: number; dirX: number; dirZ: number } | null {
+    const { layout, megaStatues: mega } = this;
+    if (!layout) return null;
+    // With the statues, the breach stands at the back of their canyon
+    const x = mega ? mega.center.x - mega.forward.x * 12 : layout.spawnPos.x;
+    const z = mega ? mega.center.z - mega.forward.z * 12 : layout.spawnPos.z;
+    const dx = layout.obeliskPos.x - x;
+    const dz = layout.obeliskPos.z - z;
+    const len = Math.hypot(dx, dz) || 1;
+    return { x, y: this.breachY, z, dirX: dx / len, dirZ: dz / len };
+  }
+
   public clearPads(): void {
     this.pads = [];
   }
@@ -112,7 +140,11 @@ export class WorldSampler {
     this.clearPads();
     this.walls = null;
     this.heightGrid = null;
-    this.layout = new ObeliskPathLayout((x, z, p) => this.sample(x, z, p, false), params);
+    this.forest = null;
+    const place = this.place;
+    const has = (id: PoiId): boolean => place.pois.includes(id);
+    this.land = place.createLand?.(this.seedNum, params, place.terrain) ?? null;
+    this.layout = new ObeliskPathLayout((x, z, p) => this.sample(x, z, p, false), params, this.land);
 
     // Flatten a wide, elevated final-stand plateau around the colossal Obelisk
     const obsBase = this.sample(this.layout.obeliskPos.x, this.layout.obeliskPos.z, params, false);
@@ -140,11 +172,12 @@ export class WorldSampler {
       }
     }
     const spPadHeight = Math.max(spBase.height, params.waterLevel + 0.8) + Math.min(6.5, maxSightlineBump * 0.85);
+    this.breachY = spPadHeight;
     this.addPad({
       x: this.layout.spawnPos.x,
       z: this.layout.spawnPos.z,
       innerRadius: 7.5,
-      outerRadius: 18.0,
+      outerRadius: has('megaStatues') ? 18.0 : 24.0,
       height: spPadHeight,
     });
 
@@ -161,100 +194,138 @@ export class WorldSampler {
       this.layout,
       (x, z, p) => this.sample(x, z, p, false),
       params,
-      this.seedNum
+      this.seedNum,
+      this.land
     );
 
     // Place Mega Statues processional canyon at player spawn, framing the road and Obelisk straight ahead
-    const spawnSlot = {
-      center: { x: this.layout.spawnPos.x, z: this.layout.spawnPos.z },
-      roadLink: {
-        x: this.layout.spawnPos.x + this.layout.sightlineDir.x * 56,
-        z: this.layout.spawnPos.z + this.layout.sightlineDir.z * 56,
-      },
-      groundY: spPadHeight,
-    };
-    this.megaStatues = new MegaStatuesPOI(spawnSlot);
-    this.addPad({
-      x: this.megaStatues.center.x,
-      z: this.megaStatues.center.z,
-      innerRadius: 36.0,
-      outerRadius: 62.0,
-      height: spPadHeight,
-    });
+    this.megaStatues = null;
+    if (has('megaStatues')) {
+      const spawnSlot = {
+        center: { x: this.layout.spawnPos.x, z: this.layout.spawnPos.z },
+        roadLink: {
+          x: this.layout.spawnPos.x + this.layout.sightlineDir.x * 56,
+          z: this.layout.spawnPos.z + this.layout.sightlineDir.z * 56,
+        },
+        groundY: spPadHeight,
+      };
+      this.megaStatues = new MegaStatuesPOI(spawnSlot);
+      this.addPad({
+        x: this.megaStatues.center.x,
+        z: this.megaStatues.center.z,
+        innerRadius: 36.0,
+        outerRadius: 62.0,
+        height: spPadHeight,
+      });
+    }
 
     // Place Hero POI: Radar Dish Array
-    const radarSlot = poiAllocator.claimSlot(42, 210, 180, 120, 220);
-    this.radarArray = new RadarArrayPOI(radarSlot);
-    this.addPad({
-      x: this.radarArray.center.x,
-      z: this.radarArray.center.z,
-      innerRadius: 42.0,
-      outerRadius: 68.0,
-      height: this.radarArray.groundY,
-    });
+    this.radarArray = null;
+    if (has('radarArray')) {
+      const radarSlot = poiAllocator.claimSlot('radarArray', 42, 210, 180, 120, 220);
+      this.radarArray = new RadarArrayPOI(radarSlot);
+      this.addPad({
+        x: this.radarArray.center.x,
+        z: this.radarArray.center.z,
+        innerRadius: 42.0,
+        outerRadius: 68.0,
+        height: this.radarArray.groundY,
+      });
+    }
 
     // Place Hero POI #3: Defeated WWI Battle Line facing the Obelisk (with Gustav Gun)
-    const battleSlot = poiAllocator.claimSlot(64, 210, 180, 120, 220);
-    this.battleLine = new BattleLinePOI(battleSlot, this.layout.obeliskPos);
-    this.addPad({
-      x: this.battleLine.center.x,
-      z: this.battleLine.center.z,
-      innerRadius: 62.0,
-      outerRadius: 94.0,
-      height: this.battleLine.groundY,
-    });
+    this.battleLine = null;
+    if (has('battleLine')) {
+      const battleSlot = poiAllocator.claimSlot('battleLine', 64, 210, 180, 120, 220);
+      this.battleLine = new BattleLinePOI(battleSlot, this.layout.obeliskPos);
+      this.addPad({
+        x: this.battleLine.center.x,
+        z: this.battleLine.center.z,
+        innerRadius: 62.0,
+        outerRadius: 94.0,
+        height: this.battleLine.groundY,
+      });
+    }
 
     // Place Hero POI #4: Crashed Zeppelin Airship
-    const airshipSlot = poiAllocator.claimSlot(56, 210, 180, 120, 220);
-    this.crashedAirship = new CrashedAirshipPOI(airshipSlot);
-    this.addPad({
-      x: this.crashedAirship.center.x,
-      z: this.crashedAirship.center.z,
-      innerRadius: 46.0,
-      outerRadius: 74.0,
-      height: this.crashedAirship.groundY,
-    });
+    this.crashedAirship = null;
+    if (has('crashedAirship')) {
+      const airshipSlot = poiAllocator.claimSlot('crashedAirship', 56, 210, 180, 120, 220);
+      this.crashedAirship = new CrashedAirshipPOI(airshipSlot);
+      this.addPad({
+        x: this.crashedAirship.center.x,
+        z: this.crashedAirship.center.z,
+        innerRadius: 46.0,
+        outerRadius: 74.0,
+        height: this.crashedAirship.groundY,
+      });
+    }
 
     // Place Hero POI #5: Enterable Bombed-Out Temple / Sanctum
-    const templeSlot = poiAllocator.claimSlot(38, 200, 175, 115, 205);
-    this.bombedTemple = new BombedTemplePOI(templeSlot);
-    this.addPad({
-      x: this.bombedTemple.center.x,
-      z: this.bombedTemple.center.z,
-      innerRadius: 34.0,
-      outerRadius: 58.0,
-      height: this.bombedTemple.groundY,
-    });
+    this.bombedTemple = null;
+    if (has('bombedTemple')) {
+      const templeSlot = poiAllocator.claimSlot('bombedTemple', 38, 200, 175, 115, 205);
+      this.bombedTemple = new BombedTemplePOI(templeSlot);
+      this.addPad({
+        x: this.bombedTemple.center.x,
+        z: this.bombedTemple.center.z,
+        innerRadius: 34.0,
+        outerRadius: 58.0,
+        height: this.bombedTemple.groundY,
+      });
+    }
 
     // Place Hero POI #6: The Hanging Tree & Impaled Field
-    const hangingSlot = poiAllocator.claimSlot(38, 195, 175, 110, 195);
-    this.hangingTree = new HangingTreePOI(hangingSlot);
-    this.addPad({
-      x: this.hangingTree.center.x,
-      z: this.hangingTree.center.z,
-      innerRadius: 34.0,
-      outerRadius: 58.0,
-      height: this.hangingTree.groundY,
-    });
+    this.hangingTree = null;
+    if (has('hangingTree')) {
+      const hangingSlot = poiAllocator.claimSlot('hangingTree', 38, 195, 175, 110, 195);
+      this.hangingTree = new HangingTreePOI(hangingSlot);
+      this.addPad({
+        x: this.hangingTree.center.x,
+        z: this.hangingTree.center.z,
+        innerRadius: 34.0,
+        outerRadius: 58.0,
+        height: this.hangingTree.groundY,
+      });
+    }
 
     // Place Hero POI #7: Abandoned Train Depot physically linked by railway track to the Gustav Gun
-    this.trainDepot = new TrainDepotPOI(
-      this.battleLine,
-      (x, z, p) => this.sample(x, z, p, false),
-      params
-    );
-    this.addPad({
-      x: this.trainDepot.center.x,
-      z: this.trainDepot.center.z,
-      innerRadius: 42.0,
-      outerRadius: 68.0,
-      height: this.trainDepot.groundY,
-    });
+    this.trainDepot = null;
+    if (has('trainDepot') && this.battleLine) {
+      this.trainDepot = new TrainDepotPOI(
+        this.battleLine,
+        (x, z, p) => this.sample(x, z, p, false),
+        params
+      );
+      this.addPad({
+        x: this.trainDepot.center.x,
+        z: this.trainDepot.center.z,
+        innerRadius: 42.0,
+        outerRadius: 68.0,
+        height: this.trainDepot.groundY,
+      });
+    }
 
-    this.walls = new RockWalls(this.seedNum, params.wallCoverage, params.wallHeight, this.buildKeepOpen(this.layout));
+    const { land } = this;
+    const free = this.buildKeepOpen(this.layout);
+    land?.placeProws(this.layout, free);
+    this.walls = new RockWalls(
+      this.seedNum,
+      params.wallCoverage * place.walls,
+      params.wallHeight,
+      land ? (x, z) => Math.min(free(x, z), land.keepOpen(x, z)) : free,
+      place.terrain,
+      land?.prows
+    );
 
     this.layout.computeBridges((x, z, p) => this.sample(x, z, p, true).height, params);
     return this.layout;
+  }
+
+  /** The trees of a place that is a forest. Placed on first use, so maps that are thrown out never pay for it. */
+  public get trunks(): readonly Trunk[] {
+    if (!this.forest) this.forest = this.layout && this.land?.placeTrunks ? this.land.placeTrunks(this.buildKeepOpen(this.layout)) : [];
+    return this.forest;
   }
 
   /** Everything rock walls must leave open: road, spur trails, railway, POIs, spawn, Obelisk and the view to it. */
@@ -265,6 +336,7 @@ export class WorldSampler {
     ].filter((p) => p !== null);
     const spurs = pois.flatMap((p) => ('roadLink' in p ? [{ from: p.center, to: p.roadLink }] : []));
     if (this.battleLine && this.trainDepot) spurs.push({ from: this.battleLine.center, to: this.trainDepot.center });
+    const TERRAIN = this.place.terrain;
     const ob = layout.obeliskPos;
     const sp = layout.spawnPos;
     const dir = layout.sightlineDir;
@@ -330,7 +402,8 @@ export class WorldSampler {
   }
 
   public sample(x: number, z: number, params: WorldParams, applyLayout = true): TerrainSample {
-    const biomes = this.getBiomes(x, z);
+    const land = this.land ? this.land.at(x, z) : null;
+    const biomes = land ? land.biomes : this.getBiomes(x, z);
     const pathInfo = applyLayout && this.layout ? this.layout.getPathInfo(x, z) : null;
     const spurFactor = applyLayout && this.megaStatues ? this.megaStatues.getSpurPathFactor(x, z) : 0;
     const radarSpur = applyLayout && this.radarArray ? this.radarArray.getSpurPathFactor(x, z) : 0;
@@ -366,20 +439,27 @@ export class WorldSampler {
     const trenchClear = Math.max(arenaFactor, pathClearWide, poiClear);
 
     // Calm, wide swells. The drama comes from the rock walls, not from bumps underfoot
-    const T = TERRAIN;
+    const T = this.place.terrain;
     const swell = this.elevationNoise.fbm(x * T.swellFrequency, z * T.swellFrequency, 2) * T.swellHeight * params.groundRelief;
     const detail = this.detailNoise.fbm(x * 0.035, z * 0.035, 2) * T.detailHeight;
-    const base = T.baseLift + 1.9 * biomes.tundra + 3.2 * biomes.burned + 4.2 * biomes.spikes + 2.3 * biomes.trenches;
-    let height = base + swell * (1 + biomes.spikes * 0.6) + detail;
+    let height: number;
+    let riverMask: number;
+    if (land) {
+      height = land.height + (swell + detail) * land.swell;
+      riverMask = land.river;
+    } else {
+      const base = T.baseLift + 1.9 * biomes.tundra + 3.2 * biomes.burned + 4.2 * biomes.spikes + 2.3 * biomes.trenches;
+      height = base + swell * (1 + biomes.spikes * 0.6) + detail;
 
-    // Winding creeks and shallows with banks gentle enough to run down
-    const rWarpX = x + this.warpNoise.fbm(x * 0.006, z * 0.006, 2) * 32;
-    const rWarpZ = z + this.warpNoise.fbm(x * 0.006 + 52.1, z * 0.006 + 11.4, 2) * 32;
-    const rVal = Math.abs(this.riverNoise.fbm(rWarpX * 0.0042, rWarpZ * 0.0042, 3));
-    const riverStrength = 1.0 - biomes.spikes * 0.85;
-    let riverMask = smoothstep(0.1, 0.02, rVal) * riverStrength;
-    const bank = smoothstep(T.riverBankOuter, T.riverBankInner, rVal) * riverStrength;
-    if (bank > 0.001) height = lerp(height, Math.min(height, params.waterLevel - T.riverDepth), bank);
+      // Winding creeks and shallows with banks gentle enough to run down
+      const rWarpX = x + this.warpNoise.fbm(x * 0.006, z * 0.006, 2) * 32;
+      const rWarpZ = z + this.warpNoise.fbm(x * 0.006 + 52.1, z * 0.006 + 11.4, 2) * 32;
+      const rVal = Math.abs(this.riverNoise.fbm(rWarpX * 0.0042, rWarpZ * 0.0042, 3));
+      const riverStrength = 1.0 - biomes.spikes * 0.85;
+      riverMask = smoothstep(0.1, 0.02, rVal) * riverStrength;
+      const bank = smoothstep(T.riverBankOuter, T.riverBankInner, rVal) * riverStrength;
+      if (bank > 0.001) height = lerp(height, Math.min(height, params.waterLevel - T.riverDepth), bank);
+    }
 
     // Trenches and craters stay together on real battlefields instead of scarring the whole map
     const battlefield = smoothstep(T.battlefieldFrom, T.battlefieldTo, biomes.trenches);
@@ -448,7 +528,8 @@ export class WorldSampler {
         const dz = z - pad.z;
         const d = Math.sqrt(dx * dx + dz * dz);
         if (d < pad.outerRadius) {
-          const blend = 1.0 - smoothstep(pad.innerRadius, pad.outerRadius, d);
+          // A pad never dams the river of a place built around one
+          const blend = (1.0 - smoothstep(pad.innerRadius, pad.outerRadius, d)) * (land ? 1 - land.river : 1);
           height = lerp(height, pad.height, blend);
           if (blend > 0.5) {
             riverMask = lerp(riverMask, 0, (blend - 0.5) * 2.0);
@@ -460,7 +541,7 @@ export class WorldSampler {
     let wallDistance = 60;
     if (applyLayout && this.walls) {
       wallDistance = this.walls.distance(x, z);
-      if (wallDistance < TERRAIN.wallTalusWidth) {
+      if (wallDistance < T.wallTalusWidth) {
         height += this.walls.height(x, z, wallDistance);
         riverMask *= smoothstep(-2, 4, wallDistance);
       }

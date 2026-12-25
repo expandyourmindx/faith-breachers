@@ -11,8 +11,11 @@ import { GameAudioEngine } from './audio/engine';
 import { AcousticSpaceProbe } from './audio/spaceProbe';
 import { SoundPanel } from './ui/soundPanel';
 import { AirshipSystem } from './world/airships';
-import { AtmosphereSystem, ATMOSPHERE_PRESETS } from './world/atmosphere';
+import { AtmosphereSystem } from './world/atmosphere';
 import { WorldSampler } from './world/biomes';
+import { checkMap } from './world/mapCheck';
+import { SKY_FLARE_MATERIAL, type ObeliskPathLayout } from './world/obeliskPath';
+import { rollPlace, rollSeed } from './world/places';
 import { ChunkManager } from './world/chunkManager';
 import { DistantArtillerySystem } from './world/distantArtillery';
 import { GasBoundarySystem } from './world/gasBoundary';
@@ -21,7 +24,7 @@ import { ReliquarySystem } from './world/reliquary';
 import { OBELISK_SCATTER_MULT, updateSharedFogUniforms } from './world/sharedFog';
 import { SetDressingSystem } from './world/setDressing';
 import { ValleyMistSystem } from './world/valleyMist';
-import { BiomeId, GAS_START_RADIUS, WorldParams } from './world/types';
+import { BiomeId, GAS_START_RADIUS, PlaceId, WorldParams } from './world/types';
 import { DEFAULT_PLAYER_STATS, ExplorerControls } from './ui/controls';
 import { RenderOptSettings, WorldHud } from './ui/hud';
 import { RigStudio } from './player/rigStudio';
@@ -36,7 +39,9 @@ import { XpShards } from './world/xpShards';
 import { bindRunSounds } from './audio/runSounds';
 import { DEFAULT_THRONE_ANGEL_CONFIG, ThroneAngelConfig, ThroneAngelSystem } from './enemies/throneAngel';
 import { AtmosphereStudio, MistDebugView } from './ui/atmosphereStudio';
-import { AtmosphereConfig, SavedAtmosphereData } from './world/atmosphereConfig';
+import { AtmosphereConfig, DEFAULT_ATMOSPHERE_CONFIGS, MOOD_IDS, rollMood, SavedAtmosphereData } from './world/atmosphereConfig';
+import { SceneLook } from './world/sceneLook';
+import { AtmospherePresetId } from './world/types';
 import { HalfResGodRayPass } from './world/godRayPass';
 import savedAtmosphereRaw from './world/savedAtmosphere.json';
 import savedEnemyRaw from './enemies/savedEnemy.json';
@@ -46,10 +51,12 @@ import savedMovementRaw from './player/savedMovement.json';
 import { loadSavedAudio } from './audio/savedConfig';
 import savedGameplayRaw from './game/savedGameplay.json';
 import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, xpToNext } from './game/gameConfig';
+import { HintFrame, Hints } from './game/hints';
 import { changedValues, HurtBy, RunFacts, RunLog } from './game/runLog';
 import { ObjectiveSystem } from './game/objectives';
 import { GasZone } from './game/gasZone';
 import { cloneTimeline } from './game/timeline';
+import { DraftQueue } from './game/draftQueue';
 import { TimelineEditor } from './ui/timelineEditor';
 import { Loadout } from './game/loadout';
 import { PoiCaptureSystem } from './game/poiCaptures';
@@ -75,6 +82,7 @@ import {
 import { DevPanel, DevPanelCallbacks } from './ui/devPanel';
 import { applyModeClass, GameMenu } from './ui/menu';
 import { PlayerHud, PlayerHudFrame } from './ui/playerHud';
+import { HitMarks } from './ui/hitMarks';
 
 const app = document.getElementById('app')!;
 
@@ -123,9 +131,12 @@ async function savePanelConfig(route: string, storageKey: string, label: string,
 }
 
 const DEFAULT_WORLD_PARAMS: WorldParams = {
+  // Rolled anew for every run, unless Dev Mode holds the map
   seed: 'faith-breachers-01',
+  place: 'battlefield',
+  holdMap: false,
   atmosphere: 'crimson',
-  fogDensity: ATMOSPHERE_PRESETS.crimson.defaultFogDensity,
+  fogDensity: DEFAULT_ATMOSPHERE_CONFIGS.crimson.fogDensity,
   waterLevel: 0.4,
   spikeIntensity: 1.0,
   warScars: 1.0,
@@ -137,6 +148,8 @@ const DEFAULT_WORLD_PARAMS: WorldParams = {
 };
 
 const params: WorldParams = loadMerged(DEFAULT_WORLD_PARAMS, savedWorldParamsRaw, WORLD_STORAGE_KEY);
+// Saved before the moods got their present names
+if (!MOOD_IDS.includes(params.atmosphere)) params.atmosphere = 'crimson';
 
 // Player settings, gameplay tuning, and the run state machine
 const settings = new SettingsStore();
@@ -145,6 +158,8 @@ const gameplay: GameplayConfig = loadMerged(DEFAULT_GAMEPLAY_CONFIG, savedGamepl
 gameplay.timeline = cloneTimeline(gameplay.timeline);
 const run = new RunState();
 const runLog = new RunLog(run);
+const hints = new Hints(gameplay);
+hints.onEvent = (what, id) => runLog.event(what, { move: id });
 /** The phase the last run ended in. */
 let endedIn: RunPhase = 'menu';
 window.__FAITH_RUN__ = run;
@@ -426,10 +441,37 @@ const cinematicPass = new ShaderPass({
 composer.addPass(cinematicPass);
 
 // World Systems
-let sampler = new WorldSampler(params.seed);
-let layout = sampler.initLayout(params);
-const atmosphere = new AtmosphereSystem(scene, params.atmosphere);
-const valleyMist = new ValleyMistSystem(scene, params.atmosphere, params.waterLevel);
+let sampler!: WorldSampler;
+let layout!: ObeliskPathLayout;
+/** The run that used this map is over, or under way: the next one gets a new map. */
+let mapUsed = false;
+const MAP_TRIES = 8;
+
+/** Dev Mode can keep one map for every run. */
+const holdsMap = (): boolean => isDevMode() && params.holdMap;
+
+/** Lays out the map of `params`, without building it. */
+function layOutMap(): void {
+  sampler = new WorldSampler(params.seed, params.place);
+  layout = sampler.initLayout(params);
+}
+
+/** Rolls maps until one keeps its promises. Costs a few milliseconds each: nothing is built yet. */
+function rollMap(last: PlaceId | null, lastMood: AtmospherePresetId | null): void {
+  params.place = rollPlace(last);
+  params.atmosphere = rollMood(lastMood);
+  for (let i = 0; i < MAP_TRIES; i++) {
+    params.seed = rollSeed();
+    layOutMap();
+    const { problems } = checkMap(sampler, params);
+    if (problems.length === 0) return;
+    console.info(`[World] Threw out ${params.place} ${params.seed}: ${problems.join(', ')}`);
+  }
+}
+if (holdsMap()) layOutMap();
+else rollMap(null, null);
+const atmosphere = new AtmosphereSystem(scene, DEFAULT_ATMOSPHERE_CONFIGS[params.atmosphere]);
+const valleyMist = new ValleyMistSystem(scene, params.waterLevel);
 const gasBoundary = new GasBoundarySystem(scene);
 const airships = new AirshipSystem(scene);
 const distantArtillery = new DistantArtillerySystem(scene);
@@ -448,6 +490,12 @@ const RELIQUARY_FOG_COLOR = new THREE.Color('#08121f');
 const RELIQUARY_FOG_DENSITY = 0.0085;
 const outdoorFogColor = new THREE.Color('#1c0808');
 let outdoorFogDensity = params.fogDensity;
+/** The Reliquary keeps one light in every mood: the one it was tuned in. */
+const ROOM_MOOD: AtmospherePresetId = 'crimson';
+const roomLook = new SceneLook();
+const outdoorLook = new SceneLook();
+/** What is on screen: the two above, mixed. */
+const look = new SceneLook();
 let reliquaryFogBlend = 1.0; // 1 = full cold blue interior, 0 = full outdoor orange palette
 let mistFadeAlpha = 0.0; // Smooth 0 -> 1 fade-in for valley mist when crossing out of the reliquary
 let lastActiveChunkCount = -1;
@@ -456,7 +504,7 @@ let lastActiveChunkCount = -1;
 const controls = new ExplorerControls(camera, renderer.domElement);
 controls.stats = loadMerged(DEFAULT_PLAYER_STATS, savedMovementRaw, MOVEMENT_STORAGE_KEY);
 controls.floorOverride = (x, z) => reliquary.getFloorY(x, z);
-const viewmodel = new ViewmodelSystem(window.innerWidth / window.innerHeight, params.atmosphere);
+const viewmodel = new ViewmodelSystem(window.innerWidth / window.innerHeight);
 const ballistics = new BallisticsSystem(scene);
 const initialEnemyCfg: ThroneAngelConfig = loadMerged(DEFAULT_THRONE_ANGEL_CONFIG, savedEnemyRaw, ENEMY_STORAGE_KEY);
 const throneAngels = new ThroneAngelSystem(scene, initialEnemyCfg);
@@ -513,7 +561,7 @@ let godMode = false;
 const CLICK_BUFFER_SEC = 0.12;
 let triggerHeld = false;
 let clickBuffer = 0;
-let pendingDrafts = 0;
+const drafts = new DraftQueue(gameplay);
 /** Old Soldier: the power this run starts with is still to be chosen. */
 let pendingStartPower = false;
 
@@ -564,7 +612,9 @@ function startDelayedSpawn(action: () => void, collapseAndLock = true): void {
 /** Resets the player, enemies, and objectives, then starts a run inside the reliquary. */
 function startRun(): void {
   if (run.phase !== 'menu') run.transition('menu');
+  if (mapUsed && !holdsMap()) newMap();
   runLog.reset();
+  hints.reset();
   pendingSpawnAction = null;
   pendingSpawnTimer = 0;
   hud.setCountdown(null);
@@ -586,7 +636,7 @@ function startRun(): void {
   applyLoadout();
   syncHeldWeapon();
   director.reset();
-  pendingDrafts = 0;
+  drafts.reset();
   triggerHeld = false;
   playerHp = playerMaxHp();
   playerInvulnTimer = 0.5;
@@ -614,14 +664,18 @@ hosts.onContact = (_player, rawDamage) => {
   if (!canBeHurt() || relics.graceLeft > 0 || relics.blockTouch(camera.position)) return;
   controls.kickCamera(0.03, 0.02);
   hud.triggerDamageFlash(0.8);
+  const from = hosts.contactFrom;
+  for (let i = 0; i < from.length; i += 2) hitMarks.add(from[i], from[i + 1]);
+  hints.hit();
   damagePlayer(rawDamage * loadout.damageTakenMult, 'touch');
 };
 
-throneAngels.onPlayerHit = (rawDamage) => {
+throneAngels.onPlayerHit = (rawDamage, dirX, dirZ) => {
   if (!canBeHurt() || playerInvulnTimer > 0) return;
   playerInvulnTimer = PLAYER_HIT_INVULN_SEC;
   controls.kickCamera();
   hud.triggerDamageFlash(1.0);
+  hitMarks.add(-dirX, -dirZ);
   damagePlayer(rawDamage * loadout.damageTakenMult, 'wheel');
 };
 
@@ -711,11 +765,36 @@ function isBeaconLineOccluded(origin: THREE.Vector3, target: THREE.Vector3): boo
   return false;
 }
 
+/** Each place decides how far you can see in a mood. */
+function applyPlaceFog(cfg: AtmosphereConfig): void {
+  outdoorFogDensity = cfg.fogDensity * sampler.place.fog;
+  atmosphere.applyConfig({ ...cfg, fogDensity: outdoorFogDensity }, scene);
+}
+
+/** Mixes the room's light and film look into the mood's: 1 inside the Reliquary, 0 outside. */
+function applyLook(room: number): void {
+  look.mix(outdoorLook, roomLook, room);
+  renderer.toneMappingExposure = look.exposure;
+  atmosphere.ambientLight.color.copy(look.ambient);
+  atmosphere.ambientLight.intensity = look.ambientIntensity;
+  atmosphere.hemiLight.color.copy(look.hemiSky);
+  atmosphere.hemiLight.groundColor.copy(look.hemiGround);
+  atmosphere.hemiLight.intensity = look.hemiIntensity;
+  bloomPass.strength = look.bloom;
+  const film = cinematicPass.uniforms;
+  film.uContrast.value = look.contrast;
+  film.uVignette.value = look.vignette;
+  film.uGrain.value = look.grain;
+  film.uChroma.value = look.chroma;
+}
+
 function applyAtmosphereConfig(cfg: AtmosphereConfig, immediateBake = false): void {
-  renderer.toneMappingExposure = cfg.exposure;
-  atmosphere.applyConfig(cfg, scene);
+  applyPlaceFog(cfg);
+  roomLook.set(atmosphereStudio.getConfig(ROOM_MOOD));
+  outdoorLook.set(cfg);
   viewmodel.applyAtmosphereConfig(cfg);
   OBELISK_SCATTER_MULT.value = cfg.obeliskHaze;
+  SKY_FLARE_MATERIAL.opacity = cfg.skyFlare;
   valleyMist.setConfig(cfg.fogColor, cfg.beaconColor, cfg.mistOpacity, cfg.mistScatter, {
     enabled: cfg.mistEnabled && settings.values.postFx,
     quality: cfg.mistQuality,
@@ -727,22 +806,25 @@ function applyAtmosphereConfig(cfg: AtmosphereConfig, immediateBake = false): vo
   });
   resizeMistTarget();
   chunkManager.setAtmosphere(cfg.beaconColor, cfg.terrainScatterStrength);
-  bloomPass.strength = cfg.bloomStrength;
   bloomPass.radius = cfg.bloomRadius;
   bloomPass.threshold = cfg.bloomThreshold;
   godRayBaseStrength = cfg.godRayStrength;
   godRayPass.uniforms.uRayColor.value.set(cfg.beaconLightColor);
-  cinematicPass.uniforms.uContrast.value = cfg.contrast;
-  cinematicPass.uniforms.uVignette.value = cfg.vignette;
-  cinematicPass.uniforms.uGrain.value = cfg.grain;
-  cinematicPass.uniforms.uChroma.value = cfg.chromaticAberration;
   params.fogDensity = cfg.fogDensity;
   outdoorFogColor.set(cfg.fogColor);
-  outdoorFogDensity = cfg.fogDensity;
   controls.recoilStrength = cfg.recoilStrength;
   controls.recoilRecovery = cfg.recoilRecovery;
+  applyLook(reliquaryFogBlend);
   shadowDirty = true;
   scheduleEnvRebake(cfg, immediateBake);
+}
+
+/** Changes the sky, the light and the film look of the battlefield. Not during a run. */
+function setMood(mood: AtmospherePresetId): void {
+  params.atmosphere = mood;
+  atmosphereStudio.show(mood);
+  applyAtmosphereConfig(atmosphereStudio.getConfig(mood), true);
+  hud.syncMap();
 }
 
 let currentDebugView: MistDebugView = 'final';
@@ -759,8 +841,8 @@ const atmosphereStudio = new AtmosphereStudio(
   {
     getPreset: () => params.atmosphere,
     setPreset: (preset) => {
-      params.atmosphere = preset;
-      viewmodel.applyAtmosphere(preset);
+      params.holdMap = true;
+      setMood(preset);
     },
     onChange: (_preset, cfg) => {
       applyAtmosphereConfig(cfg, false);
@@ -794,6 +876,11 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
     return;
   }
 
+  if (e.code === 'Tab') {
+    e.preventDefault(); // or the browser moves the focus to a button
+    if (drafts.ask()) runLog.event('cards_asked');
+    return;
+  }
   if (params.flyMode) return;
   if (e.code === 'KeyE') {
     if (reliquary.inReliquary) {
@@ -809,7 +896,10 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
   }
   else if (e.code === 'KeyF') {
     if (!reliquary.inReliquary) updateFacing();
-    if (reliquary.inReliquary || powers.melee(camera.position, throneAngels.playerFacing)) viewmodel.playMelee(camera);
+    if (reliquary.inReliquary || powers.melee(camera.position, throneAngels.playerFacing)) {
+      viewmodel.playMelee(camera);
+      hints.shoved();
+    }
   } else if (e.code === 'KeyR') reload();
 });
 
@@ -913,6 +1003,7 @@ const camAxisTmp = new THREE.Vector3();
 const lightFuel = (x: number, y: number, z: number): void => powers.roundHit(x, y, z);
 
 function fireShot(tearsThrough: boolean): void {
+  hints.fired();
   const recoil = gameplay[loadout.weapon.def.recoilKey];
   controls.cancelSprint();
   viewmodel.playFire(camera, 1 / loadout.stats.fireRate, recoil);
@@ -999,35 +1090,14 @@ function updateFacing(): void {
 function spawnPlayerWithObeliskSightline(): void {
   const ob = layout.obeliskPos;
   const obSample = sampler.sample(ob.x, ob.z, params);
-  const mega = sampler.megaStatues;
-  if (mega) {
-    // Anchor the reliquary threshold at the back of the Mega Statues canyon looking straight toward the Obelisk
-    const tx = mega.center.x - mega.forward.x * 12;
-    const tz = mega.center.z - mega.forward.z * 12;
-    const dx = ob.x - tx;
-    const dz = ob.z - tz;
-    const dl = Math.hypot(dx, dz) || 1;
-    reliquary.place({
-      thresholdX: tx,
-      thresholdY: mega.groundY,
-      thresholdZ: tz,
-      forwardX: dx / dl,
-      forwardZ: dz / dl,
-    });
-  } else {
-    const sp = layout.spawnPos;
-    const spSample = sampler.sample(sp.x, sp.z, params);
-    const dx = ob.x - sp.x;
-    const dz = ob.z - sp.z;
-    const dl = Math.hypot(dx, dz) || 1;
-    reliquary.place({
-      thresholdX: sp.x,
-      thresholdY: Math.max(spSample.height, params.waterLevel),
-      thresholdZ: sp.z,
-      forwardX: dx / dl,
-      forwardZ: dz / dl,
-    });
-  }
+  const breach = sampler.breach!;
+  reliquary.place({
+    thresholdX: breach.x,
+    thresholdY: breach.y,
+    thresholdZ: breach.z,
+    forwardX: breach.dirX,
+    forwardZ: breach.dirZ,
+  });
   controls.resetMotion();
   reliquary.enterReliquary();
   reliquaryFogBlend = 1.0;
@@ -1039,6 +1109,7 @@ function spawnPlayerWithObeliskSightline(): void {
 }
 
 reliquary.onCrossPortal = () => {
+  mapUsed = true;
   // The relic in hand leaves the shelf now, and only comes back with an extraction
   carriedRelics = relicStash.takeChosen();
   for (const id of Object.keys(relics.active) as RelicId[]) relics.active[id] = carriedRelics.includes(id);
@@ -1047,7 +1118,7 @@ reliquary.onCrossPortal = () => {
   controls.triggerFovKick(5.5);
   hud.triggerPortalFlash(0.92);
   shadowDirty = true;
-  runLog.begin(carriedRelics.slice());
+  runLog.begin(carriedRelics.slice(), hints.known);
   run.transition('explore');
 };
 
@@ -1068,6 +1139,7 @@ function applyDirector(): void {
   hosts.healthMult = now.health;
   hosts.quickShare = now.quick;
   hosts.toughShare = now.tough;
+  hosts.bigPacks = run.hordeSec >= gameplay.packBigFrom;
 }
 
 /** Tops the horde up to `fill` of what the clock allows right now. */
@@ -1105,6 +1177,9 @@ function runFacts(relicFound: string | null): RunFacts {
   const { resolution, shadows, postFx, grass } = settings.values;
   return {
     build: document.querySelector<HTMLMetaElement>('meta[name="build"]')?.content ?? 'unknown',
+    place: params.place,
+    seed: params.seed,
+    mood: params.atmosphere,
     depth: run.depth,
     boons: ownedIds(ascension.boons),
     upgrades: { ...loadout.stacks },
@@ -1125,7 +1200,7 @@ function runFacts(relicFound: string | null): RunFacts {
 run.on('breach:spawn', ({ x, z }) => gasZone.closeOnExit(x, z));
 run.on('player:levelup', () => {
   if (!relics.active.bloodiedGrail) healPlayer(gameplay.levelUpHeal);
-  pendingDrafts++;
+  drafts.pending++;
 });
 function enemyKilled(x: number, z: number, xp: number): void {
   shards.drop(x, z, xp, players, sampler, params);
@@ -1163,6 +1238,54 @@ poiCaptures.onCaptured = (drop) => {
   healPlayer(gameplay.poiHeal);
 };
 
+/** Builds everything that stands on the map just laid out. Takes most of a second, so never during a run. */
+function buildMap(): void {
+  mapUsed = false;
+  chunkManager.setSampler(sampler);
+  // The HQ stands in the world, so it has to be in place before anything is put around it
+  spawnPlayerWithObeliskSightline();
+  chunkManager.rebuildAll(camera.position, params);
+  setDressing.rebuild(sampler, propAssets, params);
+  dressMap();
+  setMood(params.atmosphere);
+  spawnPlayerWithObeliskSightline();
+  if (warmedUp) renderWarmUpFrame();
+  audioBus.emit('world:seed', { seed: params.seed });
+}
+
+/** What has to follow every change to the terrain, which clears all colliders. */
+function dressMap(): void {
+  objectives.rebuild(sampler, params, chunkManager.collisions);
+  poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
+  reliquary.buildWarTable(sampler, params);
+  valleyMist.populateBanks(sampler, params);
+  resizeMistTarget();
+  ballistics.clearDecalsAndTracers();
+  shadowDirty = true;
+}
+
+/** A new random map in another place than the last. */
+function newMap(): void {
+  const t0 = performance.now();
+  rollMap(params.place, params.atmosphere);
+  buildMap();
+  console.info(`[World] ${params.place} ${params.seed} in ${(performance.now() - t0).toFixed(0)} ms`);
+}
+
+// For looking at maps from the console and from scripts: `__FAITH_VIEW__(back)` stands that many meters inside the breach
+if ((import.meta as { env?: { DEV?: boolean } }).env?.DEV) {
+  Object.assign(window, {
+    __FAITH_VIEW__: (back = 0, up = 0, side = 0) => {
+      const b = sampler.breach!;
+      controls.resetMotion();
+      camera.position.set(b.x - b.dirX * back - b.dirZ * side, b.y + controls.stats.eyeHeight + up, b.z - b.dirZ * back + b.dirX * side);
+      controls.lookAt(layout.obeliskPos.x, b.y + 40, layout.obeliskPos.z);
+      return { place: params.place, seed: params.seed };
+    },
+    __FAITH_WORLD__: () => ({ sampler, params, camera, controls, scene, renderer, reliquary, hosts }),
+  });
+}
+
 spawnPlayerWithObeliskSightline();
 const hudRoot = document.createElement('div');
 document.body.appendChild(hudRoot);
@@ -1173,38 +1296,25 @@ const hud = new WorldHud(hudRoot, params, {
     cfg.fogDensity = params.fogDensity;
     applyAtmosphereConfig(cfg);
     valleyMist.setWaterLevel(params.waterLevel);
-    viewmodel.applyAtmosphere(params.atmosphere);
     audioBus.emit('world:atmosphere', { preset: params.atmosphere, fogDensity: params.fogDensity });
     if (rebuildTerrain) {
       layout = sampler.initLayout(params);
       chunkManager.rebuildAll(camera.position, params);
       setDressing.rebuild(sampler, propAssets, params, chunkManager.collisions);
-      objectives.rebuild(sampler, params, chunkManager.collisions);
-      poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
-      reliquary.buildWarTable(sampler, params);
-      valleyMist.populateBanks(sampler, params);
-      resizeMistTarget();
-      ballistics.clearDecalsAndTracers();
-      shadowDirty = true;
+      dressMap();
     }
   },
-  onSeedChange: (newSeed) => {
+  onMoodChange: (mood) => {
+    params.holdMap = true;
+    setMood(mood);
+  },
+  onMapChange: (seed, place) => {
     run.transition('menu');
-    params.seed = newSeed;
-    sampler = new WorldSampler(newSeed);
-    layout = sampler.initLayout(params);
-    chunkManager.setSampler(sampler);
-    spawnPlayerWithObeliskSightline();
-    chunkManager.rebuildAll(camera.position, params);
-    setDressing.rebuild(sampler, propAssets, params);
-    objectives.rebuild(sampler, params, chunkManager.collisions);
-    poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
-    reliquary.buildWarTable(sampler, params);
-    valleyMist.populateBanks(sampler, params);
-    resizeMistTarget();
-    ballistics.clearDecalsAndTracers();
-    shadowDirty = true;
-    audioBus.emit('world:seed', { seed: newSeed });
+    params.seed = seed;
+    params.place = place;
+    params.holdMap = true;
+    layOutMap();
+    buildMap();
     startRun();
   },
   onTeleportBiome: (biome) => {
@@ -1354,6 +1464,8 @@ hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
 
 // --- Menu, pause, settings & mode flow ---
 const playerHud = new PlayerHud();
+const hitMarks = new HitMarks(gameplay);
+run.on('phase:change', () => hitMarks.clear());
 const weaponCard = new WeaponCard();
 const draft = new UpgradeDraft();
 
@@ -1506,8 +1618,9 @@ function evolveState(): 'ready' | 'noPower' | 'none' {
 function openDraft(): void {
   const starting = pendingStartPower;
   if (starting) pendingStartPower = false;
-  else pendingDrafts--;
-  const level = run.level - pendingDrafts;
+  else drafts.pending--;
+  const level = run.level - drafts.pending;
+  const left = drafts.pending > 0 ? ` · ${drafts.pending} more after this` : '';
   const choices = ascension.boons.openEyes ? 4 : 3;
   const offer = starting || isPowerLevel(gameplay, level) ? rollPowers(loadout.powers, choices) : [];
   if (offer.length > 0) {
@@ -1515,7 +1628,7 @@ function openDraft(): void {
       const clash = clashWith(p, loadout.powers);
       return { name: p.name, kind: 'power', effect: p.effect(gameplay), note: p.move, warning: clash ? `Works against ${clash}` : undefined };
     });
-    showDraft(starting ? 'Old Soldier: choose a power' : `Level ${level}: choose a power`, cards, (i) => {
+    showDraft(starting ? 'Old Soldier: choose a power' : `Level ${level}: choose a power${left}`, cards, (i) => {
       audioBus.emit('power:gain', { id: offer[i].id });
       runLog.event('draft', { kind: 'power', level: starting ? 0 : level, offered: offer.map((p) => p.id), picked: offer[i].id });
       loadout.addPower(offer[i].id);
@@ -1528,7 +1641,7 @@ function openDraft(): void {
   const cards = options.map((u): DraftCard => ({
     name: u.name, kind: u.kind, effect: u.describe(gameplay), note: `${loadout.stacks[u.id]} of ${gameplay[u.maxKey]} taken`,
   }));
-  showDraft(`Level ${level}`, cards, (i) => {
+  showDraft(`Level ${level}${left}`, cards, (i) => {
     const u = options[i];
     audioBus.emit('ui:pick', {});
     runLog.event('draft', { kind: 'upgrade', level, offered: options.map((o) => o.id), picked: u.id });
@@ -1554,8 +1667,9 @@ function openEvolutions(): void {
 
 function showDraft(title: string, cards: DraftCard[], onPick: (index: number) => void, canLeave = false, backText?: string): void {
   const resume = (): void => {
-    if (pendingDrafts > 0) openDraft();
+    if (drafts.pending > 0) openDraft();
     if (draft.open) return;
+    drafts.resumed();
     controls.setEnabled(true);
     void lockPointer();
   };
@@ -1622,6 +1736,7 @@ function returnToMenu(): void {
   puffs.clear();
   pendingSpawnAction = null;
   hud.setCountdown(null);
+  if (mapUsed && !holdsMap()) newMap();
   // Park the camera back in the reliquary as the menu backdrop
   spawnPlayerWithObeliskSightline();
   shadowDirty = true;
@@ -1694,7 +1809,7 @@ run.on('run:end', (summary) => {
   runLog.finish(summary.result, endedIn, runFacts(found?.id ?? null));
   carriedRelics = [];
   syncShelf();
-  pendingDrafts = 0;
+  drafts.reset();
   pendingStartPower = false;
   triggerHeld = false;
   closeDevPanels();
@@ -1757,7 +1872,11 @@ function applySettings(v: Readonly<GameSettings>, changed: ReadonlyArray<keyof G
   }
   if (has('mouseSensitivity')) controls.sensitivity = v.mouseSensitivity;
 }
-settings.onChange = applySettings;
+settings.onChange = (values, changed) => {
+  applySettings(values, changed);
+  // Ticked again: someone new is playing
+  if (changed.includes('tutorials') && values.tutorials) hints.forget();
+};
 
 let warmedUp = false;
 
@@ -1848,10 +1967,7 @@ window.addEventListener('resize', () => {
 chunkManager.update(camera.position, params);
 chunkManager.setPropCullingEnabled(renderOpts.cullSmallProps);
 setDressing.rebuild(sampler, propAssets, params);
-objectives.rebuild(sampler, params, chunkManager.collisions);
-poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
-reliquary.buildWarTable(sampler, params);
-valleyMist.populateBanks(sampler, params);
+dressMap();
 if (reliquary.inReliquary) reliquary.syncWorldStencils();
 applySettings(settings.values, Object.keys(settings.values) as Array<keyof GameSettings>);
 
@@ -1927,6 +2043,7 @@ const playerHudFrame: PlayerHudFrame = {
   maxHp: playerMaxHp(),
   xpToNext: 0,
   feeding: false,
+  cardsWaiting: 0,
   poiName: null,
   poiProgress: 0,
   poiInRing: false,
@@ -1934,6 +2051,11 @@ const playerHudFrame: PlayerHudFrame = {
   hqLine: '',
   targetDistance: 0,
   inZone: false,
+};
+
+const hintFrame: HintFrame = {
+  inHq: true, busy: false, speed: 0, dashing: false, dashCharges: 0, sprinting: false, sliding: false, airJumpsLeft: 0, stamina: 1,
+  reloading: false, nearestHost: Infinity, nearestAhead: Infinity,
 };
 
 /** Meters into the gas at which its haze and sound reach full strength. */
@@ -2007,7 +2129,8 @@ function animate(now: number): void {
   poiCaptures.update(dt, elapsed, camera.position);
   updateWeapon(dt);
   // The start power waits until the crossing's flash is over
-  if ((pendingDrafts > 0 || (pendingStartPower && run.timeSec > 1)) && isPlaying() && !devPanel.open && !rigStudio.active) openDraft();
+  drafts.tick(dt, run.heavenAwake);
+  if ((drafts.ready || (pendingStartPower && run.timeSec > 1)) && isPlaying() && !devPanel.open && !rigStudio.active) openDraft();
   if (reliquary.inReliquary) {
     mistFadeAlpha = 0.0;
   } else if (mistFadeAlpha < 1.0) {
@@ -2018,10 +2141,12 @@ function animate(now: number): void {
       reliquaryFogBlend = 1.0;
       scene.fog.color.copy(RELIQUARY_FOG_COLOR);
       scene.fog.density = RELIQUARY_FOG_DENSITY;
+      applyLook(1);
     } else if (reliquaryFogBlend > 0.001) {
       reliquaryFogBlend = Math.max(0, reliquaryFogBlend - dt / 0.16);
       scene.fog.color.copy(outdoorFogColor).lerp(RELIQUARY_FOG_COLOR, reliquaryFogBlend);
       scene.fog.density = outdoorFogDensity + (RELIQUARY_FOG_DENSITY - outdoorFogDensity) * reliquaryFogBlend;
+      applyLook(reliquaryFogBlend);
     }
   }
   const movementState = controls.getState();
@@ -2110,6 +2235,7 @@ function animate(now: number): void {
     }
   }
   hud.updateDamageFlash(frameDt);
+  hitMarks.update(dt, throneAngels.playerFacing);
   if (!reliquary.inReliquary && run.isLive) {
     const awake = hordeAwake();
     director.update(dt, run.hordeSec, run.phase === 'holdout', awake, poiCaptures.inRing);
@@ -2156,7 +2282,7 @@ function animate(now: number): void {
   gasBoundary.update(dt, elapsed, gasZone.circle, gasGroundY);
   airships.update(dt, elapsed, camera.position);
   distantArtillery.update(dt, camera.position);
-  setDressing.update(dt, elapsed);
+  setDressing.update(dt, elapsed, camera.position);
   sampler.megaStatues?.update(dt, elapsed);
   sampler.radarArray?.update(elapsed);
   sampler.battleLine?.update(elapsed);
@@ -2207,6 +2333,7 @@ function animate(now: number): void {
   playerHudFrame.hqLine = hqLine;
   playerHudFrame.xpToNext = run.nextCost(gameplay);
   playerHudFrame.feeding = run.feeding(gameplay);
+  playerHudFrame.cardsWaiting = drafts.pending;
   const nearCrate = poiCaptures.nearCrate;
   weaponCard.update(
     isPlaying() ? nearCrate?.drop ?? null : null, nearCrate?.crate.weaponPos ?? null, camera, loadout, gameplay, evolveState()
@@ -2231,6 +2358,24 @@ function animate(now: number): void {
   playerHudFrame.targetDistance = objectives.targetDistance;
   playerHudFrame.inZone = objectives.inZone;
   playerHud.update(run, playerHudFrame);
+  hints.enabled = settings.values.tutorials;
+  if (isPlaying() && !params.flyMode && !rigStudio.active) {
+    const f = hintFrame;
+    f.inHq = reliquary.inReliquary;
+    f.busy = weaponCard.visible;
+    f.speed = movementState.speed;
+    f.dashing = movementState.isDashing;
+    f.dashCharges = movementState.dashCharges;
+    f.sprinting = movementState.isSprinting;
+    f.sliding = movementState.isSliding;
+    f.airJumpsLeft = movementState.airJumpsLeft;
+    f.stamina = movementState.stamina / movementState.maxStamina;
+    f.reloading = loadout.reloadLeft > 0;
+    f.nearestHost = hosts.nearest;
+    f.nearestAhead = hosts.nearestAhead(camera.position, throneAngels.playerFacing);
+    hints.update(dt, f);
+  }
+  playerHud.updateHint(isPlaying() ? hints.current : null);
   if (isDevMode()) timelineEditor.update(frameDt);
   if (isPlaying()) {
     if (godMode) runLog.devUsed('god');

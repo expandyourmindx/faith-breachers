@@ -22,8 +22,18 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   contactCrowdBonus: 0.25, // extra damage for each further body touching the player
   contactCrowdMax: 2, // limit, as a multiple of one body's damage
   hostSpacing: 1.5, // how far apart they walk, relative to body size
-  hostClusterMin: 4,
-  hostClusterMax: 8,
+  // Pack sizes. They only split up what `rate` in the timeline sends, so they do not change how many come.
+  // Mostly small ones: with every pack at 4 to 8, a new player saw nothing but walls of Hosts
+  packSmallMin: 1,
+  packSmallMax: 3,
+  packMediumMin: 4,
+  packMediumMax: 7,
+  packBigMin: 12,
+  packBigMax: 16,
+  packMediumShare: 0.3, // of all but the big ones
+  // A big one is an event: rare, and from where the player looks, so it can be seen coming
+  packBigFrom: 90, // seconds on the horde's clock before the first
+  packBigEvery: 45, // seconds between them, give or take a quarter
   hostSpawnMin: 58, // meters from the player
   hostSpawnMax: 78,
   hostRecycleDistance: 105, // left further behind than this, they come back ahead of the player
@@ -73,6 +83,7 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   xpBase: 5, // XP for level 2
   xpStep: 6, // extra XP for each level after that
   levelUpHeal: 5,
+  draftGapSec: 45, // seconds of play between two stops for cards. Levels earned meanwhile are picked together
   hostXp: 1,
   quickXp: 1,
   toughXp: 6,
@@ -300,6 +311,24 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   gasDamageMax: 10,
   gasDamageRamp: 6, // seconds inside to reach the maximum
   gasWarnDistance: 25,
+
+  // Marks around the crosshair that point at whatever hit the player
+  hitMarkSec: 1.2, // seconds until one is gone
+  hitMarkMergeDeg: 40, // hits closer together than this share a mark
+
+  // Tutorials: key hints that appear when the move would help. See hints.ts
+  hintShowSec: 5, // seconds on screen
+  hintGapSec: 8, // quiet seconds after any hint
+  hintAgainSec: 45, // seconds until the same one may come back
+  hintMaxShows: 3, // ignored this often, a hint gives up for good
+  hintHitSec: 2, // seconds after a Host's touch in which dashing or jumping away is worth a hint
+  hintWalkSec: 5, // seconds of walking, without shooting or being hit, until sprinting is
+  hintIdleSec: 6, // seconds of standing still in the HQ until walking is
+  hintShootRange: 35, // meters to the closest Host
+  hintSlideStamina: 0.35, // share of stamina left in a sprint
+  hintHqWalkSec: 0.7, // seconds of walking in the HQ until Shift is
+  hintSprintSec: 0.5, // a sprint this long counts as knowing how. The nave is too short for much more
+  hintDashes: 3, // so do this many dashes, or one right after a hit
 };
 
 export type GameplayConfig = typeof DEFAULT_GAMEPLAY_CONFIG;
@@ -355,8 +384,15 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['hostFrontGapDeg', 'Open side (degrees)', 0, 300, 5],
     ['hostFrontSec', 'Directions last (s)', 3, 180, 1],
     ['hostSpawnSeen', 'In sight, at least (m)', 20, 100, 1],
-    ['hostClusterMin', 'Group, smallest', 1, 30, 1],
-    ['hostClusterMax', 'Group, largest', 1, 30, 1],
+    ['packSmallMin', 'Small pack, from', 1, 30, 1],
+    ['packSmallMax', 'Small pack, to', 1, 30, 1],
+    ['packMediumMin', 'Medium pack, from', 1, 30, 1],
+    ['packMediumMax', 'Medium pack, to', 1, 30, 1],
+    ['packBigMin', 'Big pack, from', 1, 60, 1],
+    ['packBigMax', 'Big pack, to', 1, 60, 1],
+    ['packMediumShare', 'Medium share', 0, 1, 0.01],
+    ['packBigFrom', 'Big ones from (s)', 0, 900, 10],
+    ['packBigEvery', 'Big one every (s)', 5, 600, 5],
     ['hostSpawnMin', 'Nearest spawn', 20, 150, 1],
     ['hostSpawnMax', 'Farthest spawn', 20, 150, 1],
     ['hostRecycleDistance', 'Recycle distance', 80, 300, 5],
@@ -373,6 +409,7 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['xpBase', 'XP for level 2', 1, 100, 1],
     ['xpStep', 'Extra XP / level', 0, 30, 0.5],
     ['levelUpHeal', 'Level-up heal', 0, 100, 1],
+    ['draftGapSec', 'Between card stops (s)', 0, 180, 5],
     ['killHeal', 'HP per kill', 0, 5, 0.05],
   ]),
   ...folder('XP Shards', [
@@ -609,5 +646,23 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['gasDamageMax', 'Damage/s, late', 0, 50, 0.5],
     ['gasDamageRamp', 'Damage ramp (s)', 0.1, 30, 0.1],
     ['gasWarnDistance', 'Warning distance', 0, 100, 1],
+  ]),
+  ...folder('Hit Direction', [
+    ['hitMarkSec', 'Mark lasts (s)', 0.2, 5, 0.1],
+    ['hitMarkMergeDeg', 'One mark within (degrees)', 5, 120, 5],
+  ]),
+  ...folder('Tutorials', [
+    ['hintShowSec', 'On screen (s)', 1, 15, 0.5],
+    ['hintGapSec', 'Quiet after a hint (s)', 0, 60, 1],
+    ['hintAgainSec', 'Same hint again (s)', 5, 300, 5],
+    ['hintMaxShows', 'Gives up after', 1, 10, 1],
+    ['hintHitSec', 'After a hit (s)', 0.5, 10, 0.5],
+    ['hintWalkSec', 'Sprint: after walking (s)', 1, 60, 1],
+    ['hintIdleSec', 'Walk: after standing (s)', 1, 60, 1],
+    ['hintShootRange', 'Shoot: Host within (m)', 5, 90, 1],
+    ['hintSlideStamina', 'Slide: stamina left', 0.05, 1, 0.05],
+    ['hintHqWalkSec', 'Shift: after walking in the HQ (s)', 0, 20, 0.1],
+    ['hintSprintSec', 'Sprint learned (s)', 0.2, 5, 0.1],
+    ['hintDashes', 'Dash learned (dashes)', 1, 20, 1],
   ]),
 ];

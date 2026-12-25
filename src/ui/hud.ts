@@ -1,5 +1,6 @@
-import { ATMOSPHERE_PRESETS } from '../world/atmosphere';
-import { AtmospherePresetId, BiomeId, WorldParams } from '../world/types';
+import { MOOD_IDS, MOOD_NAMES } from '../world/atmosphereConfig';
+import { PLACE_IDS, PLACES, rollSeed } from '../world/places';
+import { AtmospherePresetId, BiomeId, PlaceId, WorldParams } from '../world/types';
 import { DEFAULT_VIEWMODEL_CONFIG, ViewmodelSystem } from '../player/viewmodel';
 import { ThroneAngelConfig } from '../enemies/throneAngel';
 import { PlayerMovementState, PlayerMovementStats } from './controls';
@@ -17,7 +18,9 @@ export interface RenderOptSettings {
 
 export interface HudCallbacks {
   onParamsChange: (rebuildTerrain: boolean) => void;
-  onSeedChange: (newSeed: string) => void;
+  /** Dev Mode asked for this seed and place. Also holds them for the runs that follow. */
+  onMapChange: (seed: string, place: PlaceId) => void;
+  onMoodChange: (mood: AtmospherePresetId) => void;
   onTeleportBiome: (biome: BiomeId) => void;
   onTeleportMegaStatues: () => void;
   onTeleportRadarArray: () => void;
@@ -52,6 +55,8 @@ const BIOME_LABELS: Record<BiomeId, string> = {
 };
 
 export class WorldHud {
+  /** Shows the map now in play in the F1 World panel. */
+  public syncMap: () => void = () => {};
   private coordsEl: HTMLElement;
   private biomeEl: HTMLElement;
   private chunksEl: HTMLElement;
@@ -344,19 +349,25 @@ export class WorldHud {
               <summary>World & Atmosphere</summary>
               <div class="hud-section-body">
                 <div class="control-group">
+                  <div class="control-label"><span>Place</span></div>
+                  <select id="sel-place">
+                    ${PLACE_IDS.map((id) => `<option value="${id}" ${params.place === id ? 'selected' : ''}>${PLACES[id].name}</option>`).join('')}
+                  </select>
+                </div>
+
+                <div class="control-group">
                   <div class="control-label"><span>World Seed</span></div>
                   <div class="seed-row">
                     <input id="inp-seed" type="text" value="${params.seed}" />
                     <button id="btn-rand-seed" class="btn" type="button">Random</button>
                   </div>
+                  <label class="control-label"><span>Keep this map and mood every run</span><input id="chk-hold-map" type="checkbox" ${params.holdMap ? 'checked' : ''} /></label>
                 </div>
 
                 <div class="control-group">
-                  <div class="control-label"><span>Atmosphere Preset</span></div>
+                  <div class="control-label"><span>Mood</span></div>
                   <select id="sel-atmo">
-                    <option value="overcast" ${params.atmosphere === 'overcast' ? 'selected' : ''}>Overcast Bleak</option>
-                    <option value="crimson" ${params.atmosphere === 'crimson' ? 'selected' : ''}>Crimson Miasma</option>
-                    <option value="beacon" ${params.atmosphere === 'beacon' ? 'selected' : ''}>Beacon Dusk</option>
+                    ${MOOD_IDS.map((id) => `<option value="${id}" ${params.atmosphere === id ? 'selected' : ''}>${MOOD_NAMES[id]}</option>`).join('')}
                   </select>
                 </div>
 
@@ -741,28 +752,35 @@ export class WorldHud {
       }
     });
 
+    const atmoSel = container.querySelector('#sel-atmo') as HTMLSelectElement;
     const seedInput = container.querySelector('#inp-seed') as HTMLInputElement;
     const randBtn = container.querySelector('#btn-rand-seed') as HTMLButtonElement;
+    const placeSel = container.querySelector('#sel-place') as HTMLSelectElement;
+    const holdBox = container.querySelector('#chk-hold-map') as HTMLInputElement;
+    const pickMap = (seed: string): void => callbacks.onMapChange(seed, placeSel.value as PlaceId);
     seedInput.addEventListener('change', () => {
       setWorldStatus('● Unsaved changes', true);
-      callbacks.onSeedChange(seedInput.value.trim() || 'faith-breachers');
+      pickMap(seedInput.value.trim() || 'faith-breachers');
     });
-    randBtn.addEventListener('click', () => {
-      const next = `fb-${Math.random().toString(36).slice(2, 8)}`;
-      seedInput.value = next;
-      callbacks.onSeedChange(next);
+    randBtn.addEventListener('click', () => pickMap(rollSeed()));
+    placeSel.addEventListener('change', () => pickMap(params.seed));
+    holdBox.addEventListener('change', () => {
+      params.holdMap = holdBox.checked;
+      setWorldStatus('● Unsaved changes', true);
     });
-
-    const atmoSel = container.querySelector('#sel-atmo') as HTMLSelectElement;
+    this.syncMap = () => {
+      seedInput.value = params.seed;
+      placeSel.value = params.place;
+      holdBox.checked = params.holdMap;
+      atmoSel.value = params.atmosphere;
+      fogRange.value = String(params.fogDensity);
+      fogVal.textContent = params.fogDensity.toFixed(4);
+    };
     const fogRange = container.querySelector('#rng-fog') as HTMLInputElement;
     const fogVal = container.querySelector('#val-fog')!;
     atmoSel.addEventListener('change', () => {
-      const id = atmoSel.value as AtmospherePresetId;
-      params.atmosphere = id;
-      params.fogDensity = ATMOSPHERE_PRESETS[id].defaultFogDensity;
-      fogRange.value = String(params.fogDensity);
-      fogVal.textContent = params.fogDensity.toFixed(4);
-      callbacks.onParamsChange(false);
+      setWorldStatus('● Unsaved changes', true);
+      callbacks.onMoodChange(atmoSel.value as AtmospherePresetId);
     });
 
     fogRange.addEventListener('input', () => {
