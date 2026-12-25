@@ -77,6 +77,9 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/world/caves.ts`, `caveRoof.ts` | `CaveLand`: nave, halls, roof and its holes; the roof's mesh, stalactites and shafts of light |
 | `src/world/city.ts`, `cityMesh.ts` | `CityLand`: streets and where houses stand, their colliders (`placeHouse`); the houses' meshes and facades |
 | `src/world/front.ts`, `trenchMesh.ts` | `FrontLand`: the trenches, their ramps, and where a Host may step; boards, sandbags, wire and beams |
+| `src/world/pois/*.ts` | One file per POI: where it stands, its models, its colliders. `roadsidePoi.ts` is the base of those beside the road |
+| `src/world/pois/poiKit.ts` | `PoiKit`: collects the parts of a POI and bakes them into one mesh per surface. Also `SmokeColumn`, `sandbag` |
+| `src/world/pois/deadFigures.ts` | `deadFigure`: the hanged, impaled and crawling dead |
 | `src/world/cells.ts` | `Cells`: the plane split among scattered points, for canyons and caves |
 | `src/world/rockMass.ts` | `RockMass`: rock that fills the land, with the open ground cut out of it. Same interface (`Walls`) as `RockWalls` |
 | `src/world/routes.ts` | `Routes`: the way to each player through mazes and trenches |
@@ -296,7 +299,30 @@ Every run gets a new map (`newMap()` in `main.ts`): a random place, never the sa
 - `flooded` lets grass and telegraph poles stand in shallow water. `roadAboveWater` turns the road into a causeway.
 - Ask the sampler where things are: `sampler.breach` for the breach and its direction, `sampler.pois` for the POIs. Not every place has every POI.
 - **Fixed map for testing:** F1 World panel, place and seed. Picking one, or a mood there or in F4, ticks "Keep this map and mood every run" (`holdMap`), which only works in Dev Mode. The seed in `savedWorldParams.json` counts only while it is ticked.
-- **Console, dev server only:** `__FAITH_VIEW__(back, up, side)` puts the camera at the breach facing the Obelisk (negative `back` is outside), `__FAITH_WORLD__()` hands out the sampler, camera, scene and horde. Test at `http://[::1]:<port>` instead of `localhost`: it has its own `localStorage`, so test runs stay out of the user's run data, relics and hints.
+- **Console, dev server only:** `__FAITH_VIEW__(back, up, side)` puts the camera at the breach facing the Obelisk (negative `back` is outside), `__FAITH_WORLD__()` hands out the sampler, camera, scene and horde. `__FAITH_MAP__(place, seed, mood)` builds a map and leaves the HQ, then `__FAITH_POI__(id, dist, angle, up, aim)` stands `dist` meters from a POI, `angle` degrees around it from its trail, looking at height `aim`. Test at `http://[::1]:<port>` instead of `localhost`: it has its own `localStorage`, so test runs stay out of the user's run data, relics and hints.
+
+## Points of Interest
+
+Each POI is built in code after a picture in `Reference Images/` (not in git). **How they look is the user's to decide:** show views, do not restyle one unasked.
+
+| POI | What it is | Picture |
+| --- | --- | --- |
+| Hanging Tree | A huge crown over a mound of roots and bodies, the impaled around it, two abbey ruins | `Hanging Tree`, `Men Impailed By Spikes` |
+| Bombed Temple | A broken temple front glowing red, a pale disc at the end of the crypt | `Bombed out temple`, `Inside Bombed Temple`, `Grave Sites` |
+| Radar Array | Three open lattice dishes, slowly turning | `Radar Dish`, `Stairs Leading somewhere` |
+| Train Depot | Two straight tracks under bent masts, a signal tower, a train that never left. The tracks lead on to the gun of the Battle Line | `Train Depot` |
+| Mega Statues | Two walls of robes with skulls leaning in. In the Trench Front they frame the Obelisk through the breach | `Mega Statues` |
+| Battle Line | Trench, wire, tanks, the railway gun | `Trenches`, `Gas Coming In` |
+| Crashed Airship | A burned-out frame to fight inside of, the tail standing up | None |
+
+- **Build with `PoiKit`:** `kit.box`, `beam`, `tube`, `geo` and so on take a surface and a tint, `kit.at` nests, `kit.build` makes the meshes. Detail costs triangles but no draw calls: the Battle Line went from about 1,400 calls in view to 200. Never add single meshes for detail. Only what moves gets its own.
+- `kit.absorb` bakes objects built the usual way. The Battle Line does that with its guns and tanks.
+- Tints are what you see: `GAIN` makes up for textures that are nearly black, or red in the case of mud.
+- **Bodies and cloth stay dark.** Only Hosts are bone-white, so a pale body reads as an enemy. The statues' skulls are the exception: they are 30 m up.
+- Floors must be all but flush. Player and Hosts walk on the terrain only, and colliders only have a top.
+- Keep every pocket open: the horde and the player need a way through, and the crate needs a clear spot. `npm run maps` does not know the POIs' colliders, so walk around in it.
+- The statues must leave the middle of their corridor free up to the sky, or they hide the Obelisk from the breach.
+- A map holds `WORLD_POINT_LIGHTS` at most: 1 light each for tree, depot and Battle Line, 2 each for temple, airship and statues, 3 for the radar.
 
 ## Moods
 

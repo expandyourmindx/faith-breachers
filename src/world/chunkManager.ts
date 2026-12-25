@@ -506,22 +506,22 @@ export class ChunkManager {
     }
 
     if (this.sampler.radarArray) {
-      this.radarArrayGroup = this.sampler.radarArray.buildGroup(this.assets, this.collisions);
+      this.radarArrayGroup = this.sampler.radarArray.buildGroup(this.assets, this.sampler.seedNum, this.collisions);
       this.scene.add(this.radarArrayGroup);
     }
 
     if (this.sampler.battleLine) {
-      this.battleLineGroup = this.sampler.battleLine.buildGroup(this.assets, this.collisions);
+      this.battleLineGroup = this.sampler.battleLine.buildGroup(this.assets, this.sampler.seedNum, this.collisions);
       this.scene.add(this.battleLineGroup);
     }
 
     if (this.sampler.crashedAirship) {
-      this.crashedAirshipGroup = this.sampler.crashedAirship.buildGroup(this.assets, this.collisions);
+      this.crashedAirshipGroup = this.sampler.crashedAirship.buildGroup(this.assets, this.sampler.seedNum, this.collisions);
       this.scene.add(this.crashedAirshipGroup);
     }
 
     if (this.sampler.bombedTemple) {
-      this.bombedTempleGroup = this.sampler.bombedTemple.buildGroup(this.assets, this.collisions);
+      this.bombedTempleGroup = this.sampler.bombedTemple.buildGroup(this.assets, this.sampler.seedNum, this.collisions);
       this.scene.add(this.bombedTempleGroup);
     }
 
@@ -537,7 +537,8 @@ export class ChunkManager {
     if (this.sampler.trainDepot) {
       this.trainDepotGroup = this.sampler.trainDepot.buildGroup(
         this.assets,
-        (x, z) => this.sampler.sample(x, z, params).height,
+        this.sampler.seedNum,
+        (x, z) => this.sampler.groundHeight(x, z, params),
         params.waterLevel,
         this.collisions
       );

@@ -15,7 +15,7 @@ import { AtmosphereSystem } from './world/atmosphere';
 import { WorldSampler } from './world/biomes';
 import { checkMap } from './world/mapCheck';
 import { SKY_FLARE_MATERIAL, type ObeliskPathLayout } from './world/obeliskPath';
-import { rollPlace, rollSeed } from './world/places';
+import { type PoiId, rollPlace, rollSeed } from './world/places';
 import { ChunkManager } from './world/chunkManager';
 import { DistantArtillerySystem } from './world/distantArtillery';
 import { GasBoundarySystem } from './world/gasBoundary';
@@ -1300,7 +1300,33 @@ if ((import.meta as { env?: { DEV?: boolean } }).env?.DEV) {
       controls.lookAt(layout.obeliskPos.x, b.y + 40, layout.obeliskPos.z);
       return { place: params.place, seed: params.seed };
     },
-    __FAITH_WORLD__: () => ({ sampler, params, camera, controls, scene, renderer, reliquary, hosts }),
+    __FAITH_WORLD__: () => ({ sampler, params, camera, controls, scene, renderer, reliquary, hosts, poiCaptures, collisions: chunkManager.collisions }),
+    /** Loads one map and leaves the HQ. */
+    __FAITH_MAP__: (place: PlaceId, seed: string, mood = params.atmosphere) => {
+      Object.assign(params, { place, seed, atmosphere: mood });
+      run.transition('menu');
+      layOutMap();
+      menu.show('none'); // behind an end screen the world would stand still, without its fog
+      buildMap();
+      startRun();
+      reliquary.exitReliquary();
+    },
+    /** Looks at a POI from `dist` meters away, `angle` degrees around it from its trail. `aim` is a height above its ground. */
+    __FAITH_POI__: (id: PoiId, dist = 45, angle = 0, up = 0, aim = 8) => {
+      const poi = sampler[id];
+      if (!poi) return `not on this map: ${sampler.place.pois.join(', ')}`;
+      if (reliquary.inReliquary) reliquary.exitReliquary();
+      const front = 'roadLink' in poi ? poi.roadLink : poi.gustavLink;
+      const a = Math.atan2(front.x - poi.center.x, front.z - poi.center.z) + (angle * Math.PI) / 180;
+      const x = poi.center.x + Math.sin(a) * dist;
+      const z = poi.center.z + Math.cos(a) * dist;
+      controls.resetMotion();
+      hosts.clear();
+      camera.position.set(x, sampler.groundHeight(x, z, params) + controls.stats.eyeHeight + up, z);
+      controls.lookAt(poi.center.x, poi.groundY + aim, poi.center.z);
+      shadowDirty = true;
+      return sampler.place.id;
+    },
   });
 }
 

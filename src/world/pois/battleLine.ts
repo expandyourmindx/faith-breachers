@@ -3,7 +3,9 @@ import { CollisionWorld } from '../collision';
 import { smoothstep } from '../noise';
 import { Vec2 } from '../obeliskPath';
 import { SharedPropAssets } from '../props';
+import { deadFigure, POSES } from './deadFigures';
 import { PoiSlot } from './poiAllocator';
+import { PoiKit, PoiMaterials, Random, sandbag, seeded, SmokeColumn, Surface, V } from './poiKit';
 
 interface FlickerLight {
   light: THREE.PointLight;
@@ -11,11 +13,23 @@ interface FlickerLight {
   phase: number;
 }
 
-interface SmokePuff {
-  mesh: THREE.Mesh;
-  origin: THREE.Vector3;
-  phase: number;
-  speed: number;
+/** Stands for black holes: muzzles, slits and hatches. Never drawn itself. */
+const DARK = new THREE.MeshBasicMaterial();
+
+/** Earth thrown up behind a trench wall: steep towards the trench, running out lumpy on its other side. */
+function earthBank(side: number, w: number, h: number, length: number): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, length, 4, 4, Math.max(2, Math.round(length / 1.1)));
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+    const out = Math.max(0, (x * side) / w + 0.5);
+    const up = y / h + 0.5;
+    const lump = Math.sin(z * 1.9 + x * 2.3) * 0.12 + Math.sin(z * 0.83 + y * 1.7 + 2) * 0.16;
+    pos.setX(i, x + side * out * (0.75 - up * 1.25 + lump));
+    pos.setY(i, y + up * (lump * 0.6 - out * 0.22));
+  }
+  g.computeVertexNormals();
+  return g;
 }
 
 /**
@@ -34,7 +48,7 @@ export class BattleLinePOI {
   public groundY: number;
 
   private flickers: FlickerLight[] = [];
-  private smokePuffs: SmokePuff[] = [];
+  private smoke: SmokeColumn | null = null;
 
   constructor(slot: PoiSlot, obeliskPos: Vec2) {
     this.center = slot.center;
@@ -70,13 +84,15 @@ export class BattleLinePOI {
     return 1.0 - smoothstep(2.4, 5.0, dist);
   }
 
-  public buildGroup(assets: SharedPropAssets, collisions?: CollisionWorld): THREE.Group {
+  public buildGroup(assets: SharedPropAssets, seed: number, collisions?: CollisionWorld): THREE.Group {
     const root = new THREE.Group();
     root.position.set(this.center.x, this.groundY, this.center.z);
     root.rotation.y = this.yaw;
 
     this.flickers = [];
-    this.smokePuffs = [];
+    this.smoke = null;
+    // Everything still is collected here, then baked into a few meshes
+    const parts = new THREE.Group();
 
     const ironMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color('#666260'),
@@ -137,7 +153,7 @@ export class BattleLinePOI {
     });
 
     // --- 1. MIDDLE ECHELON: Long Timber-Revetted Duckboard Trench Line (84m wide) ---
-    this.buildTrenchLine(root, timberMat, sandbagMat, mudMat, toWorld, collisions);
+    this.buildTrenchLine(parts, timberMat, sandbagMat, mudMat, toWorld, collisions);
 
     // --- 2. REAR ECHELON: 3 Detailed Open-Spoked Heavy WWI Siege Howitzers ---
     const brassMat = new THREE.MeshStandardMaterial({
@@ -161,7 +177,7 @@ export class BattleLinePOI {
       gun.updateMatrixWorld(true);
       const gBox = new THREE.Box3().setFromObject(gun);
       gun.position.y -= gBox.min.y + 0.06;
-      root.add(gun);
+      parts.add(gun);
 
       const w = toWorld(gc.lx, gc.lz);
       collisions?.addCircle(w.x, w.z, 4.2, this.groundY + 5.2);
@@ -170,21 +186,14 @@ export class BattleLinePOI {
     // --- 2b. HERO SKYLINE ANCHOR: Colossal Schwerer Gustav Railway Gun behind the battery ---
     const gustav = this.buildGustavGun(ironMat, rustArmorMat, timberMat, mudMat);
     gustav.position.set(0, 0, -45);
-    root.add(gustav);
+    parts.add(gustav);
     const gw = toWorld(0, -45);
     collisions?.addBox(gw.x, gw.z, 12.0, 42.0, this.yaw, this.groundY + 14.0);
 
     // --- 3. FORWARD ECHELON: Breached Razor-Wire Entanglement Line ---
-    this.buildRazorWireBelt(root, timberMat, wireMat);
+    this.buildRazorWireBelt(parts, timberMat, wireMat);
 
     // --- 4. FORWARD ECHELON: 3 Larger, Properly Grounded Mark IV/V Lozenge Heavy Tanks ---
-    const smokeMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#1c1715'),
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-    });
-    const smokeGeo = new THREE.SphereGeometry(1, 8, 6);
     const tankScale = 1.48; // Imposing ~12m long × 6.8m wide × 4.1m tall heavy siege armor
 
     const tankConfigs = [
@@ -203,7 +212,7 @@ export class BattleLinePOI {
       tank.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(tank);
       tank.position.y -= box.min.y + 0.12;
-      root.add(tank);
+      parts.add(tank);
 
       if (tc.burning) {
         const hatchWorld = new THREE.Vector3(0, 2.55, 0.2);
@@ -213,25 +222,71 @@ export class BattleLinePOI {
         root.add(light);
         this.flickers.push({ light, base: 4.8, phase: i * 1.7 + 0.5 });
 
-        // Drifting dark smoke column rising from the knocked-out hatch
-        for (let p = 0; p < 6; p++) {
-          const puff = new THREE.Mesh(smokeGeo, smokeMat.clone());
-          puff.position.copy(hatchWorld);
-          root.add(puff);
-          this.smokePuffs.push({
-            mesh: puff,
-            origin: hatchWorld.clone(),
-            phase: p / 6,
-            speed: 0.22,
-          });
-        }
+        this.smoke = new SmokeColumn([hatchWorld.clone()], 18, 26, 1.1);
+        root.add(this.smoke.mesh);
       }
 
       const tw = toWorld(tc.lx, tc.lz);
       collisions?.addBox(tw.x, tw.z, 6.2, 12.2, this.yaw + tc.yaw, this.groundY + 4.4);
     }
 
+    const kit = new PoiKit();
+    kit.absorb(parts, new Map<THREE.Material, [Surface, string]>([
+      [ironMat, ['metal', '#6f6966']],
+      [rustArmorMat, ['metal', '#96786a']],
+      [sandbagMat, ['concrete', '#8f8375']],
+      [timberMat, ['wood', '#94806f']],
+      [mudMat, ['mud', '#6e6058']],
+      [brassMat, ['metal', '#a98f52']],
+      [emberMat, ['glow', '#c4501c']],
+      [DARK, ['cloth', '#0c0a09']],
+    ]));
+    this.dressTrench(kit, seeded(seed + 137));
+    kit.build(new PoiMaterials(assets), root);
     return root;
+  }
+
+  /** What makes it a trench of men (`Trenches.jpg`, `Gas Coming In.jpg`): woven walls, bridges, stakes and the fallen. */
+  private dressTrench(kit: PoiKit, random: Random): void {
+    // Branches stacked against the timber
+    for (const [x0, x1, z, s] of [[-39, -27, -2.5, 1], [-22, -10, 2.5, -1], [11, 22, 2.5, -1], [27, 38, -2.5, 1]]) {
+      for (let row = 0; row < 7; row++) {
+        const y = 0.35 + row * 0.24;
+        const pts = Array.from({ length: 9 }, (_, i) => V(x0 + ((x1 - x0) * i) / 8, y + (random() - 0.5) * 0.09, z + s * (1.72 - (i % 2) * 0.12)));
+        kit.tube('wood', '#8a7768', pts, pts.map(() => 0.075 + random() * 0.04), 5);
+      }
+    }
+    // Planks laid across, high enough to run under
+    for (const [x, z] of [[-32, -2.5], [-16, 2.5], [16, 2.5], [32, -2.5]]) {
+      kit.at({ x, y: 2.62, z, ry: (random() - 0.5) * 0.3, rz: (random() - 0.5) * 0.04 }, () => {
+        for (let i = 0; i < 6; i++) if (random() > 0.12) kit.box('wood', '#94806f', (i - 2.5) * 0.36, 0, 0, 0.32, 0.1, 6.4, { rx: (random() - 0.5) * 0.02 });
+        for (const o of [-2, 2]) kit.box('wood', '#6f5f53', 0, -0.13, o, 2.4, 0.16, 0.2);
+      });
+    }
+    // Knife rests: crossed stakes on a pole, wound with wire
+    for (let i = 0; i < 15; i++) {
+      const x = -41 + i * 5.9 + (random() - 0.5) * 2;
+      const z = 17 + (random() - 0.5) * 3.5;
+      if ([-24, 2, 28].some((t) => Math.abs(x - t) < 6)) continue;
+      kit.at({ x, z, ry: (random() - 0.5) * 0.9, rz: (random() - 0.5) * 0.12 }, () => {
+        kit.tube('wood', '#7d6b5e', [V(-2, 0.85, 0), V(2, 0.85, 0)], [0.07, 0.07], 5);
+        for (const o of [-1.7, 0, 1.7]) {
+          for (const s of [-1, 1]) kit.tube('wood', '#7d6b5e', [V(o, -0.1, s * 0.95), V(o + 0.1, 1.85, -s * 0.95)], [0.07, 0.035], 5);
+        }
+        const coil = Array.from({ length: 26 }, (_, k) => V(-2 + k * 0.16, 0.95 + Math.sin(k * 1.3) * 0.55, Math.cos(k * 1.3) * 0.55));
+        kit.wire(coil);
+      });
+    }
+    // Staked among the wire, and those who only made it halfway back
+    for (const [x, z] of [[-34, 11.2], [-14, 13.8], [-11, 9], [12, 11.5], [17, 14], [37, 9.2]]) {
+      kit.tube('wood', '#7d6b5e', [V(x, -0.3, z), V(x + 0.08, 1.4, z), V(x + 0.15, 2.7, z + 0.1)], [0.1, 0.08, 0.02], 6);
+      kit.at({ x, y: 1.5, z, ry: random() * 6.28, rx: 0.5 + random() * 0.4, scale: 1.05 }, () => deadFigure(kit, POSES.impaled, random, random() < 0.5));
+    }
+    for (let i = 0; i < 12; i++) {
+      kit.at({ x: (random() - 0.5) * 74, y: -0.22, z: 6.5 + random() * 30, ry: random() * 6.28, rz: (random() - 0.5) * 0.7, scale: 1.05 }, () => deadFigure(kit, POSES.crawling, random));
+    }
+    // Shells and boxes stacked behind the parapet
+    for (let i = 0; i < 16; i++) kit.box('wood', '#8a7768', -36 + random() * 72, 0.3, -8 - random() * 8, 1.1, 0.6, 0.7, { ry: random() * 3 });
   }
 
   private buildTrenchLine(
@@ -260,7 +315,7 @@ export class BattleLinePOI {
     const wallH = 2.05;
     const plankGeo = new THREE.BoxGeometry(3.2, 0.12, 0.42);
     const postGeo = new THREE.BoxGeometry(0.18, 2.35, 0.18);
-    const bagGeo = new THREE.BoxGeometry(1.18, 0.36, 0.64);
+    const bagGeo = sandbag(1.28, 0.42, 0.72);
 
     // Corner junction floor squares so turns are completely continuous & gap-free
     for (const c of corners) {
@@ -338,7 +393,7 @@ export class BattleLinePOI {
           segGroup.add(wall);
 
           // Earthwork sloped outer berm backing the wall
-          const berm = new THREE.Mesh(new THREE.BoxGeometry(2.3, wallH * 0.82, actualLen + 0.8), mudMat);
+          const berm = new THREE.Mesh(earthBank(side, 2.3, wallH * 0.86, actualLen + 0.8), mudMat);
           berm.position.set(side * (halfW + 1.35), wallH * 0.36, actualCenterZ);
           segGroup.add(berm);
 
@@ -356,7 +411,7 @@ export class BattleLinePOI {
             fireStep.position.set(side * (halfW - 0.42), 0.28, actualCenterZ);
             segGroup.add(fireStep);
 
-            for (let row = 0; row < 2; row++) {
+            for (let row = 0; row < 3; row++) {
               const rowOffset = row * 0.58;
               for (let bz = actualCenterZ - actualLen * 0.48 + rowOffset; bz <= actualCenterZ + actualLen * 0.48; bz += 1.22) {
                 const bag = new THREE.Mesh(bagGeo, sandbagMat);
@@ -402,7 +457,7 @@ export class BattleLinePOI {
     emberMat: THREE.Material | null
   ): THREE.Group {
     const g = new THREE.Group();
-    const darkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#0d0a09') });
+    const darkMat = DARK;
 
     // Extruded rhomboid lozenge track frame profile
     const shape = new THREE.Shape();
@@ -522,13 +577,13 @@ export class BattleLinePOI {
     brassMat: THREE.Material
   ): THREE.Group {
     const g = new THREE.Group();
-    const darkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#0c0a09') });
+    const darkMat = DARK;
 
     // Double-stacked curved rear sandbag firing arc
     for (let row = 0; row < 2; row++) {
       for (let i = -3; i <= 3; i++) {
         const a = (i / 3) * 0.92;
-        const bag = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.38, 0.72), sandbagMat);
+        const bag = new THREE.Mesh(sandbag(1.46, 0.44, 0.8), sandbagMat);
         bag.position.set(Math.sin(a) * 4.55, 0.2 + row * 0.34, -Math.cos(a) * 2.5 - 1.35);
         bag.rotation.y = a + row * 0.04;
         g.add(bag);
@@ -681,7 +736,7 @@ export class BattleLinePOI {
     mudMat: THREE.Material
   ): THREE.Group {
     const g = new THREE.Group();
-    const darkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#0c0a09') });
+    const darkMat = DARK;
 
     // Gravel ballast bed + twin parallel steel railway tracks (70m long)
     const ballast = new THREE.Mesh(new THREE.BoxGeometry(14.5, 0.45, 72), mudMat);
@@ -928,15 +983,6 @@ export class BattleLinePOI {
         f.base * (0.76 + Math.sin(elapsed * 7.8 + f.phase) * 0.18 + Math.sin(elapsed * 14.5) * 0.08);
     }
 
-    for (const sp of this.smokePuffs) {
-      const t = (sp.phase + elapsed * sp.speed) % 1.0;
-      sp.mesh.position.set(
-        sp.origin.x + Math.sin(elapsed * 0.8 + sp.phase * 6.0) * 1.4 + t * 2.6,
-        sp.origin.y + t * 9.5,
-        sp.origin.z + Math.cos(elapsed * 0.7 + sp.phase * 5.0) * 0.8
-      );
-      sp.mesh.scale.setScalar(0.65 + t * 2.5);
-      (sp.mesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(t * Math.PI) * 0.42;
-    }
+    this.smoke?.update(elapsed);
   }
 }

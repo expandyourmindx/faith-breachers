@@ -4,6 +4,7 @@ import { smoothstep } from '../noise';
 import { Vec2 } from '../obeliskPath';
 import { BattleLinePOI } from './battleLine';
 import { SharedPropAssets } from '../props';
+import { localToWorld, PoiKit, PoiMaterials, Random, seeded, V } from './poiKit';
 import { GAS_START_RADIUS, WorldParams } from '../types';
 
 export interface RailSample {
@@ -13,10 +14,34 @@ export interface RailSample {
   dirZ: number;
 }
 
+const STEEL = '#6f6763';
+const RUST = '#96705d';
+const DARK = '#4a4341';
+const POLE = '#57504c';
+const CONCRETE = '#8a8482';
+const TIMBER = '#8d7a6b';
+const GRAVEL = '#8f7d70';
+
+/** The two tracks lie this far left and right of the middle, and their rails this far apart. */
+const TRACK = 3.7;
+const GAUGE = 1.8;
+/** The yard, along z in the depot's own space. It joins the line to the gun at its far end. */
+const YARD_FROM = -46;
+const YARD_TO = 26;
+/** Masts of the overhead line: meters apart, their height, and where the wire hangs. */
+const MAST_GAP = 19;
+const MAST = 10.4;
+const WIRE = 7.6;
+
+/** A point on the railway: where it is, how high the ground is there, and which way the track runs. */
+interface Along {
+  p: THREE.Vector3;
+  yaw: number;
+}
+
 /**
- * POI #7: Abandoned Train Depot & Derelict Armored Railcars,
- * physically linked by a continuous twin steel railway line + overhead catenary gantries
- * straight into the rear of the Schwerer Gustav railway gun (`Train Depot.jpg`).
+ * The Train Depot (`Train Depot.jpg`): two tracks running dead straight into the haze under a line of bent masts, a
+ * signal tower standing alone beside them, and a train that never left. The line goes on to the railway gun.
  */
 export class TrainDepotPOI {
   public readonly center: Vec2;
@@ -27,7 +52,7 @@ export class TrainDepotPOI {
   public groundY: number;
   public readonly railSamples: RailSample[] = [];
 
-  private lanternLight: THREE.PointLight | null = null;
+  private lamp: THREE.PointLight | null = null;
 
   constructor(
     battleLine: BattleLinePOI,
@@ -142,345 +167,325 @@ export class TrainDepotPOI {
 
   public buildGroup(
     assets: SharedPropAssets,
-    sampleHeight: (x: number, z: number) => number,
+    seed: number,
+    groundHeight: (x: number, z: number) => number,
     waterLevel: number,
     collisions?: CollisionWorld
   ): THREE.Group {
-    const worldRoot = new THREE.Group();
-
-    const steelMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#2c2827'),
-      map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.25,
-      roughness: 0.72,
-      metalness: 0.56,
-      flatShading: true,
-    });
-    const rustMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#8c624f'),
-      map: assets.textures.metalAlbedo,
-      normalMap: assets.textures.metalNormal,
-      normalScale: new THREE.Vector2(1.15, 1.15),
-      roughnessMap: assets.textures.metalRoughness,
-      roughness: 0.88,
-      metalness: 0.42,
-    });
-    const concreteMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#857a72'),
-      map: assets.textures.concreteAlbedo,
-      normalMap: assets.textures.concreteNormal,
-      normalScale: new THREE.Vector2(1.1, 1.1),
-      roughnessMap: assets.textures.concreteRoughness,
-      roughness: 0.92,
-    });
-    const timberMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#756050'),
-      map: assets.textures.barkAlbedo,
-      normalMap: assets.textures.barkNormal,
-      normalScale: new THREE.Vector2(1.0, 1.0),
-      roughnessMap: assets.textures.barkRoughness,
-      roughness: 0.94,
-    });
-    const ballastMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#594a3f'),
-      map: assets.textures.mudAlbedo,
-      normalMap: assets.textures.mudNormal,
-      normalScale: new THREE.Vector2(1.15, 1.15),
-      roughnessMap: assets.textures.mudRoughness,
-      roughness: 0.95,
-    });
-    const windowGlowMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#ff8e38'),
-    });
-    const wireMat = new THREE.LineBasicMaterial({
-      color: new THREE.Color('#1a1817'),
-      transparent: true,
-      opacity: 0.8,
-    });
-
-    // --- 1. CONTINUOUS RAILWAY LINE + CATENARY GANTRY POLES LINKING DEPOT TO GUSTAV GUN ---
-    this.buildConnectingRailway(worldRoot, steelMat, timberMat, ballastMat, wireMat, sampleHeight, waterLevel);
-
-    // --- 2. DEPOT COMPOUND (Platform, Signal Control Tower, Freight Shed, Locomotive & Boxcars) ---
-    const depot = new THREE.Group();
-    depot.position.set(this.center.x, this.groundY, this.center.z);
-    depot.rotation.y = this.yaw;
-
-    const cosY = Math.cos(this.yaw);
-    const sinY = Math.sin(this.yaw);
-    const toWorld = (lx: number, lz: number): { x: number; z: number } => ({
-      x: this.center.x + lx * cosY + lz * sinY,
-      z: this.center.z - lx * sinY + lz * cosY,
-    });
-
-    // Depot yard ballast & twin heavy tracks running through the station (+Z points to Gustav)
-    const yardBed = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.5, 58.0), ballastMat);
-    yardBed.position.y = 0.08;
-    depot.add(yardBed);
-
-    const sleeperGeo = new THREE.BoxGeometry(12.2, 0.2, 0.42);
-    for (let z = -27; z <= 27; z += 2.1) {
-      const s = new THREE.Mesh(sleeperGeo, timberMat);
-      s.position.set(0, 0.34, z);
-      depot.add(s);
-    }
-    const railGeo = new THREE.BoxGeometry(0.28, 0.3, 56.0);
-    for (const rx of [-4.6, -2.8, 2.8, 4.6]) {
-      const rail = new THREE.Mesh(railGeo, steelMat);
-      rail.position.set(rx, 0.56, 0);
-      depot.add(rail);
-    }
-
-    // Crumbling concrete loading platform along the right (+X) side
-    const platform = new THREE.Mesh(new THREE.BoxGeometry(9.5, 1.5, 42.0), concreteMat);
-    platform.position.set(11.6, 0.55, 0);
-    depot.add(platform);
-    const pw = toWorld(11.6, 0);
-    collisions?.addBox(pw.x, pw.z, 9.5, 42.0, this.yaw, this.groundY + 1.4);
-
-    // Ruined freight shed canopy & steel girders on the loading platform
-    for (let z = -16; z <= 16; z += 8.0) {
-      for (const sx of [8.2, 14.8]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, 6.2, 0.45), steelMat);
-        post.position.set(sx, 4.1, z);
-        depot.add(post);
-      }
-      const truss = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.4, 0.4), steelMat);
-      truss.position.set(11.5, 7.1, z);
-      depot.add(truss);
-    }
-    const shedRoof = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.32, 26.0), rustMat);
-    shedRoof.position.set(11.5, 7.35, -4.0);
-    shedRoof.rotation.z = -0.06;
-    depot.add(shedRoof);
-
-    // Tall signal control tower breaking the skyline (matching Train Depot.jpg!)
-    const towerX = -12.5;
-    const towerZ = -8.0;
-    const towerBase = new THREE.Mesh(new THREE.BoxGeometry(6.2, 11.2, 6.2), concreteMat);
-    towerBase.position.set(towerX, 5.2, towerZ);
-    depot.add(towerBase);
-
-    const towerCab = new THREE.Mesh(new THREE.BoxGeometry(7.4, 3.8, 7.4), concreteMat);
-    towerCab.position.set(towerX, 12.2, towerZ);
-    depot.add(towerCab);
-
-    const towerRoof = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.55, 8.4), steelMat);
-    towerRoof.position.set(towerX, 14.3, towerZ);
-    depot.add(towerRoof);
-
-    // Lit amber observation windows ringing the control tower cab
-    const winStripA = new THREE.Mesh(new THREE.BoxGeometry(6.6, 1.45, 7.55), windowGlowMat);
-    winStripA.position.set(towerX, 12.5, towerZ);
-    depot.add(winStripA);
-    const winStripB = new THREE.Mesh(new THREE.BoxGeometry(7.55, 1.45, 6.6), windowGlowMat);
-    winStripB.position.set(towerX, 12.5, towerZ);
-    depot.add(winStripB);
-
-    const lantern = new THREE.PointLight(new THREE.Color('#ff8e38'), 4.8, 42, 1.3);
-    lantern.position.set(towerX + 3.8, 12.5, towerZ);
-    depot.add(lantern);
-    this.lanternLight = lantern;
-
-    const tw = toWorld(towerX, towerZ);
-    collisions?.addBox(tw.x, tw.z, 6.8, 6.8, this.yaw, this.groundY + 14.8);
-
-    // --- 3. Derelict Armored Steam Locomotive + 2 Rusted Boxcars ---
-    const loco = this.buildArmoredLocomotive(steelMat, rustMat, windowGlowMat);
-    loco.position.set(0, 0.7, 12.0);
-    depot.add(loco);
-    const lw = toWorld(0, 12.0);
-    collisions?.addBox(lw.x, lw.z, 4.4, 13.5, this.yaw, this.groundY + 5.6);
-
-    for (let c = 0; c < 2; c++) {
-      const bz = -3.5 - c * 13.5;
-      const car = this.buildBoxcar(rustMat, steelMat);
-      car.position.set(0, 0.7, bz);
-      if (c === 1) car.rotation.z = 0.08; // Slightly derailed rear car
-      depot.add(car);
-      const bw = toWorld(0, bz);
-      collisions?.addBox(bw.x, bw.z, 4.0, 11.2, this.yaw, this.groundY + 4.8);
-    }
-
-    worldRoot.add(depot);
-    return worldRoot;
-  }
-
-  private buildConnectingRailway(
-    root: THREE.Group,
-    steelMat: THREE.Material,
-    timberMat: THREE.Material,
-    ballastMat: THREE.Material,
-    wireMat: THREE.LineBasicMaterial,
-    sampleHeight: (x: number, z: number) => number,
-    waterLevel: number
-  ): void {
-    const pts = this.railSamples;
-    const wireTipsL: THREE.Vector3[] = [];
-    const wireTipsR: THREE.Vector3[] = [];
-
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i];
-      const b = pts[i + 1];
-      const mx = (a.x + b.x) * 0.5;
-      const mz = (a.z + b.z) * 0.5;
-      const ha = Math.max(sampleHeight(a.x, a.z), waterLevel + 0.55);
-      const hb = Math.max(sampleHeight(b.x, b.z), waterLevel + 0.55);
-      const my = (ha + hb) * 0.5;
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const segLen = Math.hypot(dx, dz) + 0.25;
-      const yaw = Math.atan2(dx, dz);
-      const pitch = Math.atan2(hb - ha, segLen);
-
-      const seg = new THREE.Group();
-      seg.position.set(mx, my, mz);
-      seg.rotation.y = yaw;
-
-      const sloped = new THREE.Group();
-      sloped.rotation.x = -pitch;
-
-      const bed = new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.55, segLen), ballastMat);
-      bed.position.y = -0.15;
-      sloped.add(bed);
-
-      const sleeper = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.2, 0.42), timberMat);
-      sleeper.position.y = 0.2;
-      sloped.add(sleeper);
-
-      for (const rx of [-4.6, -2.8, 2.8, 4.6]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, segLen), steelMat);
-        rail.position.set(rx, 0.38, 0);
-        sloped.add(rail);
-      }
-
-      seg.add(sloped);
-      root.add(seg);
-
-      // Overhead catenary gantry poles every ~6th segment (~22m) echoing Train Depot.jpg
-      if (i % 6 === 0) {
-        const gantry = new THREE.Group();
-        gantry.position.set(a.x, ha, a.z);
-        gantry.rotation.y = yaw;
-
-        for (const side of [-6.8, 6.8]) {
-          const pole = new THREE.Mesh(new THREE.BoxGeometry(0.38, 10.5, 0.38), steelMat);
-          pole.position.set(side, 5.2, 0);
-          gantry.add(pole);
-        }
-        const cross = new THREE.Mesh(new THREE.BoxGeometry(14.2, 0.36, 0.36), steelMat);
-        cross.position.set(0, 9.8, 0);
-        gantry.add(cross);
-
-        root.add(gantry);
-        gantry.updateMatrixWorld(true);
-        wireTipsL.push(new THREE.Vector3(-3.7, 9.6, 0).applyMatrix4(gantry.matrixWorld));
-        wireTipsR.push(new THREE.Vector3(3.7, 9.6, 0).applyMatrix4(gantry.matrixWorld));
-      }
-    }
-
-    // Sagging overhead catenary wires running from Depot straight to Gustav Gun
-    const addSag = (p0: THREE.Vector3, p1: THREE.Vector3): void => {
-      const mid = p0.clone().lerp(p1, 0.5);
-      mid.y -= Math.min(2.2, p0.distanceTo(p1) * 0.055);
-      const curve = new THREE.QuadraticBezierCurve3(p0, mid, p1);
-      root.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(8)), wireMat));
+    const random = seeded(seed + 313);
+    const materials = new PoiMaterials(assets);
+    const kit = new PoiKit();
+    const toWorld = localToWorld(this.center, this.yaw);
+    const solid = (x: number, z: number, w: number, d: number, top: number, turn = 0): void => {
+      const at = toWorld(x, z);
+      collisions?.addBox(at.x, at.z, w, d, this.yaw + turn, this.groundY + top);
     };
-    for (let i = 0; i < wireTipsL.length - 1; i++) {
-      addSag(wireTipsL[i], wireTipsL[i + 1]);
-      addSag(wireTipsR[i], wireTipsR[i + 1]);
+
+    // The whole line, from where it sinks into the ash behind the depot to the gun
+    const line: Along[] = [];
+    for (let z = YARD_FROM; z < YARD_TO - 1; z += 3) {
+      const w = toWorld(0, z);
+      line.push({ p: V(w.x, this.groundY, w.z), yaw: this.yaw });
+    }
+    for (const s of this.railSamples) {
+      line.push({ p: V(s.x, Math.max(groundHeight(s.x, s.z), waterLevel + 0.55), s.z), yaw: Math.atan2(s.dirX, s.dirZ) });
+    }
+    this.buildTracks(kit, line, random);
+    this.buildMasts(kit, line, random);
+
+    kit.at({ x: this.center.x, y: this.groundY, z: this.center.z, ry: this.yaw }, () => {
+      this.buildTower(kit, random);
+      this.buildPlatform(kit, random);
+      kit.at({ x: TRACK, y: 0.7, z: 11 }, () => buildLocomotive(kit));
+      kit.at({ x: TRACK, y: 0.7, z: -2.6 }, () => buildBoxcar(kit, random));
+      // One wagon thrown off the other track and onto its side
+      kit.at({ x: -9.4, y: 1.55, z: 9, ry: 0.42, rz: 1.45 }, () => kit.at({ y: -2.1 }, () => buildBoxcar(kit, random)));
+      this.buildYard(kit, random);
+    });
+    solid(TRACK, 11, 3.4, 13.4, 5.2);
+    solid(TRACK, -2.6, 3.3, 11, 4.6);
+    solid(-9.4, 9, 4.6, 10.6, 3.2, 0.42);
+    solid(TOWER.x, TOWER.z, 5.8, 5.8, 15);
+    solid(PLATFORM.x, PLATFORM.z, PLATFORM.w, PLATFORM.d, 1.3);
+
+    const root = kit.build(materials);
+    // One lamp is still burning in the tower
+    const lamp = new THREE.PointLight(new THREE.Color('#ff8e4a'), 26, 34, 1.4);
+    const at = toWorld(TOWER.x + 4.4, TOWER.z + 2);
+    lamp.position.set(at.x, this.groundY + 12.4, at.z);
+    root.add(lamp);
+    this.lamp = lamp;
+    return root;
+  }
+
+  private buildTracks(kit: PoiKit, line: Along[], random: Random): void {
+    for (let i = 0; i < line.length - 1; i++) {
+      const a = line[i];
+      const b = line[i + 1];
+      const mid = a.p.clone().lerp(b.p, 0.5);
+      const flat = Math.hypot(b.p.x - a.p.x, b.p.z - a.p.z);
+      const length = a.p.distanceTo(b.p);
+      kit.at({ x: mid.x, y: mid.y, z: mid.z, ry: Math.atan2(b.p.x - a.p.x, b.p.z - a.p.z), rx: -Math.atan2(b.p.y - a.p.y, flat) }, () => {
+        // Low shoulders of gravel, deep enough that no gap shows under them on a slope
+        kit.quad('mud', GRAVEL, V(-6.6, -0.2, length / 2 + 0.1), V(-5.4, 0.2, length / 2 + 0.1), V(-5.4, 0.2, -length / 2 - 0.1), V(-6.6, -0.2, -length / 2 - 0.1));
+        kit.quad('mud', GRAVEL, V(5.4, 0.2, length / 2 + 0.1), V(6.6, -0.2, length / 2 + 0.1), V(6.6, -0.2, -length / 2 - 0.1), V(5.4, 0.2, -length / 2 - 0.1));
+        kit.quad('mud', GRAVEL, V(-5.4, 0.2, length / 2 + 0.1), V(5.4, 0.2, length / 2 + 0.1), V(5.4, 0.2, -length / 2 - 0.1), V(-5.4, 0.2, -length / 2 - 0.1));
+        for (const s of [-1, 1]) {
+          const n = Math.max(1, Math.round(length / 0.95));
+          for (let k = 0; k < n; k++) {
+            if (random() < 0.05) continue;
+            kit.box('wood', TIMBER, s * TRACK + (random() - 0.5) * 0.12, 0.24, ((k + 0.5) / n - 0.5) * length, 2.9, 0.2, 0.34, { ry: (random() - 0.5) * 0.06 });
+          }
+          for (const r of [-1, 1]) {
+            const x = s * TRACK + (r * GAUGE) / 2;
+            // Foot, web and head, so the rail has a bright edge
+            kit.box('metal', DARK, x, 0.37, 0, 0.24, 0.05, length + 0.06);
+            kit.box('metal', DARK, x, 0.45, 0, 0.07, 0.16, length + 0.06);
+            kit.box('metal', '#a59b96', x, 0.55, 0, 0.14, 0.07, length + 0.06);
+          }
+        }
+      });
     }
   }
 
-  private buildArmoredLocomotive(
-    steelMat: THREE.Material,
-    rustMat: THREE.Material,
-    glowMat: THREE.Material
-  ): THREE.Group {
-    const g = new THREE.Group();
-
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.1, 13.0), steelMat);
-    frame.position.y = 1.05;
-    g.add(frame);
-
-    // Armored boiler cylinder facing +Z (toward Gustav Gun)
-    const boiler = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.48, 8.2, 14), rustMat);
-    boiler.rotation.x = Math.PI / 2;
-    boiler.position.set(0, 2.75, 1.9);
-    g.add(boiler);
-
-    // Smokestack
-    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.36, 1.8, 8), steelMat);
-    stack.position.set(0, 4.6, 4.8);
-    g.add(stack);
-
-    // Armored engineer cab
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(4.1, 3.2, 4.2), rustMat);
-    cab.position.set(0, 3.15, -3.9);
-    g.add(cab);
-
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.32, 4.8), steelMat);
-    roof.position.set(0, 4.85, -3.9);
-    g.add(roof);
-
-    // Dim warm amber headlamp
-    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.25, 8), glowMat);
-    lamp.rotation.x = Math.PI / 2;
-    lamp.position.set(0, 3.35, 6.08);
-    g.add(lamp);
-
-    // Heavy front cowcatcher plow
-    const plow = new THREE.Mesh(new THREE.ConeGeometry(2.0, 1.6, 4), steelMat);
-    plow.rotation.y = Math.PI / 4;
-    plow.rotation.x = Math.PI * 0.45;
-    plow.position.set(0, 0.65, 6.8);
-    g.add(plow);
-
-    // Steel driving wheels
-    const wGeo = new THREE.CylinderGeometry(0.82, 0.82, 0.34, 12);
-    wGeo.rotateZ(Math.PI / 2);
-    for (const side of [-1.95, 1.95]) {
-      for (const wz of [-4.2, -1.8, 0.8, 3.4]) {
-        const w = new THREE.Mesh(wGeo, steelMat);
-        w.position.set(side, 0.82, wz);
-        g.add(w);
+  /** One mast per track, each reaching over its own with a bent arm, and the ladder of wires between them. */
+  private buildMasts(kit: PoiKit, line: Along[], random: Random): void {
+    const last: Array<THREE.Vector3 | null> = [null, null];
+    let since = MAST_GAP * 0.6;
+    for (let i = 1; i < line.length; i++) {
+      since += line[i].p.distanceTo(line[i - 1].p);
+      if (since < MAST_GAP) continue;
+      since = 0;
+      const { p, yaw } = line[i];
+      for (const [k, s] of [-1, 1].entries()) {
+        const fallen = random() < 0.08;
+        kit.at({ x: p.x, y: p.y, z: p.z, ry: yaw }, () => {
+          kit.at({ x: s * 7.1, y: -0.4, rz: (random() - 0.5) * 0.09 + (fallen ? s * 0.5 : 0), rx: (random() - 0.5) * 0.07 }, () => {
+            const arm = -s * 3.9;
+            kit.tube('metal', POLE, [V(0, 0, 0), V(0, MAST * 0.6, 0), V(0, MAST, 0)], [0.27, 0.22, 0.16], 8);
+            kit.box('concrete', CONCRETE, 0, 0.35, 0, 0.95, 0.7, 0.95);
+            kit.box('metal', POLE, 0, MAST + 0.05, 0, 0.5, 0.55, 0.42);
+            // Arm, brace and the curved stay under it
+            kit.beam('metal', POLE, V(-arm * 0.12, MAST - 0.15, 0), V(arm * 1.15, MAST - 0.35, 0), 0.16);
+            kit.beam('metal', POLE, V(0, MAST - 3.3, 0), V(arm * 0.96, MAST - 0.4, 0), 0.13);
+            const bend = [V(0, MAST - 3.4, 0), V(arm * 0.18, MAST - 3.5, 0), V(arm * 0.3, MAST - 3, 0), V(arm * 0.32, MAST - 2.4, 0)];
+            kit.tube('metal', POLE, bend, bend.map(() => 0.04), 4);
+            kit.beam('metal', POLE, V(arm * 0.45, MAST - 2, 0), V(arm * 1.02, WIRE + 0.55, 0), 0.08);
+            kit.tube('cloth', '#2a2422', [V(arm, MAST - 0.4, 0), V(arm, MAST - 0.95, 0)], [0.13, 0.13], 6);
+          });
+        });
+        // Wires stay with the arm's end, wherever that has gone
+        const end = V(s * 7.1 - s * 3.9, 0, 0).applyAxisAngle(V(0, 1, 0), yaw).add(p);
+        if (fallen) {
+          const from = last[k];
+          if (from) kit.cable(from.clone().setY(from.y + MAST - 1.4), end.clone().setY(end.y + 0.3), 0.4, 6);
+          last[k] = null;
+          continue;
+        }
+        const from = last[k];
+        if (from) catenary(kit, from, end, random);
+        last[k] = end;
       }
     }
-
-    return g;
   }
 
-  private buildBoxcar(rustMat: THREE.Material, steelMat: THREE.Material): THREE.Group {
-    const g = new THREE.Group();
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.6, 10.6), steelMat);
-    chassis.position.y = 0.9;
-    g.add(chassis);
-
-    const body = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.1, 10.4), rustMat);
-    body.position.y = 2.7;
-    g.add(body);
-
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.35, 10.8), steelMat);
-    roof.position.y = 4.35;
-    g.add(roof);
-
-    const wGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.3, 10);
-    wGeo.rotateZ(Math.PI / 2);
-    for (const side of [-1.8, 1.8]) {
-      for (const wz of [-3.6, 3.6]) {
-        const w = new THREE.Mesh(wGeo, steelMat);
-        w.position.set(side, 0.55, wz);
-        g.add(w);
+  private buildTower(kit: PoiKit, random: Random): void {
+    kit.at({ x: TOWER.x, z: TOWER.z }, () => {
+      const wall = CONCRETE;
+      kit.box('concrete', wall, 0, 4.9, 0, 5.4, 10.6, 5.4);
+      kit.box('concrete', wall, -3.9, 1.6, 0.6, 3.2, 4, 4);
+      kit.box('concrete', '#a09a98', -3.9, 3.7, 0.6, 3.6, 0.25, 4.4);
+      // The cabin hangs out over the tracks
+      kit.box('concrete', wall, 0.75, 12.1, 0, 7.3, 4.2, 6.6);
+      kit.box('concrete', '#a09a98', 0.75, 10.1, 0, 7.6, 0.3, 6.9);
+      for (const z of [-2, 2]) kit.beam('concrete', wall, V(2.6, 8.4, z), V(4.2, 10, z), 0.45);
+      kit.box('concrete', '#a09a98', 0.75, 14.35, 0, 8.6, 0.36, 7.9);
+      kit.box('metal', DARK, 0.75, 14.6, 0, 8.2, 0.14, 7.5);
+      // A band of windows, black but for one lit pane
+      const pane = (x: number, z: number, side: boolean, lit: boolean): void => {
+        kit.box(lit ? 'glow' : 'cloth', lit ? '#c4743a' : '#0d0b0b', x, 12.75, z, side ? 0.08 : 1.02, 1.5, side ? 1.02 : 0.08);
+      };
+      for (let i = 0; i < 5; i++) {
+        const o = -2.36 + i * 1.18;
+        pane(4.42, o, true, i === 3);
+        pane(0.75 + o, 3.32, false, false);
+        pane(0.75 + o, -3.32, false, false);
+        kit.box('metal', POLE, 4.46, 12.75, o - 0.59, 0.12, 1.6, 0.1);
+        for (const z of [-3.36, 3.36]) kit.box('metal', POLE, 0.75 + o - 0.59, 12.75, z, 0.1, 1.6, 0.12);
       }
-    }
+      kit.box('metal', POLE, 4.46, 12.75, 0, 0.1, 0.08, 6);
+      // Balcony over the tracks
+      kit.box('metal', DARK, 5.1, 10.2, 0, 1.4, 0.14, 6.4);
+      for (const h of [0.55, 1.1]) kit.beam('metal', POLE, V(5.75, 10.2 + h, -3.2), V(5.75, 10.2 + h, 3.2), 0.07);
+      for (let z = -3.2; z <= 3.21; z += 1.28) kit.beam('metal', POLE, V(5.75, 10.2, z), V(5.75, 11.3, z), 0.07);
+      // Small windows down the shaft, a door, the letters' plate, mast and aerial
+      for (const [y, z] of [[3.4, -1.2], [6.4, 1.1], [8.6, -0.9]]) kit.box('cloth', '#0d0b0b', 2.72, y, z, 0.08, 1.15, 0.8);
+      kit.box('metal', DARK, 2.72, 1, 1.4, 0.1, 2.2, 1.1);
+      kit.tube('metal', POLE, [V(-1.6, 14.5, -1.4), V(-1.6, 18.6, -1.4)], [0.07, 0.03], 5);
+      kit.tube('metal', POLE, [V(3, 14.5, 2), V(3, 16, 2)], [0.05, 0.03], 5);
+      for (const y of [16.2, 17.2]) kit.beam('metal', POLE, V(-2.3, y, -1.4), V(-0.9, y, -1.4), 0.05);
+      // Where a shell took the corner off
+      for (let i = 0; i < 9; i++) kit.chunk('concrete', wall, 3.5 + random() * 2.6, 0.1, -3.5 + random() * 2.5, 0.25 + random() * 0.55, random, 0.7);
+    });
+  }
 
-    return g;
+  private buildPlatform(kit: PoiKit, random: Random): void {
+    const { x, z, w, d } = PLATFORM;
+    kit.at({ x, z }, () => {
+      const n = 12;
+      for (let i = 0; i < n; i++) kit.box('concrete', CONCRETE, 0, 0.3 - random() * 0.09, ((i + 0.5) / n - 0.5) * d, w, 1.9, d / n - 0.05);
+      kit.box('concrete', '#a09a98', -w / 2 + 0.3, 1.24, 0, 0.6, 0.1, d);
+      // Shed roof on trusses, half of it stripped
+      for (let i = 0; i <= 5; i++) {
+        const pz = -d / 2 + 3 + i * 6.6;
+        for (const s of [-1, 1]) {
+          kit.beam('metal', POLE, V(s * 2.9, 1.2, pz), V(s * 2.9, 6.2, pz), 0.28);
+          kit.beam('metal', POLE, V(s * 2.9, 5, pz), V(s * 1.6, 6.4, pz), 0.14);
+        }
+        kit.beam('metal', POLE, V(-4.5, 6.1, pz), V(0, 7.7, pz), 0.18);
+        kit.beam('metal', POLE, V(4.5, 6.1, pz), V(0, 7.7, pz), 0.18);
+        kit.beam('metal', POLE, V(-4.2, 6.15, pz), V(4.2, 6.15, pz), 0.14);
+        for (const o of [-1.5, 1.5]) kit.beam('metal', POLE, V(o, 6.15, pz), V(o * 0.75, 7.4, pz), 0.1);
+        if (i === 5) continue;
+        for (const s of [-1, 1]) {
+          for (const t of [0.02, 0.5, 0.98]) kit.beam('metal', POLE, V(s * 4.5 * (1 - t), 6.15 + 1.6 * t, pz), V(s * 4.5 * (1 - t), 6.15 + 1.6 * t, pz + 6.6), 0.1);
+          for (let k = 0; k < 6; k++) {
+            if (random() < 0.2 + i * 0.13) continue;
+            const slope = Math.atan2(1.6, 4.5);
+            kit.box('metal', random() < 0.5 ? RUST : STEEL, s * 2.3, 7 + (random() - 0.5) * 0.06, pz + 0.55 + k * 1.1, 4.9, 0.06, 1.04, { rz: -s * slope, ry: random() < 0.15 ? 0.12 : 0 });
+          }
+        }
+      }
+      // Freight that was never picked up
+      for (let i = 0; i < 12; i++) kit.box('wood', TIMBER, (random() - 0.5) * 4.6, 1.75, -d / 2 + 3 + random() * (d - 6), 1 + random() * 0.5, 1.1, 1 + random() * 0.4, { ry: random() * 3 });
+      for (let i = 0; i < 6; i++) kit.tube('metal', RUST, [V(1.6 + random(), 1.2, 6 + i * 0.8), V(1.6 + random() * 0.1, 2.2, 6 + i * 0.8)], [0.36, 0.36], 10);
+    });
+  }
+
+  private buildYard(kit: PoiKit, random: Random): void {
+    // Square boards on short posts, like the ones in the reference
+    for (const [x, z, h, w] of [[0.2, 21, 2.6, 1.1], [-7.8, -14, 1.5, 1.5], [0, -20, 2.4, 1], [7.4, -29, 1.7, 1.4], [-7.6, 23, 1.4, 1.3]]) {
+      kit.at({ x, z, ry: Math.PI + (random() - 0.5) * 0.4, rz: (random() - 0.5) * 0.24, rx: (random() - 0.5) * 0.15 }, () => {
+        kit.beam('wood', DARK, V(0, -0.4, 0), V(0, h + w * 0.4, 0), 0.16);
+        kit.box('metal', RUST, 0, h, 0.12, w, w, 0.08);
+      });
+    }
+    // Buffers at the dead end
+    for (const s of [-1, 1]) {
+      kit.at({ x: s * TRACK, z: YARD_FROM + 2, rz: s * 0.05 }, () => {
+        for (const o of [-0.9, 0.9]) {
+          kit.beam('metal', DARK, V(o, 0, 0), V(o, 1.7, 0), 0.26);
+          kit.beam('metal', DARK, V(o, 0, -1.7), V(o, 1.5, 0), 0.2);
+        }
+        kit.box('wood', TIMBER, 0, 1.35, 0.15, 2.7, 0.5, 0.35);
+      });
+    }
+    // A semaphore with its arm down
+    kit.at({ x: -7.3, z: -27, rz: 0.06 }, () => {
+      kit.tube('metal', POLE, [V(0, -0.3, 0), V(0, 8, 0)], [0.16, 0.1], 7);
+      kit.box('metal', RUST, 0.85, 6.9, 0.12, 1.9, 0.36, 0.06, { rz: -0.7 });
+      for (let y = 0.6; y < 7; y += 0.5) kit.beam('metal', POLE, V(-0.2, y, -0.2), V(0.2, y, -0.2), 0.04);
+    });
+    // Planks, sleepers and rails lying about
+    for (let i = 0; i < 46; i++) {
+      const s = random() < 0.62 ? -1 : 1;
+      const x = s * (7.5 + random() * 22);
+      const z = -36 + random() * 66;
+      if (s > 0 && x < 18) continue;
+      kit.at({ x, y: 0.12, z, ry: random() * 3.1, rz: (random() - 0.5) * 0.22 }, () => {
+        if (i % 7 === 0) kit.box('metal', RUST, 0, 0, 0, 5 + random() * 3, 0.14, 0.16);
+        else kit.box('wood', TIMBER, 0, 0, 0, 1.8 + random() * 2.4, 0.13, 0.3 + random() * 0.15);
+      });
+    }
+    for (let i = 0; i < 20; i++) kit.chunk('concrete', CONCRETE, -8 - random() * 22, 0.05, -34 + random() * 60, 0.3 + random() * 0.6, random, 0.5);
   }
 
   public update(elapsed: number): void {
-    if (this.lanternLight) {
-      this.lanternLight.intensity = 4.8 * (0.84 + Math.sin(elapsed * 3.1) * 0.14);
+    if (this.lamp) this.lamp.intensity = 26 * (0.86 + Math.sin(elapsed * 3.1) * 0.08 + Math.sin(elapsed * 17) * 0.04);
+  }
+}
+
+const TOWER = { x: -15, z: -9 };
+const PLATFORM = { x: 12.6, z: -8, w: 8.4, d: 39 };
+
+/** The upper wire sags, the lower one runs nearly level, and thin droppers tie them together like the rungs of a ladder. */
+function catenary(kit: PoiKit, a: THREE.Vector3, b: THREE.Vector3, random: Random): void {
+  const n = 9;
+  const torn = random() < 0.1;
+  const upper: THREE.Vector3[] = [];
+  const lower: THREE.Vector3[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const p = a.clone().lerp(b, t);
+    upper.push(p.clone().setY(p.y + MAST - 1.4 - 1.35 * 4 * t * (1 - t)));
+    lower.push(p.clone().setY(p.y + WIRE - 0.12 * 4 * t * (1 - t) - (torn ? 5.6 * Math.max(0, t - 0.35) : 0)));
+  }
+  kit.tube('cloth', '#1c1816', upper, upper.map(() => 0.045), 3);
+  kit.tube('cloth', '#1c1816', lower, lower.map(() => 0.045), 3);
+  if (!torn) for (let i = 1; i < n; i++) kit.beam('cloth', '#1c1816', upper[i], lower[i], 0.045);
+}
+
+function wheel(kit: PoiKit, x: number, y: number, z: number, radius: number, spokes: number): void {
+  kit.at({ x, y, z, rz: Math.PI / 2 }, () => {
+    kit.ring('metal', DARK, 0, radius, 0.12, 18, 5);
+    kit.tube('metal', STEEL, [V(0, -0.14, 0), V(0, 0.14, 0)], [radius * 0.24, radius * 0.24], 8);
+    for (let i = 0; i < spokes; i++) {
+      const a = (i / spokes) * Math.PI * 2;
+      kit.beam('metal', STEEL, V(0, 0, 0), V(Math.cos(a) * radius, 0, Math.sin(a) * radius), 0.1);
+    }
+  });
+}
+
+/** An armored steam engine, its nose towards +z. Its wheels stand on y = 0. */
+function buildLocomotive(kit: PoiKit): void {
+  kit.box('metal', DARK, 0, 1.25, 0, 2.3, 0.7, 12.6);
+  kit.tube('metal', RUST, [V(0, 2.75, -1.6), V(0, 2.75, 5.6)], [1.28, 1.28], 18);
+  kit.tube('metal', DARK, [V(0, 2.75, 5.5), V(0, 2.75, 6.2)], [1.4, 1.4], 18);
+  kit.tube('metal', STEEL, [V(0, 2.75, 6.15), V(0, 2.75, 6.34)], [0.95, 0.8], 14);
+  for (const z of [-0.6, 1.2, 3, 4.6]) kit.at({ y: 2.75, z, rx: Math.PI / 2 }, () => kit.ring('metal', DARK, 0, 1.3, 0.06, 18, 4));
+  // Funnel, domes, safety valve
+  kit.tube('metal', DARK, [V(0, 3.8, 5), V(0, 4.9, 5), V(0, 5.3, 5)], [0.36, 0.38, 0.56], 12);
+  kit.tube('metal', STEEL, [V(0, 3.8, 2.6), V(0, 4.4, 2.6), V(0, 4.65, 2.6)], [0.58, 0.5, 0.15], 12);
+  kit.tube('metal', STEEL, [V(0, 3.8, 0.5), V(0, 4.3, 0.5), V(0, 4.5, 0.5)], [0.48, 0.42, 0.12], 12);
+  // Cab
+  kit.box('metal', RUST, 0, 2.6, -3.9, 2.9, 2.4, 3.8);
+  for (const s of [-1, 1]) {
+    kit.box('metal', RUST, s * 1.4, 4.2, -5.3, 0.1, 1.1, 1);
+    kit.box('metal', RUST, s * 1.4, 4.2, -2.4, 0.1, 1.1, 0.8);
+    kit.box('metal', DARK, s * 1.42, 1.75, 1.8, 0.2, 0.2, 8);
+    // Boiler plates hung on as armor
+    for (let i = 0; i < 4; i++) kit.box('metal', STEEL, s * 1.5, 2.45, -0.7 + i * 1.75, 0.09, 1.45, 1.6, { rz: s * 0.05 });
+    kit.tube('metal', STEEL, [V(s * 1.35, 0.95, 4.9), V(s * 1.35, 0.95, 6.3)], [0.42, 0.42], 10);
+    kit.beam('metal', '#a59b96', V(s * 1.32, 0.8, 5), V(s * 1.32, 0.62, -1), 0.14, 0.2);
+    for (const z of [-1, 0.95, 2.9]) wheel(kit, s * 0.9, 0.86, z, 0.84, 10);
+    wheel(kit, s * 0.9, 0.5, 5.2, 0.48, 8);
+    wheel(kit, s * 0.9, 0.55, -4.6, 0.52, 8);
+  }
+  kit.box('metal', DARK, 0, 4.9, -3.9, 3.3, 0.16, 4.5);
+  kit.box('cloth', '#0c0a0a', 0, 4.25, -3.9, 2.5, 0.95, 3.4);
+  // Dead headlamp and the plough
+  kit.tube('metal', STEEL, [V(0, 4.3, 5.9), V(0, 4.3, 6.4)], [0.32, 0.36], 10);
+  for (const s of [-1, 1]) kit.quad('metal', DARK, V(s < 0 ? -1.4 : 0, 0.2, s < 0 ? 6.5 : 7.7), V(s < 0 ? 0 : 1.4, 0.2, s < 0 ? 7.7 : 6.5), V(s < 0 ? 0 : 1.4, 1.5, s < 0 ? 7 : 6.4), V(s < 0 ? -1.4 : 0, 1.5, s < 0 ? 6.4 : 7));
+}
+
+/** A covered goods wagon of planks and iron straps, on y = 0. */
+function buildBoxcar(kit: PoiKit, random: Random): void {
+  kit.box('metal', DARK, 0, 1.15, 0, 2.5, 0.35, 10.2);
+  kit.box('cloth', '#0c0a0a', 0, 2.7, 0, 2.6, 2.6, 9.8);
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 9; i++) {
+      // Planks have come off here and there
+      const y = 1.5 + i * 0.3;
+      for (const [z, w] of [[-3.15, 3.7], [3.15, 3.7]]) if (random() > 0.07) kit.box('wood', TIMBER, s * 1.36, y, z, 0.08, 0.28, w, { rx: random() < 0.06 ? 0.08 : 0 });
+    }
+    kit.box('wood', '#776558', s * 1.45, 2.7, 0.25, 0.08, 2.65, 2.5);
+    kit.beam('metal', DARK, V(s * 1.5, 1.5, -0.9), V(s * 1.5, 3.9, 1.4), 0.1);
+    for (const z of [-5, -3.2, -1.35, 1.35, 3.2, 5]) kit.box('metal', DARK, s * 1.43, 2.7, z, 0.1, 2.75, 0.16);
+    for (const z of [-3.4, 3.4]) {
+      wheel(kit, s * 0.9, 0.5, z, 0.48, 8);
+      kit.box('metal', DARK, s * 1.12, 0.75, z, 0.2, 0.5, 1.2);
     }
   }
+  for (const z of [-5, 5]) kit.box('wood', TIMBER, 0, 2.75, z, 2.75, 2.75, 0.1);
+  for (const s of [-1, 1]) kit.box('metal', RUST, s * 0.75, 4.2, 0, 1.6, 0.08, 10.4, { rz: -s * 0.2 });
 }

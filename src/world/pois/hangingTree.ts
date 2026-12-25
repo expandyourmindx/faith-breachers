@@ -1,564 +1,334 @@
 import * as THREE from 'three';
 import { CollisionWorld } from '../collision';
-import { hash2D, smoothstep } from '../noise';
-import { Vec2 } from '../obeliskPath';
 import { SharedPropAssets } from '../props';
-import { PoiSlot } from './poiAllocator';
+import { deadFigure, POSES, rag } from './deadFigures';
+import { localToWorld, PoiKit, PoiMaterials, Random, seeded, V } from './poiKit';
+import { RoadsidePoi } from './roadsidePoi';
 
-interface SwayingFigure {
+interface Hanged {
   pivot: THREE.Group;
   phase: number;
   amp: number;
 }
 
+const BARK = '#a58d7f';
+const TWIG = '#8a766a';
+const STONE = '#a89c94';
+/** Forks after a main bough. */
+const FORKS = 4;
+const HANGED = 8;
+/** Feet of the hanged above the ground, at least. */
+const HANG_CLEAR = 3.4;
+const PIKES = 26;
+
 /**
- * POI #6: The Hanging Tree & Impaled Field.
- * Inspired by `Hanging Tree.jpg` and `Men Impailed By Spikes.jpg`:
- * - Colossal ~32m gnarled dead tree crowning a dark blood-stained hollow
- * - 7 hanging figures gently swaying on ropes from the high boughs
- * - 14 tall leaning impaling pikes encircling the site with silhouetted slumped figures
- * - Two hollow gothic abbey ruin gable walls framing the tree in the mist
+ * The Hanging Tree (`Hanging Tree.jpg`, `Men Impailed By Spikes.jpg`): a vast dead crown over a mound of roots that
+ * the dead are still crawling out of, a pool of blood, two ruined abbeys behind it and a field of the impaled.
  */
-export class HangingTreePOI {
-  public readonly center: Vec2;
-  public readonly roadLink: Vec2;
-  public readonly forward: Vec2;
-  public readonly yaw: number;
+export class HangingTreePOI extends RoadsidePoi {
   public readonly clearRadius = 38;
-  public groundY: number;
+  protected readonly trailEnd = 22;
 
-  private swaying: SwayingFigure[] = [];
-  private lanternLight: THREE.PointLight | null = null;
-
-  constructor(slot: PoiSlot) {
-    this.center = slot.center;
-    this.roadLink = slot.roadLink;
-    this.groundY = slot.groundY;
-
-    const dx = this.roadLink.x - this.center.x;
-    const dz = this.roadLink.z - this.center.z;
-    const dl = Math.hypot(dx, dz) || 1;
-    this.forward = { x: dx / dl, z: dz / dl };
-    this.yaw = Math.atan2(this.forward.x, this.forward.z);
-  }
-
-  public isInside(x: number, z: number, margin = 0): boolean {
-    return Math.hypot(x - this.center.x, z - this.center.z) <= this.clearRadius + margin;
-  }
-
-  public getSpurPathFactor(x: number, z: number): number {
-    const vx = this.center.x - this.roadLink.x;
-    const vz = this.center.z - this.roadLink.z;
-    const len = Math.hypot(vx, vz) || 1;
-    const ux = vx / len;
-    const uz = vz / len;
-    const px = x - this.roadLink.x;
-    const pz = z - this.roadLink.z;
-    const proj = px * ux + pz * uz;
-    if (proj < -2 || proj > len - 22) return 0;
-    const t = Math.max(0, Math.min(1, proj / len));
-    const cx = this.roadLink.x + ux * (t * len);
-    const cz = this.roadLink.z + uz * (t * len);
-    const dist = Math.hypot(x - cx, z - cz);
-    return 1.0 - smoothstep(2.4, 5.0, dist);
-  }
-
-  private addLimb(
-    parent: THREE.Group,
-    mat: THREE.Material,
-    origin: THREE.Vector3,
-    dir: THREE.Vector3,
-    len: number,
-    rBot: number,
-    rTop: number,
-    segs = 6
-  ): THREE.Vector3 {
-    const nDir = dir.clone().normalize();
-    const geo = new THREE.CylinderGeometry(rTop, rBot, len, segs);
-    geo.translate(0, len * 0.5, 0);
-    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), nDir);
-    geo.applyQuaternion(quat);
-    geo.translate(origin.x, origin.y, origin.z);
-    parent.add(new THREE.Mesh(geo, mat));
-    return origin.clone().addScaledVector(nDir, len);
-  }
+  private hanged: Hanged[] = [];
+  private light: THREE.PointLight | null = null;
 
   public buildGroup(assets: SharedPropAssets, seed: number, collisions?: CollisionWorld): THREE.Group {
     const root = new THREE.Group();
     root.position.set(this.center.x, this.groundY, this.center.z);
     root.rotation.y = this.yaw;
-    this.swaying = [];
+    const random = seeded(seed + 961);
+    const materials = new PoiMaterials(assets);
+    const kit = new PoiKit();
+    const toWorld = localToWorld(this.center, this.yaw);
 
-    const barkMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#5a4a42'),
-      map: assets.textures.barkAlbedo,
-      normalMap: assets.textures.barkNormal,
-      normalScale: new THREE.Vector2(1.25, 1.25),
-      roughnessMap: assets.textures.barkRoughness,
-      roughness: 0.96,
-    });
-    const figureMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#525046'), // Weathered olive-grey greatcoat fabric
-      roughness: 0.92,
-    });
-    const coatDarkMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#3b3933'), // Darker cape/overcoat mantle
-      roughness: 0.94,
-    });
-    const clothMaskMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#a69e92'), // Pale sackcloth wrapped mask (Officer ref)
-      roughness: 0.95,
-    });
-    const leatherMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#211d1c'), // Boots, gloves, web belts, gas-mask rubber
-      roughness: 0.72,
-      metalness: 0.14,
-    });
-    const brassMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#8c7344'), // Gas-mask lens rings & hose fittings
-      roughness: 0.45,
-      metalness: 0.68,
-    });
-    const eyeHoleMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#090707'),
-    });
-    const ropeMat = new THREE.LineBasicMaterial({
-      color: new THREE.Color('#574a3c'),
-    });
-    const bloodPoolMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#4a0e0c'),
-      roughness: 0.22,
-      metalness: 0.45,
-      transparent: true,
-      opacity: 0.88,
-    });
-    const ruinMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#3a3533'),
-      map: assets.textures.stoneAlbedo,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.34,
-      roughness: 0.92,
-      flatShading: true,
-    });
-    const pikeMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#2c2420'),
-      bumpMap: assets.textures.barkBump,
-      bumpScale: 0.14,
-      roughness: 0.92,
-    });
+    const boughs = this.growTree(kit, random);
+    this.buildMound(kit, random);
+    collisions?.addCircle(this.center.x, this.center.z, 4.6, this.groundY + 12);
+    this.hangDead(root, materials, boughs, random);
+    this.buildPool(kit, random);
+    this.buildPikes(kit, random);
 
-    const cosY = Math.cos(this.yaw);
-    const sinY = Math.sin(this.yaw);
-    const toWorld = (lx: number, lz: number): { x: number; z: number } => ({
-      x: this.center.x + lx * cosY + lz * sinY,
-      z: this.center.z - lx * sinY + lz * cosY,
-    });
-
-    // 1. Dark blood-stained hollow pool under the roots (echoing Hanging Tree.jpg)
-    const pool = new THREE.Mesh(new THREE.CircleGeometry(10.5, 20), bloodPoolMat);
-    pool.rotation.x = -Math.PI / 2;
-    pool.position.y = 0.08;
-    root.add(pool);
-
-    // 2. Colossal ~32m ancient gnarled dead tree (with overlapping joints so zero seams appear)
-    const treeGroup = new THREE.Group();
-    const s1 = this.addLimb(treeGroup, barkMat, new THREE.Vector3(0, -1.0, 0), new THREE.Vector3(0.06, 1.0, 0.02), 9.0, 2.9, 1.98, 9);
-    const s2 = this.addLimb(treeGroup, barkMat, s1.clone().add(new THREE.Vector3(0, -0.9, 0)), new THREE.Vector3(-0.08, 1.0, -0.04), 8.2, 2.02, 1.38, 9);
-    const s3 = this.addLimb(treeGroup, barkMat, s2.clone().add(new THREE.Vector3(0, -0.8, 0)), new THREE.Vector3(0.05, 1.0, 0.06), 6.8, 1.42, 0.85, 8);
-
-    // Heavy sprawling root buttresses tucked deeper into the flared trunk base
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + 0.25;
-      this.addLimb(
-        treeGroup,
-        barkMat,
-        new THREE.Vector3(Math.cos(a) * 0.85, 4.4, Math.sin(a) * 0.85),
-        new THREE.Vector3(Math.cos(a) * 0.82, -0.72, Math.sin(a) * 0.82),
-        7.8 + (i % 2) * 1.4,
-        1.15,
-        0.38,
-        7
-      );
+    for (const [x, z, yaw, side] of [[-25, -15, 0.38, -1], [25.5, -13.5, -0.44, 1]] as const) {
+      kit.at({ x, z, ry: yaw }, () => buildAbbey(kit, side, random));
+      const solid = (lx: number, lz: number, w: number, d: number, top: number): void => {
+        const c = Math.cos(yaw);
+        const s = Math.sin(yaw);
+        const at = toWorld(x + lx * c + lz * s, z - lx * s + lz * c);
+        collisions?.addBox(at.x, at.z, w, d, this.yaw + yaw, this.groundY + top);
+      };
+      solid(0, 0, ABBEY.width + 3, 2.2, ABBEY.eaves);
+      solid(side * (ABBEY.width / 2), -ABBEY.nave / 2, 1.6, ABBEY.nave, 6);
+    }
+    // Broken paving heaved up out of the ground
+    for (let i = 0; i < 34; i++) {
+      const a = random() * Math.PI * 2;
+      const r = 14 + random() * 21;
+      kit.box('stone', STONE, Math.sin(a) * r, 0.05, Math.cos(a) * r, 1.4 + random() * 2.4, 0.3, 1 + random() * 1.8, { ry: random() * 3, rx: (random() - 0.5) * 0.5, rz: (random() - 0.5) * 0.4 });
     }
 
-    // Sweeping horizontal/upward boughs holding the swaying hanging figures
-    const boughSpecs = [
-      { o: s2.clone().add(new THREE.Vector3(0, -1.8, 0)), d: new THREE.Vector3(-1.0, 0.22, 0.25), len: 12.0, rB: 0.95, rT: 0.26, ropeT: 0.62, ropeLen: 5.8 },
-      { o: s2.clone().add(new THREE.Vector3(0, -1.2, 0)), d: new THREE.Vector3(1.0, 0.26, -0.2), len: 12.8, rB: 0.98, rT: 0.28, ropeT: 0.56, ropeLen: 6.4 },
-      { o: s2.clone().add(new THREE.Vector3(0, -0.4, 0)), d: new THREE.Vector3(-0.78, 0.48, -0.58), len: 11.2, rB: 0.82, rT: 0.22, ropeT: 0.66, ropeLen: 5.2 },
-      { o: s2.clone().add(new THREE.Vector3(0, 0.2, 0)), d: new THREE.Vector3(0.75, 0.52, 0.62), len: 11.5, rB: 0.82, rT: 0.22, ropeT: 0.6, ropeLen: 6.0 },
-      { o: s3.clone().add(new THREE.Vector3(0, -2.5, 0)), d: new THREE.Vector3(0.18, 0.42, 0.92), len: 10.5, rB: 0.72, rT: 0.2, ropeT: 0.72, ropeLen: 6.8 },
-      { o: s3.clone().add(new THREE.Vector3(0, -1.4, 0)), d: new THREE.Vector3(-0.88, 0.58, 0.12), len: 10.0, rB: 0.68, rT: 0.18, ropeT: 0.78, ropeLen: 5.5 },
-      { o: s3.clone().add(new THREE.Vector3(0, -0.8, 0)), d: new THREE.Vector3(0.62, 0.66, -0.55), len: 9.8, rB: 0.65, rT: 0.18, ropeT: 0.7, ropeLen: 6.2 },
-    ];
+    kit.build(materials, root);
 
-    for (let i = 0; i < boughSpecs.length; i++) {
-      const b = boughSpecs[i];
-      const tip = this.addLimb(treeGroup, barkMat, b.o, b.d, b.len, b.rB, b.rT, 6);
-
-      // Secondary reaching upper twigs for dramatic tangled crown
-      const twigDirA = b.d.clone().normalize().add(new THREE.Vector3(0.25, 0.75, -0.2));
-      const twigDirB = b.d.clone().normalize().add(new THREE.Vector3(-0.3, 0.62, 0.3));
-      this.addLimb(treeGroup, barkMat, b.o.clone().lerp(tip, 0.55), twigDirA, 6.2, b.rT * 1.4, 0.08, 4);
-      this.addLimb(treeGroup, barkMat, b.o.clone().lerp(tip, 0.8), twigDirB, 5.4, b.rT, 0.06, 4);
-
-      // Hanging rope + gently swaying silhouette attached directly to this bough
-      const anchor = b.o.clone().lerp(tip, b.ropeT);
-      const pivot = new THREE.Group();
-      pivot.position.copy(anchor);
-
-      const ropeGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(0, -b.ropeLen, 0),
-      ]);
-      pivot.add(new THREE.Line(ropeGeo, ropeMat));
-
-      const body = this.buildSoldierFigure(
-        i % 3,
-        false,
-        figureMat,
-        coatDarkMat,
-        clothMaskMat,
-        leatherMat,
-        brassMat,
-        eyeHoleMat
-      );
-      body.scale.setScalar(1.62);
-      body.position.set(0, -b.ropeLen - 0.12, 0);
-      body.rotation.y = i * 1.1;
-      pivot.add(body);
-
-      treeGroup.add(pivot);
-      this.swaying.push({ pivot, phase: i * 1.35, amp: 0.065 + (i % 3) * 0.025 });
-    }
-
-    // Upper central crown spire branches reaching ~32m high
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + 0.5;
-      this.addLimb(
-        treeGroup,
-        barkMat,
-        s3,
-        new THREE.Vector3(Math.cos(a) * 0.5, 0.92, Math.sin(a) * 0.5),
-        8.8 + (i % 2) * 2.2,
-        0.58,
-        0.1,
-        5
-      );
-    }
-
-    root.add(treeGroup);
-    collisions?.addCircle(this.center.x, this.center.z, 3.2, this.groundY + 12.0);
-
-    // 3. Ring of 14 tall leaning impaling pikes with slumped silhouetted figures (Men Impailed By Spikes.jpg)
-    const pikeGeo = new THREE.CylinderGeometry(0.055, 0.14, 1.0, 5);
-    const pikeCount = 14;
-    for (let i = 0; i < pikeCount; i++) {
-      const h1 = hash2D(i * 19, 11, seed + 961);
-      const h2 = hash2D(i * 23, 37, seed + 962);
-      const ang = (i / pikeCount) * Math.PI * 2 + (h1 - 0.5) * 0.18;
-      // Leave a narrow open gap facing the entrance (+Z) so the player walks right in
-      if (Math.abs(Math.sin(ang)) < 0.25 && Math.cos(ang) > 0.85) continue;
-
-      const rad = 16.5 + h2 * 10.5;
-      const px = Math.sin(ang) * rad;
-      const pz = Math.cos(ang) * rad;
-      const pH = 6.2 + h1 * 3.4;
-
-      const pGroup = new THREE.Group();
-      pGroup.position.set(px, -0.3, pz);
-      pGroup.rotation.set((h1 - 0.5) * 0.16, ang + h2 * 0.5, (h2 - 0.5) * 0.18);
-
-      const pike = new THREE.Mesh(pikeGeo, pikeMat);
-      pike.scale.set(1, pH, 1);
-      pike.position.y = pH * 0.5;
-      pGroup.add(pike);
-
-      // Slumped clothed soldier figure impaled near the top of the pike (~1.58x larger)
-      const impaled = this.buildSoldierFigure(
-        (i + 1) % 3,
-        true,
-        figureMat,
-        coatDarkMat,
-        clothMaskMat,
-        leatherMat,
-        brassMat,
-        eyeHoleMat
-      );
-      impaled.scale.setScalar(1.58);
-      impaled.position.set(0, pH - 1.55 - h2 * 0.5, 0.12);
-      impaled.rotation.set(0.38 + h1 * 0.22, h2 * Math.PI * 2, (h1 - 0.5) * 0.35);
-      pGroup.add(impaled);
-
-      root.add(pGroup);
-    }
-
-    // 4. Two flanking hollow gothic abbey ruin gable walls (echoing Hanging Tree.jpg)
-    const gableConfigs = [
-      { lx: -24.5, lz: -11.0, yaw: 0.42 },
-      { lx: 25.0, lz: -9.5, yaw: -0.48 },
-    ];
-    for (const gc of gableConfigs) {
-      const gable = this.buildGothicRuinWall(ruinMat);
-      gable.position.set(gc.lx, -0.5, gc.lz);
-      gable.rotation.y = gc.yaw;
-      root.add(gable);
-      const w = toWorld(gc.lx, gc.lz);
-      collisions?.addBox(w.x, w.z, 13.5, 2.4, this.yaw + gc.yaw, this.groundY + 13.5);
-    }
-
-    // Subtle dim warm ground lantern lighting the dark roots from below (no sky beam!)
-    const lantern = new THREE.PointLight(new THREE.Color('#b83824'), 4.2, 34, 1.4);
-    lantern.position.set(3.5, 2.2, 6.5);
-    root.add(lantern);
-    this.lanternLight = lantern;
-
+    // Down among the roots, so the mound and the dead on it are lit from below
+    const light = new THREE.PointLight(new THREE.Color('#e0452c'), 30, 40, 1.3);
+    light.position.set(1.5, 3.2, 10.5);
+    root.add(light);
+    this.light = light;
     return root;
   }
 
-  /**
-   * Articulated, clothed Faith Breachers soldier figure with 3 distinct uniform/mask variants:
-   *  - 0: Slit-Visor Trench Raider (flared helmet, poncho cape, web rig, breathing hose)
-   *  - 1: Cloth-Masked Officer (peaked cap, pale wrapped mask w/ eye holes, shoulder-draped greatcoat)
-   *  - 2: Hooded Gas-Mask Trooper (cowl hood, brass dual-lens gas mask & curved hose, rubberized coat)
-   */
-  private buildSoldierFigure(
-    variant: number,
-    slumped: boolean,
-    coatMat: THREE.Material,
-    capeMat: THREE.Material,
-    clothMaskMat: THREE.Material,
-    leatherMat: THREE.Material,
-    brassMat: THREE.Material,
-    eyeHoleMat: THREE.Material
-  ): THREE.Group {
-    const g = new THREE.Group();
-
-    // --- Torso: broad shoulders tapering to belted waist ---
-    const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.21, 0.62, 8), coatMat);
-    chest.scale.set(1.18, 1.0, 0.72);
-    chest.position.y = -0.58;
-    g.add(chest);
-
-    const shoulderPad = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.16, 0.34), capeMat);
-    shoulderPad.position.set(0, -0.32, 0);
-    g.add(shoulderPad);
-
-    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.11, 8), leatherMat);
-    belt.scale.set(1.12, 1.0, 0.78);
-    belt.position.y = -0.88;
-    g.add(belt);
-
-    // Greatcoat skirt / coat tails draping naturally over upper legs
-    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.36, 0.72, 8, 1, false), variant === 1 ? capeMat : coatMat);
-    skirt.scale.set(1.12, 1.0, 0.8);
-    skirt.position.set(0, -1.24, slumped ? -0.04 : 0);
-    g.add(skirt);
-
-    // --- Variant-specific Headgear, Mask & Overcoat Details ---
-    const headPivot = new THREE.Group();
-    headPivot.position.set(0, -0.18, slumped ? 0.12 : 0.08);
-    headPivot.rotation.set(slumped ? 0.55 : 0.36, 0, slumped ? 0.22 : 0.12);
-
-    const headCore = new THREE.Mesh(
-      new THREE.SphereGeometry(0.17, 8, 8),
-      variant === 1 ? clothMaskMat : leatherMat
-    );
-    headCore.scale.set(0.92, 1.12, 0.95);
-    headCore.position.y = 0.06;
-    headPivot.add(headCore);
-
-    if (variant === 0) {
-      // Variant 0: Slit-Visor Trench Raider (Brodie/trench helmet + visor + shoulder poncho + chest rig)
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), leatherMat);
-      dome.position.y = 0.11;
-      headPivot.add(dome);
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.32, 0.04, 10), leatherMat);
-      brim.position.y = 0.12;
-      headPivot.add(brim);
-
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.055, 0.08), eyeHoleMat);
-      visor.position.set(0, 0.06, 0.15);
-      headPivot.add(visor);
-
-      // Draped shoulder cape behind torso
-      const cape = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.18, 0.14), capeMat);
-      cape.position.set(0, -0.84, -0.2);
-      cape.rotation.x = slumped ? 0.24 : 0.08;
-      g.add(cape);
-
-      // Chest web pouch rig
-      const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.14), leatherMat);
-      pouch.position.set(0, -0.56, 0.19);
-      g.add(pouch);
-
-      // Short gas-mask breathing hose curving into chest
-      const hose = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.028, 5, 10, Math.PI), leatherMat);
-      hose.position.set(0, -0.28, 0.2);
-      hose.rotation.x = 0.35;
-      g.add(hose);
-    } else if (variant === 1) {
-      // Variant 1: Cloth-Masked Officer (peaked cap, pale cloth mask with 2 dark eye holes, draped greatcoat)
-      const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.17, 0.12, 8), coatMat);
-      capCrown.position.set(0, 0.22, -0.02);
-      headPivot.add(capCrown);
-      const capPeak = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.03, 0.16), leatherMat);
-      capPeak.position.set(0, 0.17, 0.16);
-      capPeak.rotation.x = 0.18;
-      headPivot.add(capPeak);
-
-      // Haunting dark button/hole eyes on the pale wrapped cloth mask
-      for (const sx of [-0.055, 0.055]) {
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.026, 6, 6), eyeHoleMat);
-        eye.position.set(sx, 0.08, 0.16);
-        headPivot.add(eye);
+  /** Grows the trunk and the crown. Returns points along the great boughs that a rope could hang from. */
+  private growTree(kit: PoiKit, random: Random): THREE.Vector3[] {
+    const ropes: THREE.Vector3[] = [];
+    const trunk = [V(0, -0.5, 0), V(0.3, 4, 0.1), V(-0.2, 8, 0.3), V(0.2, 12.2, 0)];
+    kit.tube('wood', BARK, trunk, [3.1, 2.1, 1.75, 1.9], 12, 0.22, random);
+    // Strands wound around it
+    for (let i = 0; i < 9; i++) {
+      const start = (i / 9) * Math.PI * 2;
+      const pts: THREE.Vector3[] = [];
+      for (let k = 0; k <= 6; k++) {
+        const y = -0.3 + k * 2.15;
+        const r = 2.75 - Math.min(1, y / 5) * 1.05 + random() * 0.25;
+        const a = start + k * 0.24;
+        pts.push(V(Math.cos(a) * r, y, Math.sin(a) * r));
       }
+      kit.tube('wood', BARK, pts, [0.85, 0.72, 0.6, 0.52, 0.5, 0.45, 0.32], 6, 0.3, random);
+    }
 
-      // Long draped officer greatcoat hanging off shoulders
-      const drapeL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.38, 0.38), capeMat);
-      drapeL.position.set(-0.34, -0.98, -0.04);
-      drapeL.rotation.z = 0.1;
-      g.add(drapeL);
-      const drapeR = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.38, 0.38), capeMat);
-      drapeR.position.set(0.34, -0.98, -0.04);
-      drapeR.rotation.z = -0.1;
-      g.add(drapeR);
-
-      // Diagonal leather cross-belt
-      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.68, 0.36), leatherMat);
-      strap.position.set(0, -0.58, 0.02);
-      strap.rotation.z = -0.52;
-      g.add(strap);
-    } else {
-      // Variant 2: Hooded Gas-Mask Trooper (cowl hood, brass dual-lens mask, curved hose across chest)
-      const hood = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.36, 7), coatMat);
-      hood.position.set(0, 0.18, -0.05);
-      hood.rotation.x = -0.22;
-      headPivot.add(hood);
-
-      const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.05, 0.16, 6), leatherMat);
-      snout.rotation.x = Math.PI / 2;
-      snout.position.set(0, -0.02, 0.18);
-      headPivot.add(snout);
-
-      // Dual brass-rimmed gas-mask lenses
-      for (const sx of [-0.068, 0.068]) {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.012, 5, 8), brassMat);
-        ring.position.set(sx, 0.07, 0.165);
-        headPivot.add(ring);
+    const grow = (from: THREE.Vector3, dir: THREE.Vector3, length: number, radius: number, fork: number): void => {
+      const steps = fork === 0 ? 6 : fork < 3 ? 4 : 2;
+      const pts = [from];
+      const radii = [radius];
+      const way = dir.clone().normalize();
+      const wild = fork === 0 ? 0.3 : 0.5;
+      for (let k = 1; k <= steps; k++) {
+        way.add(V((random() - 0.5) * wild, (random() - 0.5) * wild + 0.07, (random() - 0.5) * wild)).normalize();
+        pts.push(pts[k - 1].clone().addScaledVector(way, length / steps));
+        radii.push(radius * (1 - (k / steps) * 0.68));
       }
-
-      // Corrugated hose curving diagonally across chest
-      const curve = new THREE.QuadraticBezierCurve3(
-        new THREE.Vector3(0, -0.28, 0.24),
-        new THREE.Vector3(0.18, -0.56, 0.3),
-        new THREE.Vector3(0.22, -0.84, 0.18)
+      kit.tube('wood', fork < 3 ? BARK : TWIG, pts, radii, [8, 6, 5, 3, 3][fork], fork < 2 ? 0.25 : 0, random);
+      if (fork < 2) for (let k = 2; k < pts.length; k++) ropes.push(pts[k]);
+      if (fork === FORKS) return;
+      const children = [7, 5, 4, 3][fork];
+      for (let c = 0; c < children; c++) {
+        const t = c === children - 1 ? 1 : 0.28 + ((c + random() * 0.6) / children) * 0.75;
+        const k = Math.min(steps - 1, Math.floor(t * steps));
+        const at = pts[k].clone().lerp(pts[k + 1], Math.min(1, t * steps - k));
+        const line = pts[k + 1].clone().sub(pts[k]).normalize();
+        const around = V(random() - 0.5, random() - 0.35, random() - 0.5).addScaledVector(line, 0.2).normalize();
+        const open = c === children - 1 ? 0.35 : 0.85 + random() * 0.35;
+        grow(at, line.multiplyScalar(1).addScaledVector(around, open), length * (0.5 + random() * 0.16), radius * (1 - t * 0.68) * (c === children - 1 ? 0.95 : 0.62), fork + 1);
+      }
+    };
+    // Low boughs reach far out, high ones up: together a fan
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.39996 + 0.4;
+      const steep = i / 8;
+      grow(
+        V(0, 8.6 + steep * 3.4, 0),
+        V(Math.cos(a), 0.32 + steep * steep * 2.6, Math.sin(a)),
+        13.5 - steep * 1.5, 1.05 - steep * 0.25, 0
       );
-      const hoseGeo = new THREE.TubeGeometry(curve, 8, 0.03, 5, false);
-      g.add(new THREE.Mesh(hoseGeo, leatherMat));
     }
-
-    g.add(headPivot);
-
-    // --- Articulated Arms (upper arm + bent forearm + gloved hand) ---
-    for (const side of [-1, 1]) {
-      const armPivot = new THREE.Group();
-      armPivot.position.set(side * 0.36, -0.34, 0);
-      armPivot.rotation.set(
-        slumped ? -0.45 + (side > 0 ? 0.18 : 0) : 0.12,
-        0,
-        slumped ? side * 0.32 : side * 0.11
-      );
-
-      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.072, 0.42, 6), coatMat);
-      upper.position.y = -0.21;
-      armPivot.add(upper);
-
-      const elbow = new THREE.Group();
-      elbow.position.set(0, -0.4, 0);
-      elbow.rotation.x = slumped ? -0.38 : -0.18;
-      const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.058, 0.4, 6), coatMat);
-      lower.position.y = -0.18;
-      elbow.add(lower);
-
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.062, 6, 5), leatherMat);
-      hand.position.y = -0.4;
-      elbow.add(hand);
-
-      armPivot.add(elbow);
-      g.add(armPivot);
-    }
-
-    // --- Articulated Legs (upper leg + slight knee bend + heavy dark trench boots) ---
-    for (const side of [-1, 1]) {
-      const hip = new THREE.Group();
-      hip.position.set(side * 0.15, -1.06, 0);
-      hip.rotation.set(
-        slumped ? (side > 0 ? 0.28 : -0.12) : (side > 0 ? 0.08 : -0.05),
-        0,
-        side * (slumped ? 0.12 : 0.04)
-      );
-
-      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.48, 6), coatMat);
-      thigh.position.y = -0.24;
-      hip.add(thigh);
-
-      const knee = new THREE.Group();
-      knee.position.set(0, -0.46, 0);
-      knee.rotation.x = slumped ? (side > 0 ? 0.42 : 0.22) : (side > 0 ? 0.2 : 0.1);
-
-      const bootShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.075, 0.48, 6), leatherMat);
-      bootShaft.position.y = -0.24;
-      knee.add(bootShaft);
-
-      const bootFoot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.11, 0.26), leatherMat);
-      bootFoot.position.set(0, -0.46, 0.07);
-      knee.add(bootFoot);
-
-      hip.add(knee);
-      g.add(hip);
-    }
-
-    return g;
+    return ropes;
   }
 
-  private buildGothicRuinWall(mat: THREE.Material): THREE.Group {
-    const shape = new THREE.Shape();
-    shape.moveTo(-6.8, 0);
-    shape.lineTo(-6.8, 9.5);
-    shape.lineTo(-4.2, 11.2);
-    shape.lineTo(-1.0, 14.5);
-    shape.lineTo(1.8, 12.2);
-    shape.lineTo(5.6, 8.2);
-    shape.lineTo(6.8, 0);
-    shape.closePath();
+  /** The heap of roots, and the dead caught in it and in the trunk. */
+  private buildMound(kit: PoiKit, random: Random): void {
+    const heap = new THREE.SphereGeometry(1, 18, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+    const pos = heap.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const a = Math.atan2(pos.getZ(i), pos.getX(i));
+      const r = 5.4 + Math.sin(a * 5) * 0.5 + Math.sin(a * 3 + 1) * 0.6;
+      pos.setXYZ(i, pos.getX(i) * r, pos.getY(i) * 2.7 - 0.2, pos.getZ(i) * r);
+    }
+    heap.computeVertexNormals();
+    kit.geo('wood', '#7d6a60', heap);
 
-    // Tall gothic arched window cutouts
-    for (const wx of [-3.1, 0.0, 3.1]) {
-      const hole = new THREE.Path();
-      const wh = wx === 0 ? 7.2 : 5.4;
-      hole.moveTo(wx - 0.95, 1.8);
-      hole.lineTo(wx - 0.95, 1.8 + wh);
-      hole.absarc(wx, 1.8 + wh, 0.95, Math.PI, 0, true);
-      hole.lineTo(wx + 0.95, 1.8);
-      hole.closePath();
-      shape.holes.push(hole);
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2 + random() * 0.2;
+      const reach = 6.5 + random() * 5;
+      const high = 2.6 + random() * 2.4;
+      const pts: THREE.Vector3[] = [];
+      const radii: number[] = [];
+      for (let k = 0; k <= 6; k++) {
+        const t = k / 6;
+        const bend = a + Math.sin(t * 5 + i) * 0.16;
+        const r = 1.6 + (reach - 1.6) * t;
+        pts.push(V(Math.cos(bend) * r, high * (1 - t) ** 1.6 + Math.sin(t * 9 + i * 2) * 0.22 * (1 - t) + 0.12, Math.sin(bend) * r));
+        radii.push(0.72 * (1 - t) + 0.1);
+      }
+      kit.tube('wood', BARK, pts, radii, 6, 0.3, random);
     }
 
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: 1.6, bevelEnabled: false });
-    geo.translate(0, 0, -0.8);
-    const g = new THREE.Group();
-    g.add(new THREE.Mesh(geo, mat));
-    return g;
+    // Reaching out of the roots
+    for (let i = 0; i < 13; i++) {
+      const a = Math.PI / 2 + (i - 6) * 0.42 + (random() - 0.5) * 0.2;
+      const r = 3.3 + random() * 2.4;
+      kit.at({ x: Math.cos(a) * r, y: 2.9 - r * 0.36, z: Math.sin(a) * r, ry: Math.PI / 2 - a, rx: 0.2 + random() * 0.5, scale: 1.35 }, () => deadFigure(kit, POSES.trapped, random));
+    }
+    // Out of the trunk itself
+    for (let i = 0; i < 11; i++) {
+      const a = Math.PI / 2 + (i - 5) * 0.53;
+      const y = 4.6 + ((i * 3) % 11) * 0.72;
+      kit.at({ x: Math.cos(a) * 1.6, y, z: Math.sin(a) * 1.6, ry: Math.PI / 2 - a, rx: 0.1 + random() * 0.4, rz: (random() - 0.5) * 0.7, scale: 1.25 }, () => deadFigure(kit, POSES.trapped, random));
+    }
+    // And away from it, through the blood
+    for (let i = 0; i < 11; i++) {
+      const a = Math.PI / 2 + (i - 5) * 0.36 + (random() - 0.5) * 0.25;
+      const r = 7.4 + random() * 4.6;
+      kit.at({ x: Math.cos(a) * r, y: 0.02, z: Math.sin(a) * r, ry: Math.PI / 2 - a + (random() - 0.5) * 0.9, scale: 1.3 }, () => deadFigure(kit, POSES.crawling, random));
+    }
+  }
+
+  private hangDead(root: THREE.Group, materials: PoiMaterials, boughs: THREE.Vector3[], random: Random): void {
+    this.hanged = [];
+    const taken: THREE.Vector3[] = [];
+    // The boughs to the front and the sides first, where they are seen from the trail
+    const spots = boughs
+      .filter((p) => p.y > 9.5 && p.y < 19 && Math.hypot(p.x, p.z) > 5.5)
+      .sort((a, b) => b.z + Math.abs(b.x) * 0.8 - a.z - Math.abs(a.x) * 0.8);
+    for (const p of spots) {
+      if (taken.length >= HANGED) break;
+      if (taken.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 3.6)) continue;
+      taken.push(p);
+      const scale = 1.45;
+      const rope = Math.min(p.y - HANG_CLEAR - 1.8 * scale, 3.2 + random() * 3.6);
+      const body = new PoiKit();
+      body.beam('cloth', '#6b5a48', V(0, 0, 0), V(0, -rope, 0), 0.07);
+      body.at({ y: -rope, ry: random() * 6.28, scale }, () => deadFigure(body, POSES.hanged, random));
+      const pivot = body.build(materials);
+      pivot.position.copy(p);
+      root.add(pivot);
+      this.hanged.push({ pivot, phase: taken.length * 1.35, amp: 0.045 + random() * 0.04 });
+    }
+  }
+
+  private buildPool(kit: PoiKit, random: Random): void {
+    const shape: THREE.Vector3[] = [];
+    const phase = random() * 6;
+    for (let i = 0; i < 44; i++) {
+      const a = (i / 44) * Math.PI * 2;
+      const r = 10.8 + Math.sin(a * 3 + phase) * 1.8 + Math.sin(a * 7 + phase * 2) * 0.9 + Math.sin(a * 13) * 0.4;
+      shape.push(V(Math.cos(a) * r, 0.06, Math.sin(a) * r + 3));
+    }
+    for (let i = 0; i < shape.length; i++) kit.tri('blood', '#4a0504', V(0, 0.06, 3), shape[(i + 1) % shape.length], shape[i]);
+  }
+
+  private buildPikes(kit: PoiKit, random: Random): void {
+    for (let i = 0; i < PIKES; i++) {
+      const a = i * 2.39996;
+      const r = 17 + Math.sqrt(i / PIKES) * 18;
+      const x = Math.sin(a) * r;
+      const z = Math.cos(a) * r;
+      // Keep the way in open, and the abbeys' walls free
+      if (z > 0 && Math.abs(x) < 6) continue;
+      if (z < -8 && Math.abs(x) > 15) continue;
+      const height = 5.8 + random() * 4.6;
+      kit.at({ x, y: -0.3, z, ry: random() * 6.28, rx: (random() - 0.5) * 0.16, rz: (random() - 0.5) * 0.16 }, () => {
+        kit.tube('wood', '#6b594e', [V(0, 0, 0), V(0, height, 0)], [0.1, 0.05], 5);
+        kit.tube('metal', '#8a817c', [V(0, height, 0), V(0, height + 0.25, 0), V(0, height + 0.95, 0)], [0.05, 0.09, 0.005], 4);
+        if (i % 6 === 5) {
+          // A banner instead of a man
+          rag(kit, '#5a1712', V(0.05, height - 0.1, 0), V(1.15, height - 0.35, 0.1), 2.8, random, 0.35);
+          kit.beam('wood', '#6b594e', V(-0.1, height - 0.05, 0), V(1.2, height - 0.32, 0.1), 0.06);
+          return;
+        }
+        kit.at({ y: height - 1.1 - random() * 0.6, scale: 1.4 }, () => deadFigure(kit, POSES.impaled, random, random() < 0.7));
+      });
+    }
   }
 
   public update(elapsed: number): void {
-    for (const s of this.swaying) {
-      s.pivot.rotation.z = Math.sin(elapsed * 0.85 + s.phase) * s.amp;
-      s.pivot.rotation.x = Math.cos(elapsed * 0.6 + s.phase) * s.amp * 0.55;
+    for (const h of this.hanged) {
+      h.pivot.rotation.z = Math.sin(elapsed * 0.85 + h.phase) * h.amp;
+      h.pivot.rotation.x = Math.cos(elapsed * 0.6 + h.phase) * h.amp * 0.55;
     }
-    if (this.lanternLight) {
-      this.lanternLight.intensity = 4.2 * (0.82 + Math.sin(elapsed * 4.5) * 0.14);
-    }
+    if (this.light) this.light.intensity = 30 * (0.86 + Math.sin(elapsed * 4.5) * 0.08 + Math.sin(elapsed * 11) * 0.04);
   }
+}
+
+const ABBEY = { width: 14, eaves: 12, peak: 19.5, nave: 15 };
+
+/** A pointed opening, as a hole in a wall. */
+function lancet(x: number, y: number, width: number, height: number): THREE.Path {
+  const w = width / 2;
+  const hole = new THREE.Path();
+  hole.moveTo(x - w, y);
+  hole.lineTo(x + w, y);
+  hole.lineTo(x + w, y + height - w * 1.7);
+  hole.quadraticCurveTo(x + w * 0.9, y + height - w * 0.5, x, y + height);
+  hole.quadraticCurveTo(x - w * 0.9, y + height - w * 0.5, x - w, y + height - w * 1.7);
+  hole.closePath();
+  return hole;
+}
+
+/** The front of a ruined abbey facing +z, with one wall of its nave still standing on the `side` away from the tree. */
+function buildAbbey(kit: PoiKit, side: number, random: Random): void {
+  const { width, eaves, peak, nave } = ABBEY;
+  const w = width / 2;
+  const front = new THREE.Shape();
+  // The half towards the tree has come down
+  front.moveTo(-side * w, -0.6);
+  front.lineTo(-side * w, 7.6);
+  front.lineTo(-side * (w - 0.9), 8.1);
+  front.lineTo(-side * (w - 1.2), 9.9);
+  front.lineTo(-side * (w - 2.4), 10.6);
+  front.lineTo(-side * (w - 2.7), 13.2);
+  front.lineTo(-side * (w - 4), 14.3);
+  front.lineTo(-side * (w - 4.4), 16.6);
+  front.lineTo(-side * 1.2, 18);
+  front.lineTo(0, peak);
+  front.lineTo(side * w, eaves);
+  front.lineTo(side * w, -0.6);
+  front.closePath();
+  for (const x of [-3.9, 0, 3.9]) {
+    front.holes.push(lancet(x, 0.9, 1.7, x === 0 ? 4.6 : 3.7));
+    front.holes.push(lancet(x, 6.3, 1.9, x === 0 ? 6.6 : (x < 0) === (side > 0) ? 3.4 : 5.2));
+  }
+  front.holes.push(lancet(-1.25, 13.8, 0.8, 2.2), lancet(1.25, 13.8, 0.8, 2.2), lancet(0, 14.6, 0.8, 3));
+  kit.slab('stone', STONE, front, 1.3);
+
+  // Tracery, string courses and the coping of the gable
+  for (const x of [-3.9, 0, 3.9]) {
+    kit.beam('stone', STONE, V(x, 6.3, 0), V(x, x === 0 ? 12.4 : 9.4, 0), 0.2);
+    kit.beam('stone', STONE, V(x - 0.9, 8.6, 0), V(x + 0.9, 8.6, 0), 0.16);
+  }
+  kit.box('stone', '#c0b4aa', side * 0.4, 5.75, 0, width - 1, 0.35, 1.8);
+  kit.box('stone', '#c0b4aa', side * 1.6, 13.3, 0, width - 6.6, 0.3, 1.7);
+  kit.beam('stone', '#c0b4aa', V(side * (w + 0.2), eaves + 0.1, 0), V(0, peak + 0.2, 0), 1.7, 0.4);
+
+  // Buttress towers with their pinnacles, one of them broken
+  for (const s of [-1, 1]) {
+    const whole = s === side;
+    const top = whole ? eaves + 1.4 : 6.8;
+    const x = s * (w + 0.6);
+    kit.box('stone', STONE, x, top / 2 - 0.4, 0, 2.1, top + 0.8, 2.6);
+    kit.box('stone', '#c0b4aa', x, 5.75, 0, 2.5, 0.35, 3);
+    if (!whole) {
+      kit.chunk('stone', STONE, x, top + 0.3, 0.3, 0.9, random);
+      continue;
+    }
+    for (const [ox, oz] of [[-0.7, -0.9], [0.7, -0.9], [-0.7, 0.9], [0.7, 0.9]]) kit.tube('stone', STONE, [V(x + ox, top, oz), V(x + ox, top + 1.1, oz), V(x + ox, top + 2.6, oz)], [0.3, 0.26, 0.02], 4);
+    kit.tube('stone', STONE, [V(x, top, 0), V(x, top + 1.9, 0), V(x, top + 5.6, 0)], [0.95, 0.8, 0.03], 8);
+  }
+
+  // What stands of the nave, lower and lower towards the back
+  const wall = new THREE.Shape();
+  wall.moveTo(0, -0.6);
+  wall.lineTo(0, eaves - 1);
+  let z = 0;
+  let y = eaves - 1;
+  while (z < nave - 1.6) {
+    z += 0.9 + random() * 1.5;
+    wall.lineTo(z, y);
+    y = Math.max(1.4, (eaves - 1) * (1 - (z / nave) ** 1.4) + random() * 2.2);
+    wall.lineTo(z, y);
+  }
+  wall.lineTo(nave, y);
+  wall.lineTo(nave, -0.6);
+  wall.closePath();
+  for (const [at, h] of [[2.8, 6.2], [6.6, 4.6]]) wall.holes.push(lancet(at, 1.8, 1.7, h));
+  kit.at({ x: side * w, ry: Math.PI / 2 }, () => kit.slab('stone', STONE, wall, 1.1));
+  for (const at of [4.7, 8.6]) kit.box('stone', STONE, side * (w + 1), 2.2, -at, 1.5, 5.6, 1.1);
+  for (let i = 0; i < 16; i++) kit.chunk('stone', STONE, -side * (w - 1 - random() * 7) * (i % 3 ? 1 : -0.4), 0.15, -1.5 - random() * 11, 0.4 + random() * 0.9, random);
 }

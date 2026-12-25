@@ -164,6 +164,7 @@ export class SetDressingSystem {
       const rightZ = ps.dirX;
       const px = ps.x + rightX * sideOffset;
       const pz = ps.z + rightZ * sideOffset;
+      if (sampler.megaStatues?.isInside(px, pz)) continue;
       const s = sampler.sample(px, pz, params);
       // Skip placing a pole directly in water — wires span cleanly over the creek
       const { flooded } = sampler.place;
