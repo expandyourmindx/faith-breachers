@@ -11,6 +11,26 @@ import { audioBus, Vec3Like } from './events';
 import { AcousticSpaceSnapshot } from './spaceProbe';
 
 const MAX_OVERLAPPING_ECHOES = 10;
+/** Time constants (s) of the ambience and portal hum fading in and out at the crossing: about 3x to arrive. */
+const PLACE_FADE_IN = 0.6;
+const PLACE_FADE_OUT = 0.35;
+
+/** A loop that plays while the player is in one place (see setPlace). */
+interface PlaceLoop {
+  id: string;
+  spatial: boolean;
+  want: boolean;
+  src: AudioBufferSourceNode | null;
+  gain: GainNode | null;
+  panner: PannerNode | null;
+  x: number;
+  y: number;
+  z: number;
+}
+
+function newPlaceLoop(id: string, spatial: boolean): PlaceLoop {
+  return { id, spatial, want: false, src: null, gain: null, panner: null, x: 0, y: 0, z: 0 };
+}
 
 interface ActiveVoice {
   id: string;
@@ -89,8 +109,12 @@ export class GameAudioEngine {
   private activeVoices: ActiveVoice[] = [];
 
   // Continuous loop nodes
-  private ambienceSrc: AudioBufferSourceNode | null = null;
-  private ambienceGain: GainNode | null = null;
+  // Loops that follow where the player is (setPlace): the ambience bed outdoors, the portal's hum
+  // from the breach inside the Reliquary, the menu music on the main menu
+  private readonly ambience: PlaceLoop = newPlaceLoop('loop:ambience', false);
+  private readonly portalHum: PlaceLoop = newPlaceLoop('loop:portal_hum', true);
+  private readonly menuMusic: PlaceLoop = newPlaceLoop('loop:menu_music', false);
+  private readonly placeLoops: PlaceLoop[] = [this.ambience, this.portalHum, this.menuMusic];
   private beaconSrc: AudioBufferSourceNode | null = null;
   private beaconGain: GainNode | null = null;
   private beaconPanner: PannerNode | null = null;
@@ -121,7 +145,7 @@ export class GameAudioEngine {
 
   public get activeVoiceCount(): number {
     let count = this.activeVoices.length + this.activeEchoCount;
-    if (this.ambienceSrc) count++;
+    for (const l of this.placeLoops) if (l.src) count++;
     if (this.beaconSrc) count++;
     for (const w of this.wheelVoices) if (w.active && w.source) count++;
     return count;
@@ -320,24 +344,7 @@ export class GameAudioEngine {
     this.stopLoops();
     if (!this.ctx) return;
 
-    // 1. Ambience bed (2D stereo loop)
-    const ambFolder = eventToFolder('loop:ambience');
-    const ambClips = this.buffers.get(ambFolder);
-    if (ambClips && ambClips.length > 0) {
-      const ambBus = this.busGains.get(this.config.events['loop:ambience']?.bus ?? 'ambience');
-      if (ambBus) {
-        const src = this.ctx.createBufferSource();
-        src.buffer = ambClips[0];
-        src.loop = true;
-        const g = this.ctx.createGain();
-        g.gain.value = this.config.events['loop:ambience']?.volume ?? 0.55;
-        src.connect(g);
-        g.connect(ambBus);
-        src.start();
-        this.ambienceSrc = src;
-        this.ambienceGain = g;
-      }
-    }
+    // 1. The ambience bed, portal hum and menu music start in syncPlaceLoop(), from where the player is
 
     // 2. Beacon drone (3D loop anchored at Obelisk)
     const bFolder = eventToFolder('loop:beacon_drone');
@@ -407,10 +414,79 @@ export class GameAudioEngine {
     }
   }
 
+  /**
+   * Says where the player is. Outdoors (past the breach) starts the ambience bed from its first second,
+   * a portal position plays the portal's hum from there, and the main menu plays the menu music.
+   * Each fades out when it no longer applies. Called every frame: it only stores values, and the loops
+   * follow in update().
+   */
+  public setPlace(outdoors: boolean, portal: Vec3Like | null, mainMenu: boolean): void {
+    this.ambience.want = outdoors;
+    this.portalHum.want = portal !== null;
+    if (portal) {
+      this.portalHum.x = portal.x;
+      this.portalHum.y = portal.y;
+      this.portalHum.z = portal.z;
+    }
+    this.menuMusic.want = mainMenu;
+  }
+
+  /** Starts a place loop from its top at zero gain, or fades it out, and keeps its gain and position. */
+  private syncPlaceLoop(l: PlaceLoop, now: number): void {
+    if (!this.ctx) return;
+    const cfg = this.config.events[l.id];
+    if (l.want && !l.src) {
+      const clips = this.buffers.get(eventToFolder(l.id));
+      const bus = this.busGains.get(cfg?.bus ?? 'ambience');
+      if (!clips || clips.length === 0 || !bus) return;
+      const src = this.ctx.createBufferSource();
+      src.buffer = clips[0];
+      src.loop = true;
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      if (l.spatial) {
+        const panner = this.ctx.createPanner();
+        panner.panningModel = this.config.panningModel;
+        panner.distanceModel = cfg?.falloff ?? 'inverse';
+        panner.refDistance = cfg?.minDist ?? 6;
+        panner.maxDistance = cfg?.maxDist ?? 60;
+        src.connect(panner);
+        panner.connect(gain);
+        l.panner = panner;
+      } else {
+        src.connect(gain);
+      }
+      gain.connect(bus);
+      src.start();
+      l.src = src;
+      l.gain = gain;
+    } else if (!l.want && l.src) {
+      if (l.gain) {
+        l.gain.gain.cancelScheduledValues(now);
+        l.gain.gain.setTargetAtTime(0, now, PLACE_FADE_OUT);
+      }
+      try { l.src.stop(now + PLACE_FADE_OUT * 6); } catch { /* ignore */ }
+      l.src = null;
+      l.gain = null;
+      l.panner = null;
+      return;
+    }
+    if (!l.gain) return;
+    if (l.panner) {
+      l.panner.positionX.setValueAtTime(l.x, now);
+      l.panner.positionY.setValueAtTime(l.y, now);
+      l.panner.positionZ.setValueAtTime(l.z, now);
+    }
+    l.gain.gain.setTargetAtTime(cfg?.volume ?? 0.6, now, PLACE_FADE_IN);
+  }
+
   private stopLoops(): void {
-    try { this.ambienceSrc?.stop(); } catch { /* ignore */ }
-    this.ambienceSrc = null;
-    this.ambienceGain = null;
+    for (const l of this.placeLoops) {
+      try { l.src?.stop(); } catch { /* ignore */ }
+      l.src = null;
+      l.gain = null;
+      l.panner = null;
+    }
     try { this.beaconSrc?.stop(); } catch { /* ignore */ }
     this.beaconSrc = null;
     this.beaconGain = null;
@@ -864,10 +940,7 @@ export class GameAudioEngine {
     }
 
     // 3. Keep loop gains/positions synced
-    if (this.ambienceGain) {
-      const cfg = this.config.events['loop:ambience'];
-      this.ambienceGain.gain.setTargetAtTime(cfg?.volume ?? 0.55, now, 0.05);
-    }
+    if (this.loopsStarted) for (const l of this.placeLoops) this.syncPlaceLoop(l, now);
     if (this.beaconPanner && this.beaconGain && this.beaconFilter) {
       const cfg = this.config.events['loop:beacon_drone'];
       this.beaconPanner.positionX.setValueAtTime(obeliskPos.x, now);

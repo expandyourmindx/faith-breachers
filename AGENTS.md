@@ -262,9 +262,16 @@ Anything else added to the room goes through `adopt()`: portal clip, shadows and
 
 - An event such as `enemy:kill` plays a random file from `public/audio/enemy_kill/`. Files are picked up on page load, no code needed.
 - **To replace a placeholder:** drop your files in the folder and delete its `placeholder_*.wav`. The script skips folders that hold other files.
+- **The user's drop folder** is `Dev Dropped Audio for Agent/` at the repo root (ignored by git). The user exports sounds there as they make them, with names like "Dash Sound" or "Mannlicher Pistol Tail", and the agent sorts them. Anything at its top level is new:
+  - Work out each file's event from its name. Ask when it is unclear.
+  - Check it before using it. Exports have come out all zeros (a muted track), so report a silent file instead of placing it.
+  - Time-aligned stems of one sound (Shot, Mech, Deep, Tail) are summed into one file, turned down only if the sum would clip. The engine plays one file per event.
+  - Put it in `public/audio/<event folder>/` with a plain name (`dash_01.wav`), delete that folder's placeholders, then move the originals into `Dev Dropped Audio for Agent/sorted/`.
 - A gun with a folder `player_fire_<weapon id>` uses it; the rest share `player_fire`.
 - `player:reload_end` and `player:slam` are second sounds of `player:reload` and `player:land`.
-- Volumes: defaults in `config.ts`, tuned values in `savedAudio.json` through the F5 panel. The saved master volume is 0.02. The file wins over the browser's copy (`savedConfig.ts`), so volumes tuned on another PC arrive with a git pull.
+- **Loops by place** (`audioEngine.setPlace`, every frame from `main.ts`): each starts from its first second when the player arrives and fades out when they leave. `loop_menu_music` plays on the main menu only (the `menu` phase, not the end or pause screens), on the music bus. `loop_portal_hum` plays from the breach, `PORTAL_HUM_HEIGHT` up, only in the HQ. `loop_ambience` plays past the crossing. `loop_beacon_drone` and `loop_wheel_hum` run all the time. A new one is a `PlaceLoop` in `engine.ts` and a row in `ALL_AUDIO_LOOPS`.
+- Browsers play nothing before the first click or key press. `unlockAudioOnce` in `main.ts` unlocks the audio on the first one anywhere, so the menu music starts on the menu itself.
+- Volumes: defaults in `config.ts`, tuned values in `savedAudio.json` through the F5 panel. The saved master volume is 1.5. The file wins over the browser's copy (`savedConfig.ts`), so volumes tuned on another PC arrive with a git pull.
 - Left silent on purpose: `player:shot`, `player:sprint_stop`, `shot:*`, `world:*`.
 - Sounds only load from the dev server. A production build strips WAVs and has no manifest, so it is silent.
 

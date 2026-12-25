@@ -1,1 +1,13 @@
-{}
+{
+  "seed": "fb-h5i7kx",
+  "atmosphere": "crimson",
+  "fogDensity": 0.008,
+  "waterLevel": 0.4,
+  "spikeIntensity": 1.6,
+  "warScars": 1.8,
+  "foliageDensity": 2,
+  "wallCoverage": 0.2,
+  "wallHeight": 1.15,
+  "groundRelief": 2.5,
+  "flyMode": false
+}

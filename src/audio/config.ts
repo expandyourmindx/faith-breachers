@@ -125,6 +125,8 @@ export const ALL_AUDIO_LOOPS = [
   'loop:ambience',
   'loop:beacon_drone',
   'loop:wheel_hum',
+  'loop:portal_hum',
+  'loop:menu_music',
 ] as const;
 
 /** Second sounds of an event, picked from its payload: magazine in, ground slam. */
@@ -209,6 +211,40 @@ function makeGroupDefault(id: string): EventSoundConfig {
       maxDist: id === 'loop:beacon_drone' ? 260 : 1000,
       falloff: 'exponential',
       lowpassWithDist: id === 'loop:beacon_drone' ? 0.55 : 0,
+      maxVoices: 1,
+      priority: 10,
+      cooldown: 0,
+    };
+  }
+  if (id === 'loop:menu_music') {
+    // Plays on the main menu only, on the music bus (the player's Music volume)
+    return {
+      volume: 0.6,
+      pitchRand: 0,
+      volRand: 0,
+      bus: 'music',
+      spatial: false,
+      minDist: 1,
+      maxDist: 1000,
+      falloff: 'inverse',
+      lowpassWithDist: 0,
+      maxVoices: 1,
+      priority: 10,
+      cooldown: 0,
+    };
+  }
+  if (id === 'loop:portal_hum') {
+    // Hums from the breach while the player is in the Reliquary, louder the closer they walk
+    return {
+      volume: 0.7,
+      pitchRand: 0,
+      volRand: 0,
+      bus: 'ambience',
+      spatial: true,
+      minDist: 6,
+      maxDist: 60,
+      falloff: 'inverse',
+      lowpassWithDist: 0,
       maxVoices: 1,
       priority: 10,
       cooldown: 0,

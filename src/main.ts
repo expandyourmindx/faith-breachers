@@ -547,6 +547,9 @@ const audioEngine = new GameAudioEngine(mergeAudioConfig(createDefaultAudioConfi
 const spaceProbe = new AcousticSpaceProbe();
 const soundPanel = new SoundPanel(audioEngine);
 const obeliskAudioPos = new THREE.Vector3();
+const portalHumPos = new THREE.Vector3();
+/** Meters above the breach's threshold the portal hum comes from: about head height, not the 17.5 m arch's middle. */
+const PORTAL_HUM_HEIGHT = 3;
 const shotDirTmp = new THREE.Vector3();
 
 // Player health, 0.5s hit i-frames, god mode, and quick respawn
@@ -953,6 +956,15 @@ function handleDevHotkey(code: string): boolean {
   }
   return false;
 }
+// Browsers allow sound only after the player clicks or presses a key. The first one anywhere, on the menu
+// included, unlocks it, so the menu music starts there and not only at "Enter the Reliquary"
+function unlockAudioOnce(): void {
+  audioEngine.unlock();
+  window.removeEventListener('pointerdown', unlockAudioOnce, true);
+  window.removeEventListener('keydown', unlockAudioOnce, true);
+}
+window.addEventListener('pointerdown', unlockAudioOnce, true);
+window.addEventListener('keydown', unlockAudioOnce, true);
 renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
   audioEngine.unlock();
   if (!isPlaying()) return;
@@ -2316,6 +2328,11 @@ function animate(now: number): void {
     audioEngine.config.maxEchoDist,
     audioEngine.config.enclosureSensitivity
   );
+  // The ambience bed only plays past the breach; inside the Reliquary the portal hums instead
+  const humBreach = sampler.breach;
+  const inHq = run.isLive && reliquary.inReliquary;
+  if (humBreach) portalHumPos.set(humBreach.x, humBreach.y + PORTAL_HUM_HEIGHT, humBreach.z);
+  audioEngine.setPlace(run.isLive && !reliquary.inReliquary, inHq && humBreach ? portalHumPos : null, run.phase === 'menu');
   audioEngine.update(
     frameDt,
     camera,

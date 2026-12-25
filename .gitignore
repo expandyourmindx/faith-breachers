@@ -16,3 +16,6 @@ public/models/Props/
 
 # Exported run data
 faith-breachers-runs-*.json
+
+# The user drops new sounds here; sorted ones go into public/audio/ (see AGENTS.md, Sound)
+Dev Dropped Audio for Agent/
