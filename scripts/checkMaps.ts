@@ -15,9 +15,11 @@ import { DEFAULT_GAMEPLAY_CONFIG } from '../src/game/gameConfig';
 import { HostSystem } from '../src/enemies/hostSystem';
 import { ExplorerControls } from '../src/ui/controls';
 import { WorldSampler } from '../src/world/biomes';
+import { placeHouse } from '../src/world/city';
 import { CollisionWorld } from '../src/world/collision';
 import { checkMap } from '../src/world/mapCheck';
 import { PLACE_IDS } from '../src/world/places';
+import { PylonMeshes } from '../src/world/pylonMesh';
 import { GAS_START_RADIUS, type PlaceId, type WorldParams } from '../src/world/types';
 
 const DT = 1 / 60;
@@ -26,7 +28,7 @@ const BOT_RUNS = 40;
 const BOT_SEC = 8;
 const HORDE_SPOTS = 3;
 const HORDE_SEC = 45;
-const LIMITS = { launchesPerMin: 2, slowedPct: 5, hordePct: 85, looksShort: 12, rejectedPct: 25 };
+const LIMITS = { launchesPerMin: 2, slowedPct: 5, hordePct: 85, looksShort: 12, deadEndPct: 3, rejectedPct: 25 };
 
 // The drawn terrain's grid, as ChunkManager builds it
 const ORIGIN = -528;
@@ -62,10 +64,13 @@ function drawHeights(sampler: WorldSampler, params: WorldParams): void {
   sampler.setHeightGrid({ origin: ORIGIN, spacing: SPACING, size: SIZE, heights });
 }
 
-/** The trees of a forest. No other props are on the map, only the ground. */
+/** The trees of a forest and the feet of pylons. No other props are on the map, only the ground. */
 function trees(sampler: WorldSampler, params: WorldParams): CollisionWorld {
   const out = new CollisionWorld();
   for (const t of sampler.trunks) if (t.kind !== 'fallen') out.addCircle(t.x, t.z, t.radius, sampler.groundHeight(t.x, t.z, params) + t.height * 0.9);
+  const pylons = sampler.land?.pylons;
+  if (pylons) new PylonMeshes(new THREE.MeshStandardMaterial()).build(pylons, (x, z) => sampler.groundHeight(x, z, params), out);
+  for (const h of sampler.land?.houses ?? []) placeHouse(h, (x, z) => sampler.groundHeight(x, z, params), out);
   return out;
 }
 
@@ -148,10 +153,66 @@ function waysOut(sampler: WorldSampler, params: WorldParams): number[] {
   return out;
 }
 
+/**
+ * For places where rock fills the land: of the spots a player can stand on, how many are a trap. A crowd as wide as a
+ * canyon closes in from each side in turn, and the player must still get 80 m away.
+ */
+function deadEnds(sampler: WorldSampler): { dead: number; spots: number } {
+  const cell = 4;
+  const n = Math.ceil((GAS_START_RADIUS * 2) / cell);
+  const crowd = 15 / cell;
+  const far = 80 / cell;
+  const open = new Uint8Array(n * n);
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const x = (i + 0.5) * cell - GAS_START_RADIUS;
+      const z = (j + 0.5) * cell - GAS_START_RADIUS;
+      if (Math.hypot(x, z) < GAS_START_RADIUS && sampler.walls!.distance(x, z) > 2) open[j * n + i] = 1;
+    }
+  }
+  const seen = new Int32Array(n * n);
+  const steps = new Int16Array(n * n);
+  const queue = new Int32Array(n * n);
+  let stamp = 0;
+  /** Whether anyone gets `far` from `start` past a crowd around (bi, bj). */
+  const escapes = (start: number, bi: number, bj: number): boolean => {
+    stamp++;
+    let tail = 0;
+    queue[tail++] = start;
+    seen[start] = stamp;
+    steps[start] = 0;
+    for (let q = 0; q < tail; q++) {
+      const c = queue[q];
+      if (steps[c] >= far) return true;
+      for (const o of [1, -1, n, -n]) {
+        const next = c + o;
+        if (next < 0 || next >= n * n || !open[next] || seen[next] === stamp || Math.hypot((next % n) - bi, Math.floor(next / n) - bj) < crowd) continue;
+        seen[next] = stamp;
+        steps[next] = steps[c] + 1;
+        queue[tail++] = next;
+      }
+    }
+    return false;
+  };
+  const out = { dead: 0, spots: 0 };
+  while (out.spots < 120) {
+    const start = Math.floor(rand() * n * n);
+    if (!open[start]) continue;
+    out.spots++;
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      if (escapes(start, (start % n) + Math.cos(a) * (22 / cell), Math.floor(start / n) + Math.sin(a) * (22 / cell))) continue;
+      out.dead++;
+      break;
+    }
+  }
+  return out;
+}
+
 const TILE = 300;
 const tiles: Uint8Array[] = [];
 
-/** One map from above, the Obelisk's direction up. Light is high, green are POIs, white is rock, yellow leaning slabs. */
+/** One map from above, the Obelisk's direction up. Light is high, green are POIs, white is rock, yellow leaning slabs and pylons. */
 function draw(sampler: WorldSampler, params: WorldParams): void {
   const img = new Uint8Array(TILE * TILE * 3);
   const b = sampler.breach!;
@@ -161,6 +222,8 @@ function draw(sampler: WorldSampler, params: WorldParams): void {
     [b.x, b.z, 16, [0, 255, 255]],
     ...sampler.pois.map((p): [number, number, number, number[]] => [p.center.x, p.center.z, 14, [60, 255, 90]]),
     ...(sampler.land?.prows ?? []).map((p): [number, number, number, number[]] => [p.x, p.z, 12, [255, 210, 0]]),
+    ...(sampler.land?.arches ?? []).map((a): [number, number, number, number[]] => [(a.ax + a.bx) / 2, (a.az + a.bz) / 2, 8, [255, 210, 0]]),
+    ...(sampler.land?.pylons ?? []).map((p): [number, number, number, number[]] => [p.x, p.z, 7, [255, 210, 0]]),
   ];
   const wood = new Set(sampler.trunks.filter((t) => t.kind !== 'fallen').map((t) => Math.floor(t.x / 5) * 4096 + Math.floor(t.z / 5)));
   for (let py = 0; py < TILE; py++) {
@@ -224,6 +287,7 @@ for (const place of only.length > 0 ? only : PLACE_IDS) {
   const reports = [];
   const ways: number[] = [];
   const crowd: number[] = [];
+  const ends = { dead: 0, spots: 0 };
   const walls: number[] = [];
   const bot = { time: 0, launches: 0, slow: 0 };
   const reasons: Record<string, number> = {};
@@ -240,7 +304,11 @@ for (const place of only.length > 0 ? only : PLACE_IDS) {
     if (rep.problems.length > 0) continue;
     reports.push(rep);
     walls.push(sampler.walls!.count);
-    ways.push(...waysOut(sampler, params));
+    if (sampler.routes) {
+      const e = deadEnds(sampler);
+      ends.dead += e.dead;
+      ends.spots += e.spots;
+    } else ways.push(...waysOut(sampler, params));
     if (good++ >= HEAVY_SEEDS) continue;
     drawHeights(sampler, params);
     const collisions = trees(sampler, params);
@@ -258,8 +326,11 @@ for (const place of only.length > 0 ? only : PLACE_IDS) {
   check('', 100 * Math.max(...reports.map((q) => q.hiddenFromNave)), ' % from the back of the nave', false);
   check('Launched into the air while sprinting', (bot.launches / bot.time) * 60, ' a minute', (bot.launches / bot.time) * 60 > LIMITS.launchesPerMin, 1);
   check('Slowed below half speed while sprinting', (100 * bot.slow) / bot.time, ' % of the time', (100 * bot.slow) / bot.time > LIMITS.slowedPct, 1);
-  const cornered = (100 * ways.filter((w) => w < 4).length) / ways.length;
-  check('Open ground with few ways to run', cornered, ` %  (median ${at(ways, 0.5)} of 12 directions free)`, cornered > LIMITS.looksShort, 1);
+  if (ends.spots > 0) check('Spots where one crowd traps the player', (100 * ends.dead) / ends.spots, ' %', (100 * ends.dead) / ends.spots > LIMITS.deadEndPct, 1);
+  else {
+    const cornered = (100 * ways.filter((w) => w < 4).length) / ways.length;
+    check('Open ground with few ways to run', cornered, ` %  (median ${at(ways, 0.5)} of 12 directions free)`, cornered > LIMITS.looksShort, 1);
+  }
   const arrived = (100 * crowd.reduce((a, b) => a + b, 0)) / crowd.length;
   check(`Horde that reaches a standing player in ${HORDE_SEC} s`, arrived, ` %  (worst spot ${(100 * Math.min(...crowd)).toFixed(0)} %)`, arrived < LIMITS.hordePct);
   check('Rock walls', at(walls, 0.5), ` (${Math.min(...walls)}-${Math.max(...walls)})`, false);

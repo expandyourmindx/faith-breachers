@@ -37,6 +37,8 @@ const OUTSIDE = new THREE.Color('#2a221c');
 const CHAR = new THREE.Color('#2b2521');
 /** Meters a tree darkens on the map: about one grid step. */
 const TREE_CELL = 7;
+/** Where a cave is cut open, in meters above the water. */
+const CUT = 26;
 
 export class WarTable {
   public readonly group = new THREE.Group();
@@ -106,7 +108,8 @@ export class WarTable {
         const w = toWorld(u, v);
         const h = sampler.groundHeight(w.x, w.z, params);
         const s = sampler.sample(w.x, w.z, params);
-        y = Math.max(0, h - floor) * SCALE * RELIEF + 0.004;
+        // Of a cave it shows the floor plan: its columns go up through the roof
+        y = Math.min(sampler.land?.roof ? CUT : Infinity, Math.max(0, h - floor)) * SCALE * RELIEF + 0.004;
         if (h < floor + 0.2) c.copy(WATER);
         else if (s.wallDistance < 1) c.copy(ROCK);
         else c.copy(EARTH).lerp(ROAD, Math.min(1, s.pathFactor * 1.4));

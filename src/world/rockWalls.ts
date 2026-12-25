@@ -18,6 +18,20 @@ interface Massif {
   reach: number;
 }
 
+/** The solid things of a map, as everyone who has to get around them sees them. Distances are meters, negative inside. */
+export interface Walls {
+  /** Separate masses on the map. */
+  readonly count: number;
+  distance(x: number, z: number): number;
+  /** Which wall stands between two points, or -1. */
+  blocker(ax: number, az: number, bx: number, bz: number, margin: number): number;
+  shorterSide(wall: number, x: number, z: number, targetX: number, targetZ: number): 1 | -1;
+  alongWall(wall: number, side: number, x: number, z: number, gap: number): { x: number; z: number } | null;
+  toOpenGround(x: number, z: number): { x: number; z: number };
+  away(x: number, z: number): { x: number; z: number };
+  height(x: number, z: number, distance: number): number;
+}
+
 /** Signed clearance at (x, z): how many meters it lies outside every road, POI and view that must stay open. */
 export type KeepOpenFn = (x: number, z: number) => number;
 
@@ -31,7 +45,7 @@ const FAR = 60;
  * Solid rock masses the player and enemies go around, plus the cliffs ringing the map. Each one is a
  * separate ellipse with a rough outline, never closer to another than `wallGap`, so there are no dead ends.
  */
-export class RockWalls {
+export class RockWalls implements Walls {
   private readonly massifs: Massif[] = [];
   private readonly outline: Simplex2D;
   private readonly crest: Simplex2D;

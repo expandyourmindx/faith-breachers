@@ -765,6 +765,14 @@ function isBeaconLineOccluded(origin: THREE.Vector3, target: THREE.Vector3): boo
   return false;
 }
 
+/** Direction from the player to a point, in eighths clockwise from ahead. */
+function eighthTo(to: { x: number; z: number }): number {
+  const { x: fx, z: fz } = throneAngels.playerFacing;
+  const dx = to.x - camera.position.x;
+  const dz = to.z - camera.position.z;
+  return (Math.round(Math.atan2(dz * fx - dx * fz, dx * fx + dz * fz) / (Math.PI / 4)) + 8) % 8;
+}
+
 /** Each place decides how far you can see in a mood. */
 function applyPlaceFog(cfg: AtmosphereConfig): void {
   outdoorFogDensity = cfg.fogDensity * sampler.place.fog;
@@ -792,6 +800,9 @@ function applyAtmosphereConfig(cfg: AtmosphereConfig, immediateBake = false): vo
   applyPlaceFog(cfg);
   roomLook.set(atmosphereStudio.getConfig(ROOM_MOOD));
   outdoorLook.set(cfg);
+  const { fill = 1 } = sampler.place;
+  outdoorLook.ambientIntensity *= fill;
+  outdoorLook.hemiIntensity *= fill;
   viewmodel.applyAtmosphereConfig(cfg);
   OBELISK_SCATTER_MULT.value = cfg.obeliskHaze;
   SKY_FLARE_MATERIAL.opacity = cfg.skyFlare;
@@ -1259,6 +1270,13 @@ function dressMap(): void {
   poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
   reliquary.buildWarTable(sampler, params);
   valleyMist.populateBanks(sampler, params);
+  const ob = layout.obeliskPos;
+  atmosphere.setReflections(
+    sampler.place.mirror,
+    sampler.land?.roof !== undefined,
+    { ...ob, y: sampler.groundHeight(ob.x, ob.z, params) },
+    (sampler.land?.pylons ?? []).map((p) => ({ x: p.x, y: sampler.groundHeight(p.x, p.z, params), z: p.z, height: p.height }))
+  );
   resizeMistTarget();
   ballistics.clearDecalsAndTracers();
   shadowDirty = true;
@@ -2050,6 +2068,7 @@ const playerHudFrame: PlayerHudFrame = {
   prompt: null,
   hqLine: '',
   targetDistance: 0,
+  targetDir: -1,
   inZone: false,
 };
 
@@ -2155,7 +2174,8 @@ function animate(now: number): void {
 
   // Target a point on the beam ~45m above the Obelisk pyramidion tip (ground + 200m)
   const obGroundY = sampler.groundHeight(layout.obeliskPos.x, layout.obeliskPos.z, params);
-  beamTargetWorld.set(layout.obeliskPos.x, obGroundY + 245, layout.obeliskPos.z);
+  // Under a roof the beam starts out of sight, so there it is the Obelisk itself
+  beamTargetWorld.set(layout.obeliskPos.x, obGroundY + (sampler.land?.roof ? 175 : 245), layout.obeliskPos.z);
 
   // Check occlusion ~10 times per second using CollisionWorld + terrain height samples
   beaconOccAccum += dt;
@@ -2356,6 +2376,8 @@ function animate(now: number): void {
   playerHudFrame.poiProgress = poiCaptures.activeSite?.progress ?? 0;
   playerHudFrame.poiInRing = poiCaptures.inRing;
   playerHudFrame.targetDistance = objectives.targetDistance;
+  // Where rock hides the exit's light, an arrow has to do
+  playerHudFrame.targetDir = sampler.routes && run.phase === 'extract' ? eighthTo(objectives.breach.position) : -1;
   playerHudFrame.inZone = objectives.inZone;
   playerHud.update(run, playerHudFrame);
   hints.enabled = settings.values.tutorials;
@@ -2390,11 +2412,8 @@ function animate(now: number): void {
   let crateDir = 0;
   const crate = relics.active.pilgrimCompass && run.isLive && !reliquary.inReliquary ? poiCaptures.nearestClosed(camera.position)?.crate.position : null;
   if (crate) {
-    const { x: fx, z: fz } = throneAngels.playerFacing;
-    const cx = crate.x - camera.position.x;
-    const cz = crate.z - camera.position.z;
-    crateMeters = Math.hypot(cx, cz);
-    crateDir = (Math.round(Math.atan2(cz * fx - cx * fz, cx * fx + cz * fz) / (Math.PI / 4)) + 8) % 8;
+    crateMeters = Math.hypot(crate.x - camera.position.x, crate.z - camera.position.z);
+    crateDir = eighthTo(crate);
   }
   playerHud.updateRelics(relics, run.isLive, crateMeters, crateDir);
 

@@ -10,7 +10,9 @@ import { PoiAllocator } from './pois/poiAllocator';
 import { RadarArrayPOI } from './pois/radarArray';
 import { TrainDepotPOI } from './pois/trainDepot';
 import { Landform, PLACES, Place, PoiId, Trunk } from './places';
-import { RockWalls } from './rockWalls';
+import { RockMass } from './rockMass';
+import { RockWalls, type Walls } from './rockWalls';
+import { Routes } from './routes';
 
 export interface TerrainPad {
   x: number;
@@ -41,7 +43,9 @@ export class WorldSampler {
   public bombedTemple: BombedTemplePOI | null = null;
   public hangingTree: HangingTreePOI | null = null;
   public trainDepot: TrainDepotPOI | null = null;
-  public walls: RockWalls | null = null;
+  public walls: Walls | null = null;
+  /** The way through, on maps where rock fills the land. */
+  public routes: Routes | null = null;
   private pads: TerrainPad[] = [];
   private forest: Trunk[] | null = null;
   private breachY = 0;
@@ -139,6 +143,7 @@ export class WorldSampler {
   public initLayout(params: WorldParams): ObeliskPathLayout {
     this.clearPads();
     this.walls = null;
+    this.routes = null;
     this.heightGrid = null;
     this.forest = null;
     const place = this.place;
@@ -186,7 +191,8 @@ export class WorldSampler {
       (x, z, p) => this.sample(x, z, p, false),
       params,
       spPadHeight,
-      obsPadHeight
+      obsPadHeight,
+      place.terrain.roadAboveWater
     );
 
     // Central angular-sector allocator supporting 5+ widely separated Hero POIs
@@ -309,14 +315,20 @@ export class WorldSampler {
     const { land } = this;
     const free = this.buildKeepOpen(this.layout);
     land?.placeProws(this.layout, free);
-    this.walls = new RockWalls(
-      this.seedNum,
-      params.wallCoverage * place.walls,
-      params.wallHeight,
-      land ? (x, z) => Math.min(free(x, z), land.keepOpen(x, z)) : free,
-      place.terrain,
-      land?.prows
-    );
+    if (land?.rock) {
+      this.walls = new RockMass(this.seedNum, land, free, place.terrain, params.wallHeight);
+      this.routes = new Routes(this.walls, land);
+    } else {
+      this.walls = new RockWalls(
+        this.seedNum,
+        params.wallCoverage * place.walls,
+        params.wallHeight,
+        land ? (x, z) => Math.min(free(x, z), land.keepOpen(x, z)) : free,
+        place.terrain,
+        land?.prows
+      );
+    }
+    land?.finish?.(this.walls, free, this);
 
     this.layout.computeBridges((x, z, p) => this.sample(x, z, p, true).height, params);
     return this.layout;
@@ -365,6 +377,11 @@ export class WorldSampler {
       if (this.trainDepot && this.trainDepot.getTrackFactor(x, z) > 0) return -1;
       return open;
     };
+  }
+
+  /** Height of the roof above (x, z), or Infinity under the sky. */
+  public roofHeight(x: number, z: number, params: WorldParams): number {
+    return this.land?.roof && this.walls ? params.waterLevel + this.land.roof(x, z, this.walls.distance(x, z)) : Infinity;
   }
 
   /** ChunkManager hands over the mesh heights once the terrain is built. */
@@ -463,8 +480,8 @@ export class WorldSampler {
 
     // Trenches and craters stay together on real battlefields instead of scarring the whole map
     const battlefield = smoothstep(T.battlefieldFrom, T.battlefieldTo, biomes.trenches);
-    let trenchFactor = 0;
-    const trenchWeight = battlefield * params.warScars * (1.0 - trenchClear);
+    let trenchFactor = land?.trench ?? 0;
+    const trenchWeight = land?.trench !== undefined ? 0 : battlefield * params.warScars * (1.0 - trenchClear);
     if (trenchWeight > 0.05) {
       // Quantized / jagged warp for WWI-style fire-bay zigzags
       const tx = x + Math.sin(z * 0.09) * 3.5 + this.trenchNoise.noise(x * 0.02, z * 0.02) * 6.0;
@@ -481,7 +498,7 @@ export class WorldSampler {
     const craterWeight =
       Math.min(1, battlefield + smoothstep(0.7, 0.95, biomes.burned) * 0.6) *
       params.warScars *
-      (1.0 - Math.max(clearFactor, pathClearWide * 0.9));
+      (1.0 - Math.max(clearFactor, pathClearWide * 0.9, Math.min(1, (land?.trench ?? 0) * 6)));
     if (craterWeight > 0.05) {
       const cellSize = 18;
       const cx = Math.floor(x / cellSize);

@@ -72,6 +72,14 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/world/places.ts` | The places a run can happen in: terrain, POIs, fog and trees of each, and the roll for the next run |
 | `src/world/valley.ts` | `ValleyLand`: the landform of the Valley |
 | `src/world/forest.ts`, `trunkMesh.ts` | `ForestLand`: the landform of the Burned Forest and where its trees stand; the trunks' meshes and colliders |
+| `src/world/bog.ts`, `pylonMesh.ts` | `BogLand`: the landform of the Red Bog and where its pylons stand; the pylons, their cables and colliders |
+| `src/world/canyons.ts`, `archMesh.ts` | `CanyonLand`: the gorges; the stone arches over them |
+| `src/world/caves.ts`, `caveRoof.ts` | `CaveLand`: nave, halls, roof and its holes; the roof's mesh, stalactites and shafts of light |
+| `src/world/city.ts`, `cityMesh.ts` | `CityLand`: streets and where houses stand, their colliders (`placeHouse`); the houses' meshes and facades |
+| `src/world/front.ts`, `trenchMesh.ts` | `FrontLand`: the trenches, their ramps, and where a Host may step; boards, sandbags, wire and beams |
+| `src/world/cells.ts` | `Cells`: the plane split among scattered points, for canyons and caves |
+| `src/world/rockMass.ts` | `RockMass`: rock that fills the land, with the open ground cut out of it. Same interface (`Walls`) as `RockWalls` |
+| `src/world/routes.ts` | `Routes`: the way to each player through mazes and trenches |
 | `src/world/atmosphereConfig.ts`, `sceneLook.ts` | The moods and the roll for the next run; the part of a mood that must not touch the HQ |
 | `src/world/prowMesh.ts` | Meshes of the huge leaning slabs |
 | `src/world/mapCheck.ts` | `checkMap`: throws out bad maps, in the game and in `npm run maps` |
@@ -263,9 +271,13 @@ Every run gets a new map (`newMap()` in `main.ts`): a random place, never the sa
 
 | Place | What makes it itself |
 | --- | --- |
-| `battlefield` | The first map, unchanged: a bit of everything, all POIs, the statues at the breach |
+| `battlefield` (Trench Front) | The breach stands on a rise over a mud plain. Lines of deep trenches cross it, with boards, sandbags and wire. You leap them or run up their walls; the horde falls in and has to find a ramp. The statues stand at the breach |
 | `valley` | The breach stands high on a shelf over a wide valley, a river winds to the Obelisk, huge slabs of rock lean out over it. Few trees, thin fog, long sight |
 | `forest` | One straight cut between tall black trunks leads to the Obelisk, on pale ash. Off the cut you see a few trunks deep, so the horde is close when you notice it, and trunks stop bullets. Winding lanes, no rock walls |
+| `bog` | Flat red moss to the horizon and still black water. A long lake mirrors the Obelisk and its beam, steel pylons wade across it. No cover at all: you see everything coming, and water slows the horde |
+| `canyons` | Narrow gorges between banded cliffs, arches overhead, one long gorge from the breach to the Obelisk. The horde comes from two sides only: use the loops |
+| `caves` | Underground: a nave of rock pillars, halls and side passages by candlelight. The Obelisk rises through a shaft in the roof, and light falls in on it |
+| `city` | One avenue between ruined houses to the Obelisk, ring roads and side streets. Every corner hides something, and every block can be circled |
 
 - **Each place must be distinct. The user cannot stress this enough.** Three tests: you can name it from the first look through the breach, you fight differently there, and it has one big thing no other place has. The checker cannot judge this: show the user views of several seeds, they decide.
 - The Obelisk must be visible from the Reliquary through the breach. The top two thirds are enough: a new player should just know where to go.
@@ -273,6 +285,15 @@ Every run gets a new map (`newMap()` in `main.ts`): a random place, never the sa
 - **To add one:** a `PlaceId`, a row in `PLACES`, and a `Landform` if the ground has its own shape (proportions in `terrainConfig.ts`). `keepOpen()` keeps walls off its road and views. Then `npm run maps -- <id> 40`, look at it in the game, and show the user.
 - **Forests:** a landform with `placeTrunks` fills `sampler.trunks`, once, only for maps that get built. Game and `npm run maps` use the same list. The walls' margins (`roadLane`, `poiMargin` and so on) hold the trees back there. Keep `trunkGap` above about 4 or a sprinting player catches on trunks, and `trunkRadius` below 0.9. Fallen trunks have no collider on purpose.
 - Wheels fly through trees, in every place.
+- **Mazes** (canyons, caves, city): the land says where it is solid (`rock(x, z) > 0`), `RockMass` turns that into walls. Every passage must lead on: the check drops crowds into the map and fails if more than 3% of the spots trap a player (`deadEnds` in `checkMaps.ts`).
+- **`Routes`:** one flood from each player over a 3 m grid, only when they enter another cell, so the size of the horde costs nothing. Hosts and wheels follow it only while something blocks the straight line. Maps with routes show an arrow to the exit while extracting.
+- **Trenches are one-way for Hosts.** `footing()` says floor, wall, ground or ramp, and a Host never steps from a lower one to a higher, except onto a ramp. `Routes` floods the same way. One that is wedged far from the player climbs out after all (`CLIMB_OUT_DIST`). Keep the walls (`FRONT.lean`, `depth`) under the player's `maxSlopeAngleDeg`, and enough ramps that `npm run maps` still sees over 90% of the horde arrive.
+- **Roofs** (`roof` and `holes` of a landform): `sampler.roofHeight()` stops the player's head. The mood's sky light is multiplied by `fill` in dark places.
+- **Lamps:** `lights` puts lanterns or candles along the ways. They only shine because the three ember lights move to the nearest of them, so never add lights for them.
+- **Solid houses** are colliders, not walls: the map check has to add them itself (`placeHouse`).
+- **Water slows Hosts, never the player** (`hostWadeDepth`, `hostWadeSlow`), in every place. In the bog it is the only defence there is: put a pool between yourself and the horde. The dead and knocked down float.
+- **Mirror water** (`mirror` in `PLACES`): the water shader works out the Obelisk, its beam and up to 10 pylons per pixel (`mirrorThings`, fed by `setReflections`). Nothing is drawn twice, so Hosts and trees have no reflection.
+- `flooded` lets grass and telegraph poles stand in shallow water. `roadAboveWater` turns the road into a causeway.
 - Ask the sampler where things are: `sampler.breach` for the breach and its direction, `sampler.pois` for the POIs. Not every place has every POI.
 - **Fixed map for testing:** F1 World panel, place and seed. Picking one, or a mood there or in F4, ticks "Keep this map and mood every run" (`holdMap`), which only works in Dev Mode. The seed in `savedWorldParams.json` counts only while it is ticked.
 - **Console, dev server only:** `__FAITH_VIEW__(back, up, side)` puts the camera at the breach facing the Obelisk (negative `back` is outside), `__FAITH_WORLD__()` hands out the sampler, camera, scene and horde. Test at `http://[::1]:<port>` instead of `localhost`: it has its own `localStorage`, so test runs stay out of the user's run data, relics and hints.
@@ -394,6 +415,7 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `contact*` | | Contact damage: gap between hits, crowd bonus and limit |
 | `timeline` | | The clock, one row per point in time. Edited in the table, not with sliders |
 | `rampMinutes` | 10 | When every other `Min`/`Max` pair reaches its `Max` |
+| `hostWadeDepth`, `hostWadeSlow` | 1.1, 0.5 | How deep Hosts sink into water, and the share of their speed it costs at that depth |
 | `hostFronts`, `hostFrontGapDeg`, `hostFrontSec` | 3, 110, 28 | Directions at once, the open side, seconds until they change |
 | `hostSpawnSeen` | 90 | Closest a walker may rise in plain sight |
 | `wheelShare` | 0.02 | Wheels per walker spawned |
@@ -477,13 +499,9 @@ Other tuning has its own `saved*.json` beside its system. `localStorage` still w
 
 What is agreed but not built. When the user asks what is still open, answer from this list. Remove an item once it is done.
 
-**Places**, in this order:
+**Places:**
 
-0. **First:** the user plays the Valley and the Burned Forest. If the two do not feel different to play, fix the approach before building more.
-1. **Red bog.**
-2. **Trench front:** the battlefield becomes this.
-3. **Dead city:** needs building models, and Hosts that find their way around corners.
-
+- **First:** the user plays all seven places and says which feel different and which do not. All of them passed the map check, but only a person can judge that.
 Maybe: leaning rocks you can run up and leap from.
 
 **Moods:** maybe a fourth, an eclipse behind the beam in a black sky (reference "Beacon Light 2").
@@ -501,4 +519,4 @@ Maybe: leaning rocks you can run up and leap from.
 
 **Draft:** the war table shows each POI's task and reward, so picks can be planned. Change the draft itself only after two places have been played. No upgrades like "more damage in forests".
 
-**Questions for the user:** which of these places excites them least, and is one missing? Do deeper layers unlock new places and make them harder?
+**Questions for the user:** which of the places excites them least, and is one missing? Do deeper layers unlock new places and make them harder?

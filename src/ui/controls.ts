@@ -115,6 +115,8 @@ const SLIDE_MIN_SPEED = 8.0;
 const PLAYER_RADIUS = 0.7;
 /** How far ahead to look for ground too steep to climb. Longer than a trench lip, shorter than a lane. */
 const WALL_PROBE = 1.1;
+/** Meters the eye stays below the roof of a cave. */
+const HEAD_ROOM = 0.5;
 /** Downhill ground up to this steep never throws the player into the air. */
 const STICK_SLOPE = 1.6;
 
@@ -868,6 +870,11 @@ export class ExplorerControls {
       this.grounded = false;
       this.onSteep = false;
       this.camera.position.y = feetY + this.currentEyeHeight;
+      const roof = sampler.roofHeight(this.camera.position.x, this.camera.position.z, params) - HEAD_ROOM;
+      if (this.camera.position.y > roof) {
+        this.camera.position.y = Math.max(roof, ground + this.currentEyeHeight);
+        this.velocity.y = Math.min(0, this.velocity.y);
+      }
     }
     this.lastGround = ground;
 

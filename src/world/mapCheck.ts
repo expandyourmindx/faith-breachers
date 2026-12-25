@@ -9,7 +9,9 @@ const OBELISK_HEIGHT = 200;
 const OBELISK_HALF_WIDTH = 12;
 /** The top two thirds must show, so nobody has to be told where to go. */
 const MAX_HIDDEN = 1 / 3;
-const CELL = 10;
+const OPEN_CELL = 10;
+/** Streets and canyons need a closer look. */
+const MAZE_CELL = 5;
 /** Steepest rise between neighbouring cells that still counts as a way through. */
 const MAX_CLIMB = 0.9;
 const WALL_ROOM = 3;
@@ -41,13 +43,17 @@ function hiddenShare(sampler: WorldSampler, params: WorldParams, back: number, e
   const uz = dz / dist;
   // Nothing lower than the breach's own sill can be seen from inside
   let slope = back > 0 ? (from.y - eyeY) / back : -Infinity;
+  // A roof may hide the top
+  let under = Infinity;
   for (let t = 3; t < dist - 45; t += 3) {
     const off = (side * (t + back)) / (dist + back);
     const h = sampler.sample(from.x + ux * t - uz * off, from.z + uz * t + ux * off, params).height;
     slope = Math.max(slope, (h - eyeY) / (t + back));
+    under = Math.min(under, (sampler.roofHeight(from.x + ux * t - uz * off, from.z + uz * t + ux * off, params) - eyeY) / (t + back));
   }
   const base = sampler.sample(ob.x, ob.z, params).height;
-  return Math.max(0, Math.min(1, (eyeY + slope * (dist + back) - base) / OBELISK_HEIGHT));
+  const top = Math.max(0, base + OBELISK_HEIGHT - (eyeY + under * (dist + back)));
+  return Math.max(0, Math.min(1, (Math.max(0, eyeY + slope * (dist + back) - base) + top) / OBELISK_HEIGHT));
 }
 
 /**
@@ -70,6 +76,7 @@ export function checkMap(sampler: WorldSampler, params: WorldParams): MapReport 
   if (sampler.land && blockedByProw(sampler)) problems.push('leaning rock in front of the Obelisk');
 
   // Flood the open ground from the breach
+  const CELL = sampler.routes ? MAZE_CELL : OPEN_CELL;
   const n = Math.ceil((GAS_START_RADIUS * 2) / CELL);
   const at = (i: number): number => -GAS_START_RADIUS + (i + 0.5) * CELL;
   const heights = new Float32Array(n * n).fill(NaN);

@@ -303,7 +303,8 @@ export class ObeliskPathLayout {
     sampleRaw: BaseSamplerFn,
     params: WorldParams,
     spawnY: number,
-    obeliskY: number
+    obeliskY: number,
+    minAboveWater: number
   ): void {
     const count = this.pathSamples.length;
     const raw = new Float32Array(count);
@@ -312,7 +313,7 @@ export class ObeliskPathLayout {
       const ps = this.pathSamples[i];
       const s = sampleRaw(ps.x, ps.z, params);
       // Pure natural ground height — no global sky-ramp blend!
-      raw[i] = Math.max(s.height, params.waterLevel - 0.5);
+      raw[i] = Math.max(s.height, params.waterLevel + minAboveWater);
     }
 
     // Light local smoothing (4 passes) removes tiny jagged bumps while hugging the valley floor

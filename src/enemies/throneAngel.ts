@@ -1351,7 +1351,11 @@ export class ThroneAngelSystem implements ShotTargets {
               }
             }
           }
-          const along = e.wallBlocked ? walls.alongWall(e.wall, e.wallSide, e.x, e.z, WALL_FOLLOW_GAP) : null;
+          const along = !e.wallBlocked
+            ? null
+            : sampler.routes
+              ? sampler.routes.toward(0, playerPos.x, playerPos.z, e.x, e.z)
+              : walls.alongWall(e.wall, e.wallSide, e.x, e.z, WALL_FOLLOW_GAP);
           if (e.wallBackOff > 0) {
             // Wedged in a gully: out to open ground first, then back to the chase
             e.wallBackOff -= dt;

@@ -110,6 +110,8 @@ const SKY_FRAGMENT = /* glsl */ `
   }
 `;
 
+const MIRRORED_PYLONS = 10;
+
 const WATER_VERTEX = /* glsl */ `
   varying vec3 vWorldPos;
   void main() {
@@ -131,6 +133,10 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform vec3 uFogColor;
   uniform float uFogDensity;
   uniform float uBeamReflStrength;
+  uniform float uMirror;
+  uniform float uRoofed;
+  uniform vec3 uObelisk;
+  uniform vec4 uPylons[${MIRRORED_PYLONS}];
   varying vec3 vWorldPos;
 
   ${SHARED_FOG_GLSL}
@@ -157,13 +163,63 @@ const WATER_FRAGMENT = /* glsl */ `
     return w1 * 0.55 + w2 * 0.3 + w3 * 0.15;
   }
 
+  // Where a mirrored ray passes something tall that stands at 'at': meters to its side, height there, distance
+  vec3 passing(vec2 at, vec2 dir, float climb) {
+    vec2 to = at - vWorldPos.xz;
+    float along = dot(to, dir);
+    return vec3(abs(to.x * dir.y - to.y * dir.x), vWorldPos.y + along * climb, along);
+  }
+
+  // The Obelisk with its beam and the pylons, worked out instead of drawn a second time
+  vec3 mirrorThings(vec3 col, vec3 refl) {
+    float flatLen = max(length(refl.xz), 1e-4);
+    vec2 dir = refl.xz / flatLen;
+    float climb = refl.y / flatLen;
+
+    vec3 o = passing(uObelisk.xz, dir, climb);
+    if (o.z > 0.0) {
+      float h = (o.y - uObelisk.y) / 200.0;
+      float soft = 0.4 + o.z * 0.004;
+      float halfWidth = h < 0.87 ? mix(11.5, 5.8, h / 0.87) : 5.8 * (1.0 - h) / 0.13;
+      float stone = (1.0 - smoothstep(halfWidth - soft, halfWidth + soft, o.x)) * step(h, 1.0);
+      vec3 stoneCol = mix(uTopColor * 0.12, uFogColor, 1.0 - exp(-uFogDensity * uFogDensity * o.z * o.z));
+      stoneCol += uBeaconColor * (1.0 - smoothstep(0.6, 1.8 + soft, o.x)) * step(0.16, h) * step(h, 0.66) * 1.2;
+      col = mix(col, stoneCol, stone * 0.94);
+      float beam = 1.0 - smoothstep(1.2, 5.5 + soft, o.x);
+      col += mix(uBeaconColor, vec3(1.0, 0.85, 0.65), 0.35) * beam * smoothstep(0.96, 1.05, h) * uBeamReflStrength;
+    }
+
+    for (int i = 0; i < ${MIRRORED_PYLONS}; i++) {
+      vec4 s = uPylons[i];
+      if (s.w <= 0.0) continue;
+      vec3 q = passing(s.xz, dir, climb);
+      float h = (q.y - s.y) / s.w;
+      if (q.z <= 0.0 || h > 1.0) continue;
+      float soft = 0.12 + q.z * 0.003;
+      float halfWidth = h < 0.6 ? mix(5.0, 1.35, h / 0.6) : 1.1;
+      float leg = 1.0 - smoothstep(0.25, 0.25 + soft, abs(q.x - halfWidth));
+      float inside = 1.0 - smoothstep(halfWidth, halfWidth + soft, q.x);
+      // Crossed braces between the legs
+      float zig = abs(fract(sqrt(max(h, 0.0)) * 5.2) * 2.0 - 1.0);
+      float brace = 1.0 - smoothstep(0.1, 0.1 + soft * 1.4, abs(q.x - halfWidth * zig));
+      float body = inside * (h < 0.6 ? max(0.18, brace * 0.8) : 0.7);
+      float arm = (1.0 - smoothstep(8.0, 8.0 + soft, q.x))
+        * max(max(step(abs(h - 0.65), 0.012), step(abs(h - 0.77), 0.012)), step(abs(h - 0.89), 0.012));
+      // Up close it would not line up with the feet
+      float steel = max(max(leg, body), arm) * smoothstep(8.0, 40.0, q.z) * (1.0 - smoothstep(160.0, 420.0, q.z));
+      col = mix(col, uTopColor * 0.1, steel * 0.85);
+    }
+    return col;
+  }
+
   void main() {
     vec2 p = vWorldPos.xz;
     float eps = 0.18;
     float hC = waveHeight(p);
     float hX = waveHeight(p + vec2(eps, 0.0));
     float hZ = waveHeight(p + vec2(0.0, eps));
-    vec3 normal = normalize(vec3((hC - hX) * 0.62, 1.0, (hC - hZ) * 0.62));
+    float chop = mix(0.62, 0.07, uMirror);
+    vec3 normal = normalize(vec3((hC - hX) * chop, 1.0, (hC - hZ) * chop));
 
     vec3 toCam = cameraPosition - vWorldPos;
     float dist = length(toCam);
@@ -189,6 +245,17 @@ const WATER_FRAGMENT = /* glsl */ `
     float beacAlign = max(dot(reflXZ, beacXZ), 0.0);
     float beamCol = pow(beacAlign, 85.0) * 2.4 + pow(beacAlign, 14.0) * 0.48;
     float beaconSpec = beamCol * smoothstep(-0.08, 0.28, reflDir.y) * uBeamReflStrength;
+
+    if (uMirror > 0.0) {
+      // Still water shows the sky as it is, its glow over the Obelisk included
+      vec3 sky = mix(uHorizonColor, uTopColor, pow(clamp(reflDir.y, 0.0, 1.0), 0.52));
+      sky += uBeaconColor * pow(beacAlign, 3.2) * exp(-abs(reflDir.y) * 5.2) * 0.95;
+      // Under the ground there is only rock above, and the light around the Obelisk
+      sky = mix(sky, uFogColor * 0.3 + uBeaconColor * pow(beacAlign, 9.0) * exp(-abs(reflDir.y) * 3.0) * 0.4, uRoofed);
+      skyRefl = mix(skyRefl, mirrorThings(sky, reflDir), uMirror);
+      fresnel = mix(fresnel, 0.12 + 0.88 * pow(1.0 - ndotv, 2.6), uMirror);
+      beaconSpec *= 1.0 - uMirror * 0.85;
+    }
 
     vec3 col = mix(darkBase, skyRefl, fresnel);
     col += mix(uBeaconColor, vec3(1.0, 0.85, 0.65), 0.42) * beaconSpec;
@@ -476,6 +543,10 @@ export class AtmosphereSystem {
         uFogColor: { value: preset.fogColor.clone() },
         uFogDensity: { value: cfg.fogDensity },
         uBeamReflStrength: { value: 1.0 },
+        uMirror: { value: 0 },
+        uRoofed: { value: 0 },
+        uObelisk: { value: new THREE.Vector3() },
+        uPylons: { value: Array.from({ length: MIRRORED_PYLONS }, () => new THREE.Vector4()) },
         uSharedBeaconDir: SHARED_FOG_UNIFORMS.uSharedBeaconDir,
         uSharedBeaconColor: SHARED_FOG_UNIFORMS.uSharedBeaconColor,
         uSharedScatterScale: SHARED_FOG_UNIFORMS.uSharedScatterScale,
@@ -510,6 +581,19 @@ export class AtmosphereSystem {
     this.particles = new THREE.Points(pGeo, this.particleMaterial);
     this.particles.frustumCulled = false;
     scene.add(this.particles);
+  }
+
+  /** What the water mirrors on this map. `mirror` 0 leaves it choppy, with only the beam's glow. Pylons past the limit are left out. */
+  public setReflections(mirror: number, roofed: boolean, obelisk: { x: number; y: number; z: number }, pylons: ReadonlyArray<{ x: number; y: number; z: number; height: number }>): void {
+    const u = this.waterMaterial.uniforms;
+    u.uMirror.value = mirror;
+    u.uRoofed.value = roofed ? 1 : 0;
+    (u.uObelisk.value as THREE.Vector3).set(obelisk.x, obelisk.y, obelisk.z);
+    (u.uPylons.value as THREE.Vector4[]).forEach((v, i) => {
+      const p = pylons[i];
+      if (p) v.set(p.x, p.y, p.z, p.height);
+      else v.set(0, 0, 0, 0);
+    });
   }
 
   public applyConfig(cfg: AtmosphereConfig, scene: THREE.Scene): void {

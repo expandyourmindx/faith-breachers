@@ -4,6 +4,7 @@ import { createProceduralTextures, ProceduralTextureSet } from './textures';
 export interface SharedPropAssets {
   textures: ProceduralTextureSet;
   grassGeo: THREE.BufferGeometry;
+  mossGeo: THREE.BufferGeometry;
   grassMat: THREE.MeshStandardMaterial;
   deadTreeGeo: THREE.BufferGeometry;
   deadTreeMat: THREE.MeshStandardMaterial;
@@ -92,6 +93,43 @@ function paintGeometry(geo: THREE.BufferGeometry, bottomColor: THREE.Color, topC
     cols[i * 3 + 2] = c.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return geo;
+}
+
+/** A low cushion of heather: leaves pointing out of a dome, dark inside and rust red at the tips. */
+function createMossGeometry(): THREE.BufferGeometry {
+  const LEAVES = 64;
+  const pos: number[] = [];
+  const normal: number[] = [];
+  const uv: number[] = [];
+  const cols: number[] = [];
+  const root = new THREE.Color('#2a0a0a');
+  const tips = ['#7c1f1a', '#8a2a1c', '#64181a', '#a04a26', '#7d2219'].map((c) => new THREE.Color(c));
+  for (let i = 0; i < LEAVES; i++) {
+    const k = (i + 0.5) / LEAVES;
+    const a = i * 2.39996;
+    const up = 1 - k * 0.94;
+    const flat = Math.sqrt(1 - up * up);
+    const out = new THREE.Vector3(Math.cos(a) * flat, up, Math.sin(a) * flat);
+    const side = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
+    const from = new THREE.Vector3(out.x * 0.5, up * 0.12 - 0.02, out.z * 0.5);
+    const reach = 0.17 + 0.17 * Math.sin(i * 12.9) ** 2;
+    const tip = from.clone().addScaledVector(out, reach);
+    tip.y += 0.05;
+    const w = 0.032 + 0.012 * Math.sin(i * 7.7);
+    for (const [p, c] of [[from.clone().addScaledVector(side, -w), root], [from.clone().addScaledVector(side, w), root], [tip, tips[i % tips.length]]] as const) {
+      pos.push(p.x, p.y, p.z);
+      // Lit like the ground it grows on, or half of the leaves would be black
+      normal.push(out.x * 0.35, 0.94, out.z * 0.35);
+      cols.push(c.r, c.g, c.b);
+    }
+    uv.push(0, 0, 1, 0, 0.5, 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
   return geo;
 }
 
@@ -369,6 +407,7 @@ export function createSharedPropAssets(): SharedPropAssets {
   return {
     textures,
     grassGeo: createRedGrassGeometry(),
+    mossGeo: createMossGeometry(),
     grassMat: new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.92,

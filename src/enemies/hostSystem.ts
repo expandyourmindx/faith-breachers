@@ -37,6 +37,10 @@ const WALL_GAP = 2.2;
 const WALL_FOLLOW_GAP = 5;
 const WALL_CHECK_FRAMES = 30;
 const SPAWN_TRIES = 10;
+/** Where rock fills the land, most spots are inside it. */
+const MAZE_SPAWN_TRIES = 28;
+/** Longest way to the player a spawn spot may have there, times the farthest spawn distance. */
+const MAX_DETOUR = 1.9;
 /** Radians to either side of a front that its groups may appear in. */
 const FRONT_SPREAD = 0.3;
 /** Cosine of half the view, a little wider than the screen. */
@@ -48,6 +52,8 @@ const AHEAD_COS = 0.85;
 const SIGHT_STEPS = 8;
 const SIDESTEP_SEC = 0.7;
 /** Checked this often for progress. Stuck far from the player: it drifts through props until it is free. */
+/** Farther from the player than this, a Host that is stuck in a trench climbs out of it. */
+const CLIMB_OUT_DIST = 16;
 const STUCK_SEC = 2.5;
 const STUCK_DIST = 1.2;
 const UNSTUCK_SEC = 2;
@@ -110,6 +116,8 @@ interface Host {
   markZ: number;
   markTime: number;
   drift: number;
+  /** 0-1: how deep it stands in water, out of `hostWadeDepth`. */
+  wade: number;
   /** Squared distance to the nearest player. */
   distSq: number;
   wall: number;
@@ -377,7 +385,8 @@ export class HostSystem implements ShotTargets {
   /** Open ground on the spawn ring, within `spread` radians of `angle`, out of sight or far away. The returned object is reused. */
   private pickSpot(p: THREE.Vector3, player: number, angle: number, spread: number, sampler: WorldSampler, params: WorldParams): { x: number; z: number } {
     const { hostSpawnMin, hostSpawnMax, hostSpawnSeen } = this.cfg;
-    for (let i = 0; i < SPAWN_TRIES; i++) {
+    const tries = sampler.routes ? MAZE_SPAWN_TRIES : SPAWN_TRIES;
+    for (let i = 0; i < tries; i++) {
       // Widens with every failed try, or a wall straight ahead would leave no choice
       const a = angle + (Math.random() * 2 - 1) * Math.min(Math.PI, spread * (1 + i * 0.35));
       const d = hostSpawnMin + Math.random() * (hostSpawnMax - hostSpawnMin);
@@ -387,7 +396,10 @@ export class HostSystem implements ShotTargets {
         this.spot.x = p.x + Math.cos(a) * hostSpawnSeen;
         this.spot.z = p.z + Math.sin(a) * hostSpawnSeen;
       }
-      if (!sampler.walls || sampler.walls.distance(this.spot.x, this.spot.z) > WALL_GAP * 2) break;
+      if (!sampler.walls) break;
+      if (sampler.walls.distance(this.spot.x, this.spot.z) <= WALL_GAP * 2) continue;
+      // In a maze, next door can be a long way round
+      if (!sampler.routes || sampler.routes.length(player, p.x, p.z, this.spot.x, this.spot.z) < hostSpawnMax * MAX_DETOUR) break;
     }
     return this.spot;
   }
@@ -428,6 +440,7 @@ export class HostSystem implements ShotTargets {
     h.markZ = z;
     h.markTime = Math.random() * STUCK_SEC;
     h.drift = 0;
+    h.wade = 0;
     h.distSq = 0;
     h.wall = -1;
     h.lastWall = -1;
@@ -856,6 +869,8 @@ export class HostSystem implements ShotTargets {
       }
       if (h.fireWait > 0) h.fireWait -= dt;
       if (h.shockIn > 0) h.shockIn -= dt;
+      const fromX = h.x;
+      const fromZ = h.z;
       const down = h.down > 0 && h.shockIn <= 0;
       if (down) {
         h.down -= dt;
@@ -928,14 +943,14 @@ export class HostSystem implements ShotTargets {
       // Around rock walls, keeping to one side until the way is clear
       if (sampler.walls && !bait) {
         if ((this.frame + i) % WALL_CHECK_FRAMES === 0) {
-          const wall = sampler.walls.blocker(h.x, h.z, p.x, p.z, WALL_GAP);
+          const wall = sampler.routes?.climbs(h.x, h.z, p.x, p.z) ? 0 : sampler.walls.blocker(h.x, h.z, p.x, p.z, WALL_GAP);
           h.wall = wall;
           if (wall >= 0 && wall !== h.lastWall) {
             h.lastWall = wall;
             h.wallSide = sampler.walls.shorterSide(wall, h.x, h.z, p.x, p.z);
           }
         }
-        const along = h.wall >= 0 ? sampler.walls.alongWall(h.wall, h.wallSide, h.x, h.z, WALL_FOLLOW_GAP) : null;
+        const along = h.wall < 0 ? null : sampler.routes ? sampler.routes.toward(pi, p.x, p.z, h.x, h.z) : sampler.walls.alongWall(h.wall, h.wallSide, h.x, h.z, WALL_FOLLOW_GAP);
         if (along) {
           const l = Math.hypot(along.x, along.z) || 1;
           dirX = along.x / l;
@@ -985,7 +1000,7 @@ export class HostSystem implements ShotTargets {
         }
       }
 
-      const speed = cfg[def.speed] * h.pace * pace * (down || h.fall > 0.5 ? 0 : 1 - h.fall) * (1 - h.stagger * 0.8);
+      const speed = cfg[def.speed] * h.pace * pace * (down || h.fall > 0.5 ? 0 : 1 - h.fall) * (1 - h.stagger * 0.8) * (1 - h.wade * cfg.hostWadeSlow);
       // Far from the player they always keep shuffling, so one that is stuck never holds up a whole group
       const queue = Math.min(dist < QUEUE_RANGE ? 1 : 0.5, blocked * QUEUE_STRENGTH);
       const step = speed * (1 - queue) * dt;
@@ -1036,6 +1051,13 @@ export class HostSystem implements ShotTargets {
         }
       }
 
+      // Along the wall of a trench, never up. One wedged in a corner far from the player gets out after all
+      if (sampler.routes && !(h.drift > 0 && dist > CLIMB_OUT_DIST) && !sampler.routes.canStep(fromX, fromZ, h.x, h.z)) {
+        const to = sampler.routes.slide(fromX, fromZ, h.x, h.z);
+        h.x = to.x;
+        h.z = to.z;
+      }
+
       // Never inside the player's body, or the view fills with cloth
       dx = p.x - h.x;
       dz = p.z - h.z;
@@ -1047,7 +1069,11 @@ export class HostSystem implements ShotTargets {
       }
       if (now < min + TOUCH_REACH) close = true;
 
-      const ground = Math.max(sampler.groundHeight(h.x, h.z, params), params.waterLevel);
+      // They wade, up to their hips. Whoever is on the ground floats
+      const bed = sampler.groundHeight(h.x, h.z, params);
+      const depth = Math.max(0, Math.min(cfg.hostWadeDepth, params.waterLevel - bed));
+      h.wade = depth / cfg.hostWadeDepth;
+      const ground = Math.max(bed, params.waterLevel - depth * (1 - h.fall));
       h.y += (ground - h.y) * (Math.abs(ground - h.y) > 3 ? 1 : settle);
       if (h.lie > 0) {
         const slope = sampler.groundHeight(h.x + h.lieX, h.z + h.lieZ, params) - sampler.groundHeight(h.x - h.lieX, h.z - h.lieZ, params);

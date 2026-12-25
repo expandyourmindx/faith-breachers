@@ -22,6 +22,9 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   contactCrowdBonus: 0.25, // extra damage for each further body touching the player
   contactCrowdMax: 2, // limit, as a multiple of one body's damage
   hostSpacing: 1.5, // how far apart they walk, relative to body size
+  // Water slows them and not the player, so a pool between the two is worth running around
+  hostWadeDepth: 1.1, // meters they sink in at most
+  hostWadeSlow: 0.5, // share of their speed lost at that depth
   // Pack sizes. They only split up what `rate` in the timeline sends, so they do not change how many come.
   // Mostly small ones: with every pack at 4 to 8, a new player saw nothing but walls of Hosts
   packSmallMin: 1,
@@ -377,6 +380,8 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['contactCrowdBonus', 'Crowd bonus', 0, 1, 0.05],
     ['contactCrowdMax', 'Crowd limit ×', 1, 10, 0.25],
     ['hostSpacing', 'Spacing', 0.8, 4, 0.1],
+    ['hostWadeDepth', 'Wading depth (m)', 0.1, 2.5, 0.1],
+    ['hostWadeSlow', 'Slowed by water', 0, 0.9, 0.05],
   ]),
   ...folder('Host Spawning', [
     ['hordeStartDelay', 'Quiet start (s)', 0, 60, 1],

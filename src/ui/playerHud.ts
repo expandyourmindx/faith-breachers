@@ -36,6 +36,8 @@ export interface PlayerHudFrame {
   /** Shown in place of the clock inside the Reliquary. */
   hqLine: string;
   targetDistance: number;
+  /** Eighths clockwise from ahead, or -1 for no arrow. */
+  targetDir: number;
   inZone: boolean;
 }
 
@@ -194,7 +196,8 @@ export class PlayerHud {
     }
 
     const meters = f.targetDistance > 0 && !f.inZone && !holdout ? Math.round(f.targetDistance) : -1;
-    if (this.changed('distance', meters)) e.distance.textContent = meters < 0 ? '' : `${meters} m`;
+    const dir = meters < 0 ? -1 : f.targetDir;
+    if (this.changed('distance', meters * 10 + dir)) e.distance.textContent = meters < 0 ? '' : `${dir < 0 ? '' : `${COMPASS_ARROWS[dir]} `}${meters} m`;
 
     const poi = !holdout && !extracting && f.poiName !== null;
     const barOn = holdout || extracting || poi;

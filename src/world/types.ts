@@ -4,7 +4,7 @@ export const GAS_START_RADIUS = 425;
 export type BiomeId = 'tundra' | 'burned' | 'spikes' | 'trenches';
 
 /** The kinds of map, defined in `places.ts`. */
-export type PlaceId = 'battlefield' | 'valley' | 'forest';
+export type PlaceId = 'battlefield' | 'valley' | 'forest' | 'bog' | 'canyons' | 'caves' | 'city';
 
 /** The moods. See `MOOD_NAMES`. */
 export type AtmospherePresetId = 'crimson' | 'lastLight' | 'paleAsh';

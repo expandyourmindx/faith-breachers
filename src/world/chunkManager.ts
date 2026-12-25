@@ -1,9 +1,14 @@
 import * as THREE from 'three';
+import { buildArches } from './archMesh';
+import { CityMeshes } from './cityMesh';
+import { TrenchMeshes } from './trenchMesh';
+import { SHAFT_COLOR, buildCaveRoof } from './caveRoof';
 import { WorldSampler } from './biomes';
 import { CollisionWorld } from './collision';
 import { hash2D } from './noise';
 import { SharedPropAssets } from './props';
 import { buildProws } from './prowMesh';
+import { PylonMeshes } from './pylonMesh';
 import { TrunkMeshes } from './trunkMesh';
 import {
   OBELISK_SCATTER_MULT,
@@ -24,9 +29,15 @@ const LANDMARK_WALL_GAP = 26;
 const GRID_SIZE = (CHUNK_MAX - CHUNK_MIN + 1) * CHUNK_SEGMENTS + 1;
 /** Slice of a rock spike the player's body can touch. */
 const BODY_HEIGHT = 2.3;
+/** How far from a cliff its foot darkens the ground, in meters. */
+const SHADE_REACH = 10;
 const CHUNK_HALF_DIAG = CHUNK_SIZE * 0.7072; // ~62.2m
 const GRASS_CULL_START = 105;
 const GRASS_CULL_END = 145;
+/** Flooded grass stands in water up to this deep. */
+const REED_DEPTH = -0.35;
+/** Where moss grows, grass goes no higher above the water than this. */
+const REED_HEIGHT = 0.4;
 const STAKE_CULL_START = 130;
 const STAKE_CULL_END = 180;
 
@@ -65,7 +76,8 @@ interface ChunkData {
   group: THREE.Group;
   terrainGeo: THREE.BufferGeometry;
   waterGeo?: THREE.BufferGeometry;
-  grassInst?: THREE.InstancedMesh;
+  /** Grass and moss. */
+  grassInsts: THREE.InstancedMesh[];
   stakeInst?: THREE.InstancedMesh;
 }
 
@@ -93,7 +105,17 @@ export class ChunkManager {
   private trainDepotGroup: THREE.Group | null = null;
   private prowGroup: THREE.Group | null = null;
   private forestGroup: THREE.Group | null = null;
+  private pylonGroup: THREE.Group | null = null;
+  private archGroup: THREE.Group | null = null;
+  private roofGroup: THREE.Group | null = null;
+  private cityGroup: THREE.Group | null = null;
+  private trenchGroup: THREE.Group | null = null;
+  /** The layers of this place's cliffs, and how strongly they show. Read by the terrain shader. */
+  private readonly strata = { uPaved: { value: 0 }, uStrata: { value: 0 }, uStrataPale: { value: new THREE.Color() }, uStrataDark: { value: new THREE.Color() } };
   private readonly trunkMeshes: TrunkMeshes;
+  private readonly pylonMeshes: PylonMeshes;
+  private readonly cityMeshes: CityMeshes;
+  private readonly trenchMeshes: TrenchMeshes;
   private readonly spareLights = new THREE.Group();
   private built = false;
   private readonly groundHeights = new Float32Array(GRID_SIZE * GRID_SIZE);
@@ -125,6 +147,10 @@ export class ChunkManager {
     this.installTerrainSplatShader(this.terrainMaterial, assets.textures);
     this.trunkMeshes = new TrunkMeshes(assets.deadTreeMat);
     patchMaterialWithSharedFog(this.trunkMeshes.material);
+    this.pylonMeshes = new PylonMeshes(assets.deadTreeMat);
+    patchMaterialWithSharedFog(this.pylonMeshes.material);
+    this.cityMeshes = new CityMeshes(assets.stoneMat);
+    this.trenchMeshes = new TrenchMeshes(assets.deadTreeMat);
     patchMaterialWithSharedFog(this.terrainMaterial);
     patchMaterialWithSharedFog(assets.grassMat);
     patchMaterialWithSharedFog(assets.deadTreeMat);
@@ -141,7 +167,7 @@ export class ChunkManager {
     PROP_CULL_ENABLED.value = enabled ? 1.0 : 0.0;
     if (!enabled) {
       for (const chunk of this.chunks.values()) {
-        if (chunk.grassInst) chunk.grassInst.visible = true;
+        for (const inst of chunk.grassInsts) inst.visible = true;
         if (chunk.stakeInst) chunk.stakeInst.visible = true;
       }
     }
@@ -150,11 +176,11 @@ export class ChunkManager {
   /** Draws only the first `fraction` of each chunk's (randomly ordered) grass instances. */
   public setGrassDensity(fraction: number): void {
     this.grassFraction = fraction;
-    for (const chunk of this.chunks.values()) this.applyGrassDensity(chunk.grassInst);
+    for (const chunk of this.chunks.values()) for (const inst of chunk.grassInsts) this.applyGrassDensity(inst);
   }
 
-  private applyGrassDensity(inst: THREE.InstancedMesh | undefined): void {
-    if (inst) inst.count = Math.round(inst.instanceMatrix.count * this.grassFraction);
+  private applyGrassDensity(inst: THREE.InstancedMesh): void {
+    inst.count = Math.round(inst.instanceMatrix.count * this.grassFraction);
   }
 
   private installTerrainSplatShader(
@@ -169,6 +195,7 @@ export class ChunkManager {
       shader.uniforms.uTexPath = { value: t.mudAlbedo };
       shader.uniforms.uTexCliff = { value: t.rockAlbedo };
       shader.uniforms.uTexSnow = { value: t.snowAlbedo };
+      Object.assign(shader.uniforms, this.strata);
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -202,10 +229,38 @@ export class ChunkManager {
           uniform sampler2D uTexPath;
           uniform sampler2D uTexCliff;
           uniform sampler2D uTexSnow;
+          uniform float uPaved;
+          uniform float uStrata;
+          uniform vec3 uStrataPale;
+          uniform vec3 uStrataDark;
           varying vec4 vBiome;
           varying vec3 vFeat;
           varying vec3 vWorldPosSplat;
           varying vec3 vWorldNormSplat;
+
+          // Layers of rock: thick and thin bands that dip a little across the land
+          vec3 layers(vec3 p) {
+            float y = p.y + sin(p.x * 0.013 + p.z * 0.017) * 2.6 + sin(p.x * 0.071 - p.z * 0.053) * 0.5;
+            float thick = 0.5 + 0.5 * sin(y * 0.52 + 1.7 * sin(y * 0.19));
+            float thin = smoothstep(0.55, 0.9, sin(y * 2.3 + 2.0 * sin(y * 0.41)));
+            return mix(uStrataPale, uStrataDark, clamp(thick * 0.85 + thin * 0.4, 0.0, 1.0));
+          }
+
+          float slabHash(vec2 p) {
+            return fract(sin(dot(p, vec2(41.3, 289.1))) * 9371.37);
+          }
+
+          // Stone slabs in rows, each a little lighter or darker. The joints fade out before they would flicker
+          float slabs(vec2 wp) {
+            vec2 q = wp / vec2(2.6, 1.7);
+            vec2 aa = fwidth(q);
+            q.x += 0.5 * mod(floor(q.y), 2.0);
+            vec2 f = fract(q);
+            vec2 rim = min(f, 1.0 - f) * vec2(2.6, 1.7);
+            float near = 1.0 - smoothstep(0.12, 0.5, max(aa.x, aa.y));
+            float joint = mix(0.9, mix(0.22, 1.0, smoothstep(0.03, 0.14, min(rim.x, rim.y))), near);
+            return joint * mix(1.0, 0.6 + 0.75 * slabHash(floor(q)), near);
+          }
 
           vec3 sampleAntiTile(sampler2D tex, vec2 wp) {
             vec2 uv1 = wp / 10.5;
@@ -240,8 +295,15 @@ export class ChunkManager {
           float pathMask = smoothstep(0.08, 0.58, vFeat.x);
           splat = mix(splat, cPath, pathMask * 0.92);
 
+          // Slabs, gone to mud in patches
+          if (uPaved > 0.5) {
+            float gone = smoothstep(0.52, 0.72, 0.5 + 0.25 * (sin(wp.x * 0.11 + 2.0 * sin(wp.y * 0.07)) + sin(wp.y * 0.13 + 1.7 * sin(wp.x * 0.09))));
+            splat = mix(mix(vec3(dot(cSpikes, vec3(0.333))), vec3(0.3), 0.5) * vec3(1.5, 1.36, 1.28) * slabs(wp), splat, gone * 0.85);
+          }
+
           // Rule 3: Steep cliffs / trench walls / crater rims -> dark_rock
           float slopeMask = 1.0 - smoothstep(0.68, 0.92, vWorldNormSplat.y);
+          if (uStrata > 0.5) cCliff *= layers(vWorldPosSplat) * 3.2;
           splat = mix(splat, cCliff, slopeMask * 0.92);
 
           // Rule 4: Frosty ash/snowy dirt dusting on ridges & elevated mounds
@@ -260,12 +322,13 @@ export class ChunkManager {
           roughnessFactor = mix(roughnessFactor, 0.28, clamp(vFeat.y, 0.0, 1.0) * 0.78);`
         );
     };
-    mat.customProgramCacheKey = () => 'fb-terrain-splat-v5';
+    mat.customProgramCacheKey = () => 'fb-terrain-splat-v9';
     mat.needsUpdate = true;
   }
 
   public setAtmosphere(beaconColorHex: string, scatterScale: number): void {
     updateSharedFogUniforms(undefined, beaconColorHex, scatterScale);
+    SHAFT_COLOR.value.set(beaconColorHex);
   }
 
   public setBeaconTarget(worldX: number, worldY: number, worldZ: number, cameraPos: THREE.Vector3): void {
@@ -292,7 +355,7 @@ export class ChunkManager {
   }
 
   public clearAll(): void {
-    for (const g of [...this.poiGroups, ...this.landmarks.values(), this.obeliskGroup, this.prowGroup, this.forestGroup]) {
+    for (const g of [...this.poiGroups, ...this.landmarks.values(), this.obeliskGroup, this.prowGroup, this.forestGroup, this.pylonGroup, this.archGroup, this.roofGroup, this.cityGroup, this.trenchGroup]) {
       if (g) disposeMeshes(g);
     }
     if (this.prowGroup) {
@@ -302,6 +365,26 @@ export class ChunkManager {
     if (this.forestGroup) {
       this.scene.remove(this.forestGroup);
       this.forestGroup = null;
+    }
+    if (this.pylonGroup) {
+      this.scene.remove(this.pylonGroup);
+      this.pylonGroup = null;
+    }
+    if (this.archGroup) {
+      this.scene.remove(this.archGroup);
+      this.archGroup = null;
+    }
+    if (this.roofGroup) {
+      this.scene.remove(this.roofGroup);
+      this.roofGroup = null;
+    }
+    if (this.cityGroup) {
+      this.scene.remove(this.cityGroup);
+      this.cityGroup = null;
+    }
+    if (this.trenchGroup) {
+      this.scene.remove(this.trenchGroup);
+      this.trenchGroup = null;
     }
     for (const chunk of this.chunks.values()) {
       this.disposeChunk(chunk);
@@ -370,13 +453,20 @@ export class ChunkManager {
           const dx = chunk.centerX - cameraPos.x;
           const dz = chunk.centerZ - cameraPos.z;
           const dSq = dx * dx + dz * dz;
-          if (chunk.grassInst) chunk.grassInst.visible = dSq <= grassCutoffSq;
+          for (const inst of chunk.grassInsts) inst.visible = dSq <= grassCutoffSq;
           if (chunk.stakeInst) chunk.stakeInst.visible = dSq <= stakeCutoffSq;
         }
       }
       return this.chunks.size;
     }
     this.built = true;
+    const { strata } = this.sampler.place;
+    this.strata.uStrata.value = strata ? 1 : 0;
+    this.strata.uPaved.value = this.sampler.place.paved ? 1 : 0;
+    if (strata) {
+      this.strata.uStrataPale.value.set(strata[0]);
+      this.strata.uStrataDark.value.set(strata[1]);
+    }
 
     // Pre-register flattening pads for secondary ruins BEFORE generating terrain chunks
     this.registerLandmarkPads(params);
@@ -468,6 +558,29 @@ export class ChunkManager {
       this.forestGroup = this.trunkMeshes.build(this.sampler.trunks, CHUNK_SIZE, (x, z) => this.sampler.groundHeight(x, z, params), this.collisions);
       this.scene.add(this.forestGroup);
     }
+    const pylons = this.sampler.land?.pylons;
+    if (pylons && pylons.length > 0) {
+      this.pylonGroup = this.pylonMeshes.build(pylons, (x, z) => this.sampler.groundHeight(x, z, params), this.collisions);
+      this.scene.add(this.pylonGroup);
+    }
+    const arches = this.sampler.land?.arches;
+    if (arches && arches.length > 0) {
+      this.archGroup = buildArches(arches, this.sampler.seedNum, COLOR_WALL_ROCK, this.terrainMaterial, (x, z) => this.sampler.groundHeight(x, z, params));
+      this.scene.add(this.archGroup);
+    }
+    if (this.sampler.land?.roof) {
+      this.roofGroup = buildCaveRoof(this.sampler, params.waterLevel, COLOR_WALL_ROCK, this.terrainMaterial, this.assets.spikeMat);
+      this.scene.add(this.roofGroup);
+    }
+    const houses = this.sampler.land?.houses;
+    if (houses && houses.length > 0) {
+      this.cityGroup = this.cityMeshes.build(houses, this.sampler, (x, z) => this.sampler.groundHeight(x, z, params), this.collisions);
+      this.scene.add(this.cityGroup);
+    }
+    if (this.sampler.land?.trenches) {
+      this.trenchGroup = this.trenchMeshes.build(this.sampler, params, (x, z) => this.sampler.groundHeight(x, z, params));
+      this.scene.add(this.trenchGroup);
+    }
     this.fillLights();
 
     // Apply shared fog uniformly to all built POI & landmark meshes
@@ -523,6 +636,7 @@ export class ChunkManager {
     const onWall = new Uint8Array(pos.count);
     let hasWater = false;
     const { place } = this.sampler;
+    const tundra = place.tundra ? new THREE.Color(place.tundra) : COLOR_TUNDRA;
     const burned = place.ash ? new THREE.Color(place.ash) : COLOR_BURNED;
     const road = place.roadColor ? new THREE.Color(place.roadColor) : COLOR_PATH;
 
@@ -557,15 +671,15 @@ export class ChunkManager {
 
       // Blend biome base colors
       tmpColor.setRGB(
-        COLOR_TUNDRA.r * s.biomes.tundra +
+        tundra.r * s.biomes.tundra +
           burned.r * s.biomes.burned +
           COLOR_SPIKES.r * s.biomes.spikes +
           COLOR_TRENCHES.r * s.biomes.trenches,
-        COLOR_TUNDRA.g * s.biomes.tundra +
+        tundra.g * s.biomes.tundra +
           burned.g * s.biomes.burned +
           COLOR_SPIKES.g * s.biomes.spikes +
           COLOR_TRENCHES.g * s.biomes.trenches,
-        COLOR_TUNDRA.b * s.biomes.tundra +
+        tundra.b * s.biomes.tundra +
           burned.b * s.biomes.burned +
           COLOR_SPIKES.b * s.biomes.spikes +
           COLOR_TRENCHES.b * s.biomes.trenches
@@ -590,6 +704,9 @@ export class ChunkManager {
       if (s.pathFactor > 0.05 && s.riverFactor < 0.35) {
         tmpColor.lerp(road, Math.min(1, s.pathFactor * 0.9));
       }
+
+      // The sky does not reach the foot of a cliff
+      if (place.shade && s.wallDistance < SHADE_REACH) tmpColor.multiplyScalar(1 - place.shade * (1 - Math.max(0, s.wallDistance) / SHADE_REACH) ** 1.5);
 
       colors[i * 3] = tmpColor.r;
       colors[i * 3 + 1] = tmpColor.g;
@@ -641,6 +758,7 @@ export class ChunkManager {
       group,
       terrainGeo: geo,
       waterGeo,
+      grassInsts: [],
     };
     this.populateProps(chunk, cx, cz, worldX, worldZ, params);
 
@@ -657,6 +775,7 @@ export class ChunkManager {
   ): void {
     const group = chunk.group;
     const grassMatrices: THREE.Matrix4[] = [];
+    const mossMatrices: THREE.Matrix4[] = [];
     const deadTreeMatrices: THREE.Matrix4[] = [];
     const pineMatrices: THREE.Matrix4[] = [];
     const spikeMatrices: THREE.Matrix4[] = [];
@@ -666,7 +785,10 @@ export class ChunkManager {
     const seed = this.sampler.seedNum;
 
     // 1. Red Grass Tufts (dense in Tundra)
-    const grassAttempts = Math.floor(140 * params.foliageDensity);
+    const grassAttempts = Math.floor(140 * params.foliageDensity * this.sampler.place.grass);
+    const { place } = this.sampler;
+    const grassFrom = params.waterLevel + (place.flooded ? REED_DEPTH : 0.15);
+    const grassTo = place.moss ? params.waterLevel + REED_HEIGHT : Infinity;
     for (let i = 0; i < grassAttempts; i++) {
       const rx = hash2D(cx * 131 + i, cz * 197 + i, seed + 11);
       const rz = hash2D(cx * 257 - i, cz * 83 + i, seed + 12);
@@ -674,14 +796,34 @@ export class ChunkManager {
       const wz = worldZ + rz * CHUNK_SIZE;
       const s = this.sampler.sample(wx, wz, params);
       if (s.pathFactor > 0.15 || s.wallDistance < 1 || this.reliquaryExclusion?.(wx, wz)) continue;
-      if (s.height > params.waterLevel + 0.15 && s.biomes.tundra > 0.35 && s.riverFactor < 0.25) {
+      if (s.height > grassFrom && s.height < grassTo && s.biomes.tundra > 0.35 && s.riverFactor < 0.25) {
         dummy.position.set(wx, s.height - 0.05, wz);
         dummy.rotation.set(0, rx * Math.PI * 2, 0);
-        const sc = 0.75 + rz * 0.85;
+        const sc = (0.75 + rz * 0.85) * (place.flooded ? 1.35 : 1);
         dummy.scale.set(sc, sc * (0.8 + rx * 0.6), sc);
         dummy.updateMatrix();
         grassMatrices.push(dummy.matrix.clone());
       }
+    }
+
+    // Moss cushions, in patches with bare ground in between
+    const mossAttempts = Math.floor((place.moss ?? 0) * params.foliageDensity);
+    for (let i = 0; i < mossAttempts; i++) {
+      const rx = hash2D(cx * 149 + i, cz * 227 + i, seed + 13);
+      const rz = hash2D(cx * 271 - i, cz * 97 + i, seed + 14);
+      const wx = worldX + rx * CHUNK_SIZE;
+      const wz = worldZ + rz * CHUNK_SIZE;
+      const thick = 0.5 + 0.25 * (Math.sin(wx * 0.11 + Math.sin(wz * 0.07) * 2) + Math.sin(wz * 0.13 - Math.sin(wx * 0.05) * 2));
+      const pick = hash2D(cx * 53 + i, cz * 61 - i, seed + 15);
+      if (pick > 0.2 + thick) continue;
+      const s = this.sampler.sample(wx, wz, params);
+      if (s.height < params.waterLevel + 0.1 || s.pathFactor > 0.15 || s.wallDistance < 1 || this.reliquaryExclusion?.(wx, wz)) continue;
+      dummy.position.set(wx, s.height - 0.04, wz);
+      dummy.rotation.set(0, rx * Math.PI * 2, 0);
+      const sc = 0.8 + rz * 0.7 + thick * 0.8;
+      dummy.scale.set(sc, sc * (0.6 + pick * 0.6), sc);
+      dummy.updateMatrix();
+      mossMatrices.push(dummy.matrix.clone());
     }
 
     // 2. Dead/Burned Trees & Tundra Pines
@@ -721,7 +863,7 @@ export class ChunkManager {
     }
 
     // 3. Shattered Rock Spikes
-    const spikeAttempts = Math.floor(26 * Math.max(0.2, params.spikeIntensity));
+    const spikeAttempts = Math.floor(26 * Math.max(0.2, params.spikeIntensity) * (place.shards ?? 1));
     for (let i = 0; i < spikeAttempts; i++) {
       const rx = hash2D(cx * 503 + i, cz * 617 + i, seed + 31);
       const rz = hash2D(cx * 719 - i, cz * 389 + i, seed + 32);
@@ -763,8 +905,12 @@ export class ChunkManager {
       }
     }
 
-    chunk.grassInst = this.addInstanced(group, this.assets.grassGeo, this.assets.grassMat, grassMatrices, false);
-    this.applyGrassDensity(chunk.grassInst);
+    for (const [geo, matrices] of [[this.assets.grassGeo, grassMatrices], [this.assets.mossGeo, mossMatrices]] as const) {
+      const inst = this.addInstanced(group, geo, this.assets.grassMat, matrices, false);
+      if (!inst) continue;
+      chunk.grassInsts.push(inst);
+      this.applyGrassDensity(inst);
+    }
     this.addInstanced(group, this.assets.deadTreeGeo, this.assets.deadTreeMat, deadTreeMatrices, true);
     this.addInstanced(group, this.assets.pineTreeGeo, this.assets.pineTreeMat, pineMatrices, true);
     this.addInstanced(group, this.assets.spikeGeo, this.assets.spikeMat, spikeMatrices, true);
