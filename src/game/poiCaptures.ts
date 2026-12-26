@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { WorldSampler } from '../world/biomes';
 import { CollisionWorld } from '../world/collision';
 import { PoiCrate } from '../world/poiCrate';
+import { Souls } from '../world/souls';
 import { patchMaterialWithSharedFog } from '../world/sharedFog';
 import { WorldParams } from '../world/types';
 import { GameplayConfig, scaleByTime } from './gameConfig';
@@ -33,6 +34,8 @@ interface Site {
   active: boolean;
   progress: number;
   waveSent: boolean;
+  /** On their way into the crate. It opens once the last one is in. */
+  soulsOut: number;
   /** Captured: the ring is over, whatever is left in the crate. */
   done: boolean;
   drop: WeaponDrop | null;
@@ -47,12 +50,19 @@ export class PoiCaptureSystem {
   /** The ring the player is standing in, or has started and is still close to, for the HUD bar. */
   public activeSite: Site | null = null;
   public inRing = false;
+  /** Standing where a crate has already been opened: its name, for the HUD. */
+  public doneHere: string | null = null;
   /** Pilgrim's Compass: how many rarities better the first crate of the run is. */
   public firstCrateBetter = 0;
   public onWave?: (count: number) => void;
   public onCaptured?: (drop: WeaponDrop) => void;
+  /** A soul leaves the body at `at`. */
+  public onSoulRise?: (x: number, y: number, z: number) => void;
+  /** A soul goes into a crate that is this full, 0 to 1. */
+  public onSoulTaken?: (at: THREE.Vector3, fill: number) => void;
 
   private readonly sites: Site[] = [];
+  private readonly souls: Souls;
   private readonly displays = new Map<string, THREE.Group>();
   private readonly run: RunState;
   private readonly cfg: GameplayConfig;
@@ -63,8 +73,15 @@ export class PoiCaptureSystem {
     for (let i = 0; i < MAX_SITES; i++) {
       const crate = new PoiCrate();
       scene.add(crate.group);
-      this.sites.push({ crate, name: '', road: false, active: false, progress: 0, waveSent: false, done: false, drop: null, prize: null });
+      this.sites.push({ crate, name: '', road: false, active: false, progress: 0, waveSent: false, soulsOut: 0, done: false, drop: null, prize: null });
     }
+    this.souls = new Souls(scene);
+    this.souls.onArrive = (i) => {
+      const s = this.sites[i];
+      s.soulsOut--;
+      s.crate.takeSoul();
+      this.onSoulTaken?.(s.crate.mouth, s.progress);
+    };
     run.on('phase:change', ({ to }) => {
       if (to === 'reliquary') this.reset();
     });
@@ -113,8 +130,10 @@ export class PoiCaptureSystem {
     this.nearCrate = null;
     this.activeSite = null;
     this.inRing = false;
+    this.souls.clear();
     for (const s of this.sites) {
       s.progress = 0;
+      s.soulsOut = 0;
       s.waveSent = false;
       s.done = false;
       s.drop = null;
@@ -297,14 +316,19 @@ export class PoiCaptureSystem {
     this.onCaptured?.(site.drop);
   }
 
-  /** An enemy that dies inside a ring charges its crate. The next `update` opens it. */
-  public addKill(x: number, z: number): void {
+  /** An enemy that dies inside a ring charges its crate. Its soul flies in, and the last one opens it. */
+  public addKill(x: number, y: number, z: number): void {
     const { run, cfg } = this;
     if (run.phase === 'holdout') return;
-    for (const s of this.sites) {
-      if (!s.active || s.done || Math.hypot(s.crate.position.x - x, s.crate.position.z - z) > this.ringOf(s)) continue;
+    for (let i = 0; i < this.sites.length; i++) {
+      const s = this.sites[i];
+      if (!s.active || s.done || s.progress >= 1 || Math.hypot(s.crate.position.x - x, s.crate.position.z - z) > this.ringOf(s)) continue;
       s.progress = Math.min(1, s.progress + 1 / (s.road ? cfg.roadCrateKills : scaleByTime(cfg, run.hordeSec, cfg.poiKillsMin, cfg.poiKillsMax)));
       s.crate.flashRing();
+      if (this.souls.send(x, y, z, s.crate.mouth, i)) {
+        s.soulsOut++;
+        this.onSoulRise?.(x, y, z);
+      }
       return;
     }
   }
@@ -315,13 +339,16 @@ export class PoiCaptureSystem {
     this.nearCrate = null;
     this.activeSite = null;
     this.inRing = false;
+    this.doneHere = null;
     let nearD = cfg.crateInteractRadius;
+    this.souls.update(dt, cfg.soulRiseSec, cfg.soulFlySec);
 
     for (const s of this.sites) {
       if (!s.active) continue;
       const d = Math.hypot(s.crate.position.x - p.x, s.crate.position.z - p.z);
       const ring = this.ringOf(s);
       const inside = outdoors && d <= ring;
+      if (inside && s.done) this.doneHere = s.name;
       // The Obelisk holdout is its own fight; no ring nearby should distract from it
       if (!s.done && outdoors && run.phase !== 'holdout') {
         if (inside && !s.waveSent) {
@@ -333,7 +360,7 @@ export class PoiCaptureSystem {
           this.activeSite = s;
           this.inRing = inside;
         }
-        if (s.progress >= 1) {
+        if (s.progress >= 1 && s.soulsOut <= 0) {
           this.capture(s);
           this.activeSite = null;
         }
@@ -342,7 +369,7 @@ export class PoiCaptureSystem {
         nearD = d;
         this.nearCrate = s;
       }
-      s.crate.update(dt, elapsed, ring, s.progress, inside);
+      s.crate.update(dt, elapsed, ring, s.progress, inside, cfg.crateShake, cfg.crateGlow);
     }
     this.updateDisplays(elapsed, p);
   }

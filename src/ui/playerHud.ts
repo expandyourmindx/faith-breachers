@@ -26,12 +26,12 @@ export interface PlayerHudFrame {
   xpToNext: number;
   /** The exit is open and XP raises the relic's rarity. */
   feeding: boolean;
-  /** Levels already gained whose cards are still to be picked. */
-  cardsWaiting: number;
   /** POI ring in progress, or null. */
   poiName: string | null;
   poiProgress: number;
   poiInRing: boolean;
+  /** The player stands at a POI whose crate is already open. */
+  poiDone: string | null;
   /** While the Obelisk sleeps: what to do about it, instead of the usual objective. */
   crateGoal: 'first' | 'another' | null;
   prompt: string | null;
@@ -44,6 +44,7 @@ export interface PlayerHudFrame {
 }
 
 const CRATE_GOAL_TEXT = { first: 'Open a weapon crate', another: 'Open another crate to wake the Obelisk' };
+const IN_RING_TEXT = 'Kill inside the ring to open the crate';
 
 /** From straight ahead, clockwise in eighths. */
 const COMPASS_ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
@@ -193,7 +194,10 @@ export class PlayerHud {
     const opensIn = run.phase === 'extract' ? Math.ceil(run.exitOpensIn) : 0;
     const opensChanged = this.changed('opensIn', opensIn);
     const daring = f.feeding && f.xpToNext > 0;
-    if (this.changed('objective', holdout && !f.inZone ? 'Return to the ring' : daring ? 'Leave, or stay and feed the relic' : f.crateGoal ? (f.poiInRing ? 'Kill inside the ring' : CRATE_GOAL_TEXT[f.crateGoal]) : OBJECTIVE_TEXT[run.phase]) || opensChanged) {
+    const atPoi = !holdout && !extracting && f.poiName !== null;
+    const loud = atPoi || holdout;
+    if (this.changed('loud', loud)) e.objective.parentElement!.classList.toggle('loud', loud);
+    if (this.changed('objective', holdout && !f.inZone ? 'Return to the ring' : atPoi ? (f.poiInRing ? IN_RING_TEXT : 'Go back into the ring') : daring ? 'Leave, or stay and feed the relic' : f.crateGoal ? CRATE_GOAL_TEXT[f.crateGoal] : OBJECTIVE_TEXT[run.phase]) || opensChanged) {
       e.objective.textContent = opensIn > 0
         ? `Survive. Exit opens in ${Math.floor(opensIn / 60)}:${String(opensIn % 60).padStart(2, '0')}`
         : String(this.last.get('objective'));
@@ -203,13 +207,16 @@ export class PlayerHud {
     const dir = meters < 0 ? -1 : f.targetDir;
     if (this.changed('distance', meters * 10 + dir)) e.distance.textContent = meters < 0 ? '' : `${dir < 0 ? '' : `${COMPASS_ARROWS[dir]} `}${meters} m`;
 
-    const poi = !holdout && !extracting && f.poiName !== null;
+    const poi = atPoi;
     const barOn = holdout || extracting || poi;
     const barInside = poi ? f.poiInRing : f.inZone;
-    if (this.changed('barOn', barOn)) {
-      e.bar.classList.toggle('on', barOn);
-      e.barLabel.classList.toggle('on', barOn);
+    if (this.changed('barOn', barOn)) e.bar.classList.toggle('on', barOn);
+    const done = barOn ? '' : f.poiDone ?? '';
+    if (this.changed('poiDone', done) && done) {
+      e.barLabel.textContent = `${done}: already opened`;
+      this.last.delete('barPct');
     }
+    if (this.changed('barLabelOn', barOn || done !== '')) e.barLabel.classList.toggle('on', barOn || done !== '');
     if (barOn) {
       const p = Math.round((holdout ? run.captureProgress : poi ? f.poiProgress : run.extractProgress) * 1000);
       if (this.changed('barP', p)) e.barFill.style.transform = `scaleX(${p / 1000})`;
@@ -236,12 +243,7 @@ export class PlayerHud {
       e.hpFill.style.transform = `scaleX(${hp / f.maxHp})`;
       e.hpFill.classList.toggle('low', hp <= f.maxHp * 0.3);
     }
-    const levelChanged = this.changed('level', run.level);
-    if (this.changed('cardsWaiting', f.cardsWaiting) || levelChanged) {
-      // No countdown: with one, the player watches the clock instead of the fight
-      const n = f.cardsWaiting;
-      e.level.innerHTML = `Level ${run.level}${n > 0 ? ` <span class="ph-cards"><span class="kbd">Tab</span> ${n === 1 ? 'Pick a card' : `Pick ${n} cards`}</span>` : ''}`;
-    }
+    if (this.changed('level', run.level)) e.level.textContent = `Level ${run.level}`;
     const xpChanged = this.changed('xp', run.xp);
     const tierChanged = this.changed('relicTier', f.feeding ? run.relicTier : -1);
     if (tierChanged) e.xpFill.style.background = f.feeding ? RELIC_RARITIES[Math.min(RELIC_RARITIES.length - 1, run.relicTier + 1)].color : '';

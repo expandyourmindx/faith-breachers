@@ -114,6 +114,8 @@ export const ALL_AUDIO_EVENTS: AudioEventName[] = [
   'power:refill',
   'portal:cross',
   'poi:captured',
+  'soul:rise',
+  'soul:crate',
   'obelisk:awaken',
   'altar:start',
   'altar:lightning',
@@ -177,6 +179,9 @@ const DEFAULT_OVERRIDES: Record<string, Partial<EventSoundConfig>> = {
   'power:refill': { ...FLAT, volume: 0.9, priority: 9, maxVoices: 2 },
   'portal:cross': BIG_MOMENT,
   'poi:captured': BIG_MOMENT,
+  // One per kill, so they stay short on voices as well
+  'soul:rise': { volume: 0.4, pitchRand: 0.12, maxVoices: 4, cooldown: 0.05, priority: 4, spatial: true, minDist: 7, maxDist: 80 },
+  'soul:crate': { volume: 0.7, pitchRand: 0.03, maxVoices: 5, cooldown: 0.04, priority: 6, spatial: true, minDist: 10, maxDist: 100 },
   'obelisk:awaken': { ...BIG_MOMENT, volume: 1 },
   'altar:start': BIG_MOMENT,
   'altar:lightning': { ...BIG_MOMENT, volume: 1 },

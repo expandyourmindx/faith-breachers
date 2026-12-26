@@ -105,6 +105,7 @@ export class DevPanel {
     }
     folders.get('XP & Levels')?.add(config, 'killHealOn').name('Heal on kill').onChange(cb.onChange);
     folders.get('Closing Gas')?.add(config, 'gasMainRun').name('Also in the main run');
+    folders.get('Hosts')?.add(config, 'hostSpawnInView').name('Only in view').onChange(cb.onChange);
     folders.get('Run')?.add(config, 'exploreEnemyPatrols').name('POI patrols');
 
     const saveCtl = this.gui.add({ fn: () => void this.save(saveCtl) }, 'fn').name('Save tuning');

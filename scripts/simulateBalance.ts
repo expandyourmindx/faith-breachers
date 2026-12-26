@@ -8,7 +8,6 @@
 import savedGameplay from '../src/game/savedGameplay.json';
 import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, scaleByTime } from '../src/game/gameConfig';
 import { contactDamage, HOST_TYPES, hostTypeIndex } from '../src/game/enemyTypes';
-import { DraftQueue } from '../src/game/draftQueue';
 import { Loadout } from '../src/game/loadout';
 import { RunState } from '../src/game/runState';
 import { isPowerLevel } from '../src/game/powers';
@@ -34,7 +33,6 @@ const STAY_SECONDS = [0, 15, 30, 45, 60, 75]; // after the exit opens, feeding t
 const STAY_LIT_MINUTE = 9.5;
 const OVERRUN_SEC = 30; // this long at the alive limit counts as overrun
 const ENDLESS_SEC = 960; // the runs that never light the altar, to find when each build breaks
-const EARLY_SEC = 180; // for counting how often cards stop the game early on
 const DT = 1 / 60;
 const RUNS = 200;
 
@@ -71,7 +69,7 @@ const BUILDS: Array<{ name: string; pick: Policy; crate: () => WeaponDrop | null
 interface Result {
   poiSec: number; holdoutSec: number; endSec: number; kills: number; level: number; dps: number; killTimeRatio: number;
   escapeLost: number; escapeSwarmed: number; escapeLevel: number; escapeEnd: number; escapeDied: number; relicTier: number;
-  capShare: number; overrunAt: number; damageTaken: number; healed: number; maxTime: number; level2: number; level10: number; stops: number; earlyStops: number;
+  capShare: number; overrunAt: number; damageTaken: number; healed: number; maxTime: number; level2: number; level10: number;
 }
 
 function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false, holdoutStart = HOLDOUT_START, staySec = 0, depth = 0): Result {
@@ -80,12 +78,12 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
   run.transition('reliquary');
   run.transition('explore');
   const gun = new Loadout(cfg);
-  const drafts = new DraftQueue(cfg);
-  let stops = 0;
-  let earlyStops = 0;
+  let cards = 0; // still to be picked
   const director = new WaveDirector(cfg);
   const enemies: Array<{ hp: number; dmg: number; at: number; xp: number }> = [];
-  const { hostSpawnMin, hostSpawnMax } = cfg;
+  // Nobody rises in plain sight closer than `hostSpawnSeen`
+  const hostSpawnMin = cfg.hostSpawnInView ? cfg.hostSpawnSeen : cfg.hostSpawnMin;
+  const hostSpawnMax = cfg.hostSpawnInView ? cfg.hostSpawnSeen + cfg.hostViewDepth : cfg.hostSpawnMax;
   const shards: Array<{ at: number; xp: number }> = [];
   let healed = 0;
   let taken = 0;
@@ -118,18 +116,15 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
     if (level === cfg.maxLevel) maxTime = t;
     if (level === 2) level2 = t;
     if (level === 10) level10 = t;
-    drafts.pending++;
+    cards++;
   });
-  const openDrafts = (): void => {
-    stops++;
-    if (t < EARLY_SEC) earlyStops++;
-    for (; drafts.pending > 0; drafts.pending--) {
+  const pickCards = (): void => {
+    for (; cards > 0; cards--) {
       // Powers are not modelled: the pick is simply gone
-      if (isPowerLevel(cfg, run.level - drafts.pending + 1)) continue;
+      if (isPowerLevel(cfg, run.level - cards + 1)) continue;
       const u = pick(rollDraft(cfg, gun.stacks, rng));
       if (u) gun.addUpgrade(u.id);
     }
-    drafts.resumed();
   };
   const spawn = (n: number): void => {
     for (let i = 0; i < n; i++) {
@@ -150,8 +145,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
     const healedBefore = healed;
     const takenBefore = taken;
     while (shards.length > 0 && shards[0].at <= t) run.addXp(shards.shift()!.xp, cfg);
-    drafts.tick(DT, run.heavenAwake);
-    if (drafts.ready) openDrafts();
+    pickCards();
     if (!endless && t >= holdoutStart && holdoutLeft > 0 && poiLeft <= 0 && !holdout) holdout = run.lightAltar(cfg);
     run.tick(DT, cfg);
     director.update(DT, run.hordeSec, holdout, t > cfg.hordeStartDelay, poiLeft > 0);
@@ -260,7 +254,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
   return {
     escapeLost: taken - escapeTaken, escapeSwarmed: (capTime - escapeCap) / Math.max(DT, t - escapeAt), escapeLevel, escapeEnd: run.hordeSec / 60, escapeDied, relicTier: run.relicTier,
     poiSec: poiSec / POI_TIMES.length, holdoutSec, endSec: t, kills: run.kills, level: run.level, dps: gun.stats.sustainedDps, killTimeRatio: gun.stats.sustainedDps / base.stats.sustainedDps,
-    capShare: capTime / t, overrunAt: overrunAt || t, damageTaken: taken, healed: healed + gun.bonusMaxHp, maxTime: Math.min(maxTime, t), level2, level10, stops, earlyStops,
+    capShare: capTime / t, overrunAt: overrunAt || t, damageTaken: taken, healed: healed + gun.bonusMaxHp, maxTime: Math.min(maxTime, t), level2, level10,
   };
 }
 
@@ -284,7 +278,6 @@ if (!only || only === 'builds') {
       'end DPS': Math.round(avg('dps')),
       'DPS vs start': `${avg('killTimeRatio').toFixed(2)}x`,
       'overrun at (min)': Number((endless.reduce((s, r) => s + r.overrunAt, 0) / endless.length / 60).toFixed(1)),
-      'card stops': avg('stops').toFixed(1), 'in 3 min': avg('earlyStops').toFixed(1),
       'time swarmed': `${Math.round(avg('capShare') * 100)}%`,
       'HP lost': Math.round(avg('damageTaken')),
       'HP gained': Math.round(avg('healed')),

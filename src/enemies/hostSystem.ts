@@ -45,6 +45,12 @@ const MAX_DETOUR = 1.9;
 const FRONT_SPREAD = 0.3;
 /** Cosine of half the view, a little wider than the screen. */
 const VIEW_COS = 0.5;
+/** Seconds until another try after the view offered no open ground. */
+const VIEW_RETRY_SEC = 0.25;
+/** Once the view has been blocked for `hostViewWait`, the angle opens this fast. Radians per second. */
+const VIEW_OPENS = 0.5;
+/** Groups still owed that may rise in one frame. */
+const OWED_PER_FRAME = 3;
 /** Hosts that one Tough stands for in a pack. */
 const TOUGH_WORTH = 4;
 /** Well inside the view, for `nearestAhead`. */
@@ -163,7 +169,7 @@ export class HostSystem implements ShotTargets {
   public toughShare = 0;
   /** Whether the run is far enough along for big packs. */
   public bigPacks = false;
-  /** Where each player looks, flat and unit length, so nobody appears in plain sight. */
+  /** Where each player looks, flat and unit length, for where the horde may rise. */
   public readonly facings: Array<{ readonly x: number; readonly z: number }> = [];
   public onKilled?: (x: number, y: number, z: number, type: HostTypeId) => void;
   /** Contact with a player, at most once per `contactInterval`. */
@@ -192,6 +198,11 @@ export class HostSystem implements ShotTargets {
   /** The directions groups come from right now, as angles around the player. */
   private readonly fronts: number[] = [];
   private frontTimer = 0;
+  /** Of a wave that found no room in view: they rise as soon as there is some. */
+  private owed = 0;
+  private viewRetry = 0;
+  /** Seconds the view has offered no open ground. */
+  private viewBlocked = 0;
 
   public traced: Host | null = null;
   /** Everyone who fights for a player, collected every frame. */
@@ -244,6 +255,9 @@ export class HostSystem implements ShotTargets {
     this.alive = 0;
     this.cloth = 0;
     this.spawnBudget = 0;
+    this.owed = 0;
+    this.viewRetry = 0;
+    this.viewBlocked = 0;
     this.returnSpot.uses = 0;
     this.frontTimer = 0;
     this.bigPacks = false;
@@ -293,23 +307,34 @@ export class HostSystem implements ShotTargets {
   public stream(dt: number, rate: number, cap: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
     this.frontTimer -= dt;
     this.bigTimer -= dt;
+    this.viewRetry -= dt;
+    if (this.viewRetry > 0) return;
+    for (let i = 0; i < OWED_PER_FRAME && this.owed > 0; i++) {
+      const n = Math.min(this.owed, this.nextGroup);
+      if (!this.spawnGroup(this.nextType, n, players, sampler, params, this.nextBig)) return;
+      this.owed = this.alive >= MAX_HOSTS ? 0 : this.owed - n;
+      this.rollGroup();
+    }
     const room = Math.min(cap, MAX_HOSTS) - this.alive;
     if (rate <= 0 || room <= 0) return;
     this.spawnBudget += dt * rate;
     if (this.spawnBudget < this.nextGroup) return;
     // A big pack on a full field would go far past the limit
     const n = Math.min(this.nextGroup, Math.max(room, this.cfg.packMediumMax));
+    if (!this.spawnGroup(this.nextType, n, players, sampler, params, this.nextBig)) return;
     this.spawnBudget -= n;
-    this.spawnGroup(this.nextType, n, players, sampler, params, this.nextBig);
     this.rollGroup();
   }
 
-  /** `count` walkers at once, in groups. */
+  /** `count` walkers at once, in groups. Those the view has no room for follow with `stream`. */
   public spawnWave(count: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
     while (count > 0) {
       this.rollGroup();
       const n = Math.min(count, this.nextGroup);
-      this.spawnGroup(this.nextType, n, players, sampler, params, this.nextBig);
+      if (!this.spawnGroup(this.nextType, n, players, sampler, params, this.nextBig)) {
+        this.owed += count;
+        return;
+      }
       count -= n;
     }
   }
@@ -326,11 +351,16 @@ export class HostSystem implements ShotTargets {
     }
   }
 
-  private spawnGroup(type: number, count: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams, big: boolean): void {
+  /** False if there was no open ground for it. */
+  private spawnGroup(type: number, count: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams, big: boolean): boolean {
     if (this.frontTimer <= 0) this.rollFronts();
     const player = Math.floor(Math.random() * players.length);
     const front = big ? this.frontAhead(player) : this.fronts[Math.floor(Math.random() * this.fronts.length)];
     const spot = this.pickSpot(players[player], player, front, FRONT_SPREAD, sampler, params);
+    if (!spot) {
+      this.blockView();
+      return false;
+    }
     const spread = HOST_TYPES[type].radius * this.cfg.hostSpacing * 1.6 * Math.sqrt(count);
     const { x, z } = spot;
     for (let i = 0; i < count; i++) {
@@ -338,6 +368,12 @@ export class HostSystem implements ShotTargets {
       const d = Math.sqrt(Math.random()) * spread;
       this.add(type, x + Math.cos(a) * d, z + Math.sin(a) * d, sampler, params);
     }
+    return true;
+  }
+
+  private blockView(): void {
+    this.viewRetry = VIEW_RETRY_SEC;
+    this.viewBlocked += VIEW_RETRY_SEC;
   }
 
   /** The direction closest to where the player looks. */
@@ -382,26 +418,38 @@ export class HostSystem implements ShotTargets {
     return true;
   }
 
-  /** Open ground on the spawn ring, within `spread` radians of `angle`, out of sight or far away. The returned object is reused. */
-  private pickSpot(p: THREE.Vector3, player: number, angle: number, spread: number, sampler: WorldSampler, params: WorldParams): { x: number; z: number } {
-    const { hostSpawnMin, hostSpawnMax, hostSpawnSeen } = this.cfg;
+  /**
+   * Open ground on the spawn ring, out of sight or far away. With `hostSpawnInView` always ahead of where the player
+   * looks, or null if nothing is open there. Someone who keeps staring at a wall gets them from further and further
+   * around it, or that would stop the horde. Otherwise within `spread` radians of `angle`. The returned object is reused.
+   */
+  private pickSpot(p: THREE.Vector3, player: number, angle: number, spread: number, sampler: WorldSampler, params: WorldParams): { x: number; z: number } | null {
+    const { hostSpawnMin, hostSpawnMax, hostSpawnSeen, hostViewDeg, hostViewDepth } = this.cfg;
+    const view = this.cfg.hostSpawnInView ? this.facings[player] : undefined;
+    const middle = view ? Math.atan2(view.z, view.x) : angle;
+    const inView = hostViewDeg * (Math.PI / 180);
+    const half = Math.min(Math.PI, inView + Math.max(0, this.viewBlocked - this.cfg.hostViewWait) * VIEW_OPENS);
     const tries = sampler.routes ? MAZE_SPAWN_TRIES : SPAWN_TRIES;
     for (let i = 0; i < tries; i++) {
-      // Widens with every failed try, or a wall straight ahead would leave no choice
-      const a = angle + (Math.random() * 2 - 1) * Math.min(Math.PI, spread * (1 + i * 0.35));
-      const d = hostSpawnMin + Math.random() * (hostSpawnMax - hostSpawnMin);
+      // Without a view to keep to it widens with every failed try, or a wall straight ahead would leave no choice
+      const a = middle + (Math.random() * 2 - 1) * (view ? half : Math.min(Math.PI, spread * (1 + i * 0.35)));
+      let d = hostSpawnMin + Math.random() * (hostSpawnMax - hostSpawnMin);
       this.spot.x = p.x + Math.cos(a) * d;
       this.spot.z = p.z + Math.sin(a) * d;
       if (d < hostSpawnSeen && this.inSight(p, player, this.spot.x, this.spot.z, sampler, params)) {
-        this.spot.x = p.x + Math.cos(a) * hostSpawnSeen;
-        this.spot.z = p.z + Math.sin(a) * hostSpawnSeen;
+        d = hostSpawnSeen + (view ? Math.random() * hostViewDepth : 0);
+        this.spot.x = p.x + Math.cos(a) * d;
+        this.spot.z = p.z + Math.sin(a) * d;
       }
-      if (!sampler.walls) break;
+      if (!sampler.walls) return this.spot;
       if (sampler.walls.distance(this.spot.x, this.spot.z) <= WALL_GAP * 2) continue;
       // In a maze, next door can be a long way round
-      if (!sampler.routes || sampler.routes.length(player, p.x, p.z, this.spot.x, this.spot.z) < hostSpawnMax * MAX_DETOUR) break;
+      if (!sampler.routes || sampler.routes.length(player, p.x, p.z, this.spot.x, this.spot.z) < hostSpawnMax * MAX_DETOUR) {
+        if (Math.abs(a - middle) <= inView) this.viewBlocked = 0;
+        return this.spot;
+      }
     }
-    return this.spot;
+    return view ? null : this.spot;
   }
 
   private add(type: number, x: number, z: number, sampler: WorldSampler, params: WorldParams): void {
@@ -822,12 +870,18 @@ export class HostSystem implements ShotTargets {
     return best;
   }
 
-  /** Too far behind to matter: comes back ahead of where the player is going, a group at a time. */
+  /** Too far behind to matter: comes back ahead of the player, a group at a time. */
   private recycle(h: Host, player: number, p: THREE.Vector3, sampler: WorldSampler, params: WorldParams): void {
     const r = this.returnSpot;
     if (r.uses <= 0 || r.age > 2) {
       const moving = Math.hypot(this.headX[player], this.headZ[player]) > 2;
+      if (this.viewRetry > 0) return;
       const s = this.pickSpot(p, player, moving ? Math.atan2(this.headZ[player], this.headX[player]) : 0, moving ? 1.1 : Math.PI, sampler, params);
+      // Nowhere to come back to yet: it keeps walking
+      if (!s) {
+        this.blockView();
+        return;
+      }
       r.x = s.x;
       r.z = s.z;
       r.uses = this.rollSize();

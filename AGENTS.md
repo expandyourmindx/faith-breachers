@@ -34,7 +34,6 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/game/gameConfig.ts` | `GameplayConfig` defaults, slider definitions, `xpToNext`, `scaleByTime` |
 | `src/game/weapons.ts` | Weapon list, rarities, crate rolls |
 | `src/game/loadout.ts` | `Loadout`: held gun, ammo, reload, upgrade stacks, `computeWeaponStats` |
-| `src/game/draftQueue.ts` | `DraftQueue`: levels whose cards are still to be picked, and when the game may stop for them |
 | `src/game/upgrades.ts` | Stat upgrade list and draft rolls |
 | `src/game/powers.ts` | Power list, the levels that offer one, power rolls |
 | `src/game/relics.ts` | Relic list with rarities, drop rolls, and `RelicStash`: one player's shelf and the relic they carry |
@@ -51,7 +50,9 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/ui/menu.ts` | Main menu, settings, pause and end screens |
 | `src/ui/playerHud.ts` | HP, level/XP, ammo, objective, progress bar, gas status |
 | `src/ui/hitMarks.ts` | `HitMarks`: arcs around the crosshair pointing at whatever hit the player |
-| `src/ui/upgradeDraft.ts` | Level-up screen |
+| `src/ui/cardTray.ts` | `CardTray`: level-up cards and evolutions on the HUD, picked with 1-4 while the game goes on |
+| `src/ui/upgradeDraft.ts` | A full screen of cards that freezes the game. Only for ascending in the HQ |
+| `src/ui/poiMarker.ts` | `PoiMarker`: the arrow to the closest crate still closed |
 | `src/ui/weaponCard.ts` | Pickup card beside a crate's gun |
 | `src/ui/timelineEditor.ts` | Timeline table, time skip and live run stats, beside the dev panel |
 | `src/ui/devPanel.ts` | Backquote lil-gui panel: quick tests and gameplay tuning |
@@ -66,6 +67,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/world/fuelTrail.ts` | `FuelTrail`: the strip of fuel a slide leaves for Follow Me, wet or burning |
 | `src/world/puffs.ts` | `Puffs`: smoke, dust and fire as chunky lumps, one draw call |
 | `src/world/obeliskAltar.ts` | Altar, capture ring, lightning, relic visuals |
+| `src/world/souls.ts` | `Souls`: whoever dies in a ring, flying into its crate. One draw call |
 | `src/world/poiCrate.ts` | Crate, ring and beacon visuals |
 | `src/world/exitBreach.ts` | Exit placement search, portal, cyan beacon |
 | `src/world/objectiveShaders.ts` | Shared ring and light-column shaders |
@@ -128,7 +130,7 @@ any live phase -> dead -> menu        any live phase -> menu
 | `victory` | `extractProgress` reaches 1 |
 | `dead` | HP reaches 0 |
 
-Change phase only through `run.transition(to)`; invalid edges are ignored with a console warning. The pause menu and the upgrade draft are not phases: the phase stays live while the simulation gets `dt = 0`.
+Change phase only through `run.transition(to)`; invalid edges are ignored with a console warning. The pause menu and the ascension cards are not phases: the phase stays live while the simulation gets `dt = 0`. Level-up cards never stop anything.
 
 ### Events: `run.on(event, listener)` returns an unsubscribe function
 
@@ -172,7 +174,7 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **XP:** only from shards. A kill gives none; the enemy drops one where it died, worth its `*Xp` value. Shards never expire, and above `shardMergeAt` the farthest merge without losing value. Level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build, so do not add XP bonuses. Past it, XP is lost until the exit opens.
 - **The dare** (`run.feeding`, `run.relicTier`, `relicFeed*`): once the exit is open and the player is at the max level, XP makes the relic at least Rare, then Epic, then Legendary. The gas swallows the exit's circle over `gasSqueezeSec`, so there is no room to kite and no way to stay for good. It must only count while the player could leave: when all XP past the max level fed it, waiting was simply the right thing to do and Legendary was guaranteed.
 - **Draft:** most levels offer three stat upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap. A run fills about half the list, so builds differ.
-- **Stops for cards** are at least `draftGapSec` of play apart (`DraftQueue`), and everything earned meanwhile is picked in one stop: a new player was stopped three times in 17 seconds. That only holds back stops nobody asked for: `Tab` opens waiting cards at once, and the HUD names the key. It used to count down instead, and the user watched the clock rather than the fight. Nothing waits once the altar is lit: there the delay cost about 6 more deaths per 100 runs in the sim. Cards say Attack, Survival or Power in words, and only that label is colored, because colored names read as good or bad.
+- **Cards never stop the game** (`updateCards` in `main.ts`, `CardTray`). Three new players found the stops too much or did not want them at all. A hand stays along the bottom until 1, 2, 3 (or 4) picks a card, and the next one follows. Because nothing forces a look, the tray has to be loud: big keys that keep pulsing, and a `headline` of a few words. Powers put their `move` there. While cards show, 1-4 pick cards even in Dev Mode. Evolutions (`Q` at a crate) use the same tray. Cards say Attack, Survival or Power in words, and only that label is colored, because colored names read as good or bad.
 - **Powers:** `powerLevel1`-`3` (5, 12, 20) offer three powers instead. A power must give the player a new move, not a bonus. Taste My Boot's endless bounce is left in on purpose for now, for the user's friends to find; do not patch it until asked. Eight exist (code ids in brackets, which keep their old names): Fall in Line (`lastRites`), Back the Fuck Up! (`emptyHand`), Make Way for Royalty (`batteringRam`), Taste My Boot (`hammerfall`), You're Worth More as Ammo (`harvest`), You Die First (`youDieFirst`), Have a Little Faith (`haveFaith`), Follow Me (`followMe`).
   - **You Die First:** a wheel killed within `dieFirstWindow` of spawning explodes on the Hosts around it. A wheel's `age` starts over when it is recycled. The power lets `dieFirstWheels` wheels come before the timeline has any (`PlayerPowers.wheelLimit`), the first one at once. Every wheel that appears fires `enemy:wheel_spawn`, with or without the power. Evolved, the explosion sends the next wheel at once (`callNext`), breather or not, but never past the limit.
   - **Have a Little Faith:** shoved Hosts change sides (`HostSystem.recruit`, `Host.faith` holds the player's index). They are bait: Hosts within `faithLure` go after them, and `faithDamage` over `faithHitSec` keeps their kills well below a gun's. Bullets and powers hurt them like any Host, on purpose. What they kill, and their own deaths, reach the player through `onPowerKill`.
@@ -189,7 +191,7 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
   - **Bloodied Grail** (Legendary): healing past full HP becomes a shield (up to `grailShieldMax` times max HP, fading at `grailDecay`) that takes hits before HP. The gas goes through it. Kill heals work in the gas, level-ups no longer heal.
   - **Wheel of the Ophanim** (Epic): a dead wheel's rings can be walked over (`ophanimPickup`). Up to `ophanimMaxRings` spin around the player and hit Hosts every `ophanimTick`; each wheel's worth adds `ophanimTime` seconds, up to `ophanimMaxTime`. When time runs out they drop for good. A ring is picked up only once (`spent`, drawn darker). Rings do not hurt live wheels. The rings are the wheel system's own fallen rings (`claimRings`, `setOrbit`, `releaseRings` in `throneAngel.ts`), so they cost no extra draw calls.
   - **Pocket Testament** (Common): every `testamentCooldown` seconds one Host touch does nothing and throws back those around. **Quartermaster's Tag** (Common): the starting gun is Rare (`loadout.setStarterTier`). **Tallow Candle** (Common): pickup range times `candlePickup`. **Gas Mask Filter** (Common): `filterMult` of the gas damage for the first `filterSec` of each stay.
-  - **Pilgrim's Compass** (Rare): arrow and distance to the nearest closed crate, and the first crate is one rarity better. **Trench Rosary** (Rare): once per run a killing blow leaves 1 HP and `rosaryGrace` seconds in which nothing hurts, the gas included.
+  - **Pilgrim's Compass** (Rare): arrow and distance to the nearest closed crate, and the first crate is one rarity better. Everyone has that arrow now, so only the second half is worth anything: it needs a new first half. **Trench Rosary** (Rare): once per run a killing blow leaves 1 HP and `rosaryGrace` seconds in which nothing hurts, the gas included.
   - Not built: Vigil Bell, Martyr's Bandolier (as written it would do almost nothing: hardly any kills happen during a reload), Crown of Thorns, Shepherd's Crook, Obelisk Shard.
 
 - **Clashes:** You're Worth More as Ammo keeps the magazine full, Fall in Line and Back the Fuck Up! want it empty. `clashes` in `POWERS` puts a warning on the card.
@@ -197,7 +199,8 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **Kills not made by a bullet** must go through `creditKills` in `main.ts`, with what made them, or they give no heal and do not count.
 - **The clock:** the run's time drives the horde, never the player's level. Each row of `timeline` sets the limits and shares at one minute. The order is Hosts, Quicks, the wheel, Toughs. It gets harder through numbers first; health only rises after 10 minutes. Goal: still holding at 10 minutes, overwhelming by 12.
 - **The Obelisk sleeps until `poisToWake` POIs are captured** (`run.obeliskAwake`): its beam is dim and the altar does nothing. Then light flies from the crate to the Obelisk (`ObjectiveSystem.sendRay`), the ground shakes, `obelisk:awaken` plays and the beam flares (`BEAM_WAKE`). Three runs by two new players ended without a POI, because the biggest signal in the game pointed at its hardest fight. Now the way to it leads past the things that make you stronger.
-- **The crate on the road** (`placeRoadCrate`) stands `roadCrateDist` from the breach on every map: few kills, and never the starting gun. It does **not** count towards waking the Obelisk, or nobody would have to leave the road, and it cannot evolve a power. While the Obelisk sleeps, the objective points to the nearest closed crate.
+- **The crate on the road** (`placeRoadCrate`) stands `roadCrateDist` from the breach on every map: few kills, and never the starting gun. It does **not** count towards waking the Obelisk, or nobody would have to leave the road, and it cannot evolve a power.
+- **The arrow** (`PoiMarker`) points to the closest crate still closed for all of `explore`, on every map: over it while it is in view, along the edge of the screen while it is not. Crates already opened never get it, and standing at one the HUD says "already opened". New players walked into a ring, saw nothing to do and left, so inside one the objective turns big: "Kill inside the ring to open the crate".
 - **Lighting the altar wakes Heaven** (`RunState.lightAltar`, `heavenAwake`): the horde's clock jumps to `altarClockMinute` (never back) and runs `altarClockRate` times as fast until the run ends. The field fills to `altarWaveFill` of that minute's limit at once, and to `relicWaveFill` when the relic is taken. It starts at the altar, not at the relic, because the player outruns every walker in the open: with the ramp only on the escape, the user rushed out in 2:48. In the ring they have to stay and kill, and a weak gun makes the holdout longer, which costs three times over on the clock.
 - **The sim's death rates are for comparing settings only.** `-- relic` shows them by when the altar is lit; they should fall until about minute 8 and rise again at 10. It assumes walkers reach the player after `KITE_SEC`, so it overrates how deadly an escape is.
 - **Two clocks:** `run.hordeSec` drives everything that gets harder with time and is what the HUD shows; `run.timeSec` is real time, for the end screen and rates. New difficulty code reads `hordeSec`.
@@ -205,15 +208,16 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
   - One boon per ascension, for good: **Old Soldier** (a power at the start of every run), **Open Eyes** (four choices per draft), **Second Hand** (carry two relics; `relicStash.chosen` is a list).
   - Each layer (`run.depth`) runs the horde's clock `depthClockRate` faster and makes Common relics rarer (`depthRarity`).
 - **Next, agreed with the user:** layers get harder, with powers and relics not found above, down to the Outer Wall and the Throne with God at the end. For now a layer does not change which places come up. How layers and places fit together is an open question, see "Open items".
-- **Packs:** walkers come from `hostFronts` directions at a time, and one side stays open as a way out. Nobody rises in view closer than `hostSpawnSeen`.
+- **Hosts rise only in view** (`hostSpawnInView`): within `hostViewDeg` of where the player looks, `hostSpawnSeen` away, or nearer behind something that hides them. Three new players called the horde unpredictable, because it came from everywhere. The same goes for those that return. A view without open ground makes the group wait (`owed`), and after `hostViewWait` the angle opens, or staring at a wall would stop the horde. Being surrounded now comes from turning round or being outrun, never from a spawn. Off (Hosts panel, "Only in view"), they come from `hostFronts` directions at a time with one side open, as before. Wheels are not part of this.
+- **Packs:**
   - Sizes are mixed: mostly `packSmall*`, some `packMedium*`, and from `packBigFrom` on a big one about every `packBigEvery` seconds. When every pack was 4 to 8 strong, a new player saw "spawn group of 8, spawn group of 8". Sizes never change how many come: that is the timeline's `rate`.
-  - A big pack is an event: it comes from the direction closest to where the player looks, never as a surprise from behind if another side is open.
 - **Hosts:** walk straight at the nearest player and hurt by touch, every `contactInterval`, harder the more of them touch. Either starting gun kills a Host in one hit until the timeline raises health. Contact gives no i-frames. Each side that is touched gets its own hit mark (`contactFrom`): one average direction would point at nobody when a pack stands on both sides. Any left behind return ahead of the player.
 - **Dead or only knocked down** must be clear at a glance: a new player could not tell, because both used to melt into the same heap of cloth. The dead leave flat, dark cloth (`Host.fall`, `DEAD_SHADE`). Those that will get up keep their body and color, lie at full length the way they were thrown, and keep trying to sit up (`Host.lie`). Bullets hit them along that whole length.
 - **Wheels:** rare (`wheelShare`, and the timeline's limit), fast and dead in two shots: a priority target. Do not change their count, speed, health or rams without asking. One shot dead knocks over the Hosts around it (`HostSystem.knockDown`, `wheelBlast*`), which cannot hurt or block anyone until they get up. Damage rises with the clock, health never does. Patrols are off by default (`exploreEnemyPatrols`).
 - **Pushes** alternate with the timeline's breathers, except in the holdout and inside a POI ring.
 - **Rams:** a wheel winds up (`windupTime`), locks its aim for the last `ramLock` seconds with a white flash, lunges in a straight line, then sits stunned. Only `ramSlots` may ram at once; the others circle at `standoff`. It aims along the player's path, curves included, so changing course after the flash is the only dodge. Those values are in the F1 enemy panel (`savedEnemy.json`).
 - **Captures:** at a POI, enemies that die inside the ring fill the bar. At the Obelisk, kills made while the player stands in the ring do. Time adds a trickle, and it never drains. No objective should make the player stand still.
+- **Souls:** each kill that counts for a crate sends a soul from the body into it (`Souls`, `PoiCrate.takeSoul`), so a new player sees what the ring wants. The crate glows and shakes more the fuller it is, and opens when the last soul is in, not at the last kill. Kills elsewhere, the Obelisk's ring included, send none.
 - **Crates:** every POI except the Mega Statues, and one on the road. Rarity is rolled first, then a weapon allowed at that rarity.
 - **Gas:** closes on the altar once it is lit, then on the exit. `gasMainRun` also closes it slowly from the start; it is off. It ignores armor and blocks on-kill healing. Enemies ignore it.
 
@@ -274,6 +278,7 @@ Anything else added to the room goes through `adopt()`: portal clip, shadows and
   - Stems go in as they are: same start, so the user's crossfades survive, each turned down by the gain their sum would need not to clip.
   - More variations of a layer are more files in its folder. The user will send them later.
 - A gun with only a folder `player_fire_<weapon id>` plays that one file; the rest share `player_fire`.
+- `soul:rise` plays when a soul leaves a body, `soul:crate` when it goes into the crate, higher the fuller the crate is.
 - `player:reload_end` and `player:slam` are second sounds of `player:reload` and `player:land`.
 - **Loops by place** (`audioEngine.setPlace`, every frame from `main.ts`): each starts from its first second when the player arrives and fades out when they leave. `loop_menu_music` plays on the main menu only (the `menu` phase, not the end or pause screens), on the music bus. `loop_portal_hum` plays from the breach, `PORTAL_HUM_HEIGHT` up, only in the HQ. `loop_ambience` plays past the crossing. `loop_beacon_drone` and `loop_wheel_hum` run all the time. A new one is a `PlaceLoop` in `engine.ts` and a row in `ALL_AUDIO_LOOPS`.
 - Browsers play nothing before the first click or key press. `unlockAudioOnce` in `main.ts` unlocks the audio on the first one anywhere, so the menu music starts on the menu itself.
@@ -373,7 +378,7 @@ The mode lives in settings (`mode`) and sets `body.mode-player` or `body.mode-de
 | --- | --- | --- |
 | `E` | Activate altar, take relic, swap guns | Both |
 | `Q` | Evolve a power at a crate | Both |
-| `Tab` | Pick the cards that are waiting | Both |
+| `1`-`4` | Pick a card while some are on offer | Both |
 | `G` | Use your relic (Halo, Trumpet) | Both |
 | `R` / `F` | Reload / melee | Both |
 | `Esc` | Pause and settings | Both |
@@ -421,7 +426,7 @@ To add one: an id and a row in `HINTS`, when it helps in `helps()`, and how it c
 - Leave out runs with anything in `dev`: dev tools were used. `tuning` lists values that differ from the code's defaults, `build` is the git commit.
 - `hint` and `learned` events say which key hint appeared, and when the player first made a move. Moves first made in the HQ, or known from earlier runs, are in `movesKnown`; hints shown in the HQ are not recorded.
 - `road_crate`: the crate on the road was opened. `poi` is only for real POIs. `obelisk_awake`: the light reached the Obelisk.
-- `cards_asked`: the player opened waiting cards with `Tab`.
+- `waited` in a `draft` event: seconds the cards were on show before the pick. `cards_left`: hands never picked when the run ended. Older runs have `cards_asked` instead, for cards opened with `Tab`.
 - Files from the same browser overlap. Tell runs apart by `id`.
 - A new power, relic or damage source must pass its id to `creditKills` or `damagePlayer`. A new dev tool must call `runLog.devUsed`; callbacks of the dev panel do so by themselves.
 - Changing what a field means: raise `FORMAT`.
@@ -461,6 +466,7 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `hostWadeDepth`, `hostWadeSlow` | 1.1, 0.5 | How deep Hosts sink into water, and the share of their speed it costs at that depth |
 | `hostFronts`, `hostFrontGapDeg`, `hostFrontSec` | 3, 110, 28 | Directions at once, the open side, seconds until they change |
 | `hostSpawnSeen` | 90 | Closest a walker may rise in plain sight |
+| `hostSpawnInView`, `hostViewDeg`, `hostViewDepth`, `hostViewWait` | true, 38, 11, 3 | Spawning in view only: degrees to each side, how deep they spread, seconds a blocked view holds them back. `hostSpawnSeen` plus the depth must stay below `hostRecycleDistance` |
 | `wheelShare` | 0.02 | Wheels per walker spawned |
 | `wheelBlastRadius`, `wheelBlastPush`, `wheelBlastDown` | 14, 14, 2 | Knockdown around a dying wheel: meters, m/s, seconds. Keep the radius above the wheels' `standoff` |
 | `hordeStartDelay` | 6 | Quiet seconds after leaving the reliquary |
@@ -481,7 +487,6 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `exploreEnemyPatrols` | false | Seed wheel patrols at run start |
 | `starterWeaponId` | `mannlicher_m1896` | Weapon at run start (no slider) |
 | `maxLevel`, `xpBase`, `xpStep`, `levelUpHeal` | 25, 5, 6, 5 | Level curve, in XP |
-| `draftGapSec` | 45 | Seconds of play between two stops for cards, until the altar is lit or the player presses `Tab` |
 | `hostXp`, `quickXp`, `toughXp`, `wheelXp` | 1, 1, 6, 20 | Shard value |
 | `shardPickupRadius`, `shardPullSpeed`, `shardMergeAt` | 4.5, 42, 350 | Shard pickup. Pull speed must stay above the player's top speed |
 | `killHealOn`, `killHeal` | true, 0.1 | HP per kill for everyone. Vampire Survivor adds to it |
@@ -493,6 +498,7 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `enemyLeashDistance` | 130 | Hunters further away rejoin near the player |
 | `holdoutSpawnMult`, `holdoutCapMult` | | Holdout pressure on top of the timeline |
 | `ramSlots*`, `ramInterval*` | | Rams at once, and seconds between them |
+| `soulRiseSec`, `soulFlySec`, `crateShake`, `crateGlow` | 0.45, 1, 0.09, 1 | Souls: seconds to rise and to fly in. The crate: meters it shakes when full, brightness |
 | `poi*`, `crate*`, `rarityWeight*`, `*DamageBonus` | | POI rings, crate odds, rarity bonuses |
 | `powerLevel*` | 5, 12, 20 | Levels that offer a power |
 | `lastRites*`, `emptyHand*`, `ramDash*`, `hammer*`, `harvest*`, `dieFirst*`, `faith*`, `follow*` | | One group per power |
@@ -534,7 +540,7 @@ Other tuning has its own `saved*.json` beside its system. `localStorage` still w
 - **Enemy speed** is based on `controls.stats.baseSpeed`. Do not pass the upgraded speed, or move-speed upgrades do nothing.
 - **Weapon models** are preloaded in `warmUpWorld()`. The floating copies in crates need their own materials: sharing them with the arms scene makes three.js re-resolve programs every frame.
 - **Dev key gate:** the `F1`-`F5` gate near the top of `main.ts` must be registered before any dev panel is constructed, or that panel's own listener runs first.
-- **Controls** start disabled; `controls.setEnabled(true)` runs when a run starts. Keys held through a card or pause screen (`held`) keep working afterwards, but never count as a new press. Clearing them made a playtester stand still after every level-up.
+- **Controls** start disabled; `controls.setEnabled(true)` runs when a run starts. Keys held through a pause screen (`held`) keep working afterwards, but never count as a new press. Clearing them made a playtester stand still after every level-up, back when cards stopped the game.
 - **Pointer lock:** Chrome refuses to re-lock for about a second after `Esc`, so use `lockPointer()`, which retries.
 - **Saving a dev panel** writes JSON into `src/`, which makes Vite reload the page and return to the menu. Rig Studio is the exception.
 
@@ -561,5 +567,7 @@ Maybe: leaning rocks you can run up and leap from.
 | Bombed Temple | Hunt one big target and its guards |
 
 **Draft:** the war table shows each POI's task and reward, so picks can be planned. Change the draft itself only after two places have been played. No upgrades like "more damage in forests".
+
+**How the player gets stronger:** the user still missed the cards on the HUD while playing, and doubts that draft cards suit a first-person game at all. They are thinking about another way. Do not polish the tray further until they decide.
 
 **Questions for the user:** which of the places excites them least, and is one missing? Do deeper layers unlock new places and make them harder?

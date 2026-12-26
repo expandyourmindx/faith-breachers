@@ -57,7 +57,6 @@ import { changedValues, HurtBy, RunFacts, RunLog } from './game/runLog';
 import { ObjectiveSystem } from './game/objectives';
 import { GasZone } from './game/gasZone';
 import { cloneTimeline } from './game/timeline';
-import { DraftQueue } from './game/draftQueue';
 import { TimelineEditor } from './ui/timelineEditor';
 import { Loadout } from './game/loadout';
 import { PoiCaptureSystem } from './game/poiCaptures';
@@ -69,6 +68,8 @@ import { PlayerRelics } from './player/relics';
 import { noRelics, RelicDef, RelicId, RelicStash, relicDef, rollRelic } from './game/relics';
 import { WaveDirector } from './game/waveDirector';
 import { WEAPONS } from './game/weapons';
+import { CardOffer, CardTray } from './ui/cardTray';
+import { PoiMarker } from './ui/poiMarker';
 import { DraftCard, UpgradeDraft } from './ui/upgradeDraft';
 import { WeaponCard } from './ui/weaponCard';
 import { RunPhase, RunState } from './game/runState';
@@ -565,7 +566,11 @@ let godMode = false;
 const CLICK_BUFFER_SEC = 0.12;
 let triggerHeld = false;
 let clickBuffer = 0;
-const drafts = new DraftQueue(gameplay);
+/** Levels whose cards have not been picked yet, the hand on show included. */
+let cardsPending = 0;
+/** The hand on show for a level, and the evolutions a crate offers, which go on top of it. */
+let levelOffer: CardOffer | null = null;
+let evolveOffer: CardOffer | null = null;
 /** Old Soldier: the power this run starts with is still to be chosen. */
 let pendingStartPower = false;
 
@@ -641,7 +646,7 @@ function startRun(): void {
   applyLoadout();
   syncHeldWeapon();
   director.reset();
-  drafts.reset();
+  clearCards();
   triggerHeld = false;
   playerHp = playerMaxHp();
   playerInvulnTimer = 0.5;
@@ -890,16 +895,13 @@ const rigStudio = new RigStudio(viewmodel, renderer.domElement, window.innerWidt
 window.addEventListener('keydown', (e: KeyboardEvent) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   if (rigStudio.active || !isPlaying()) return;
+  // Before the dev keys: 1 to 5 also spawn things
+  if (!e.repeat && cardTray.key(e.code)) return;
   if (isDevMode() && handleDevHotkey(e.code)) {
     if (e.code.startsWith('Digit')) runLog.devUsed(e.code);
     return;
   }
 
-  if (e.code === 'Tab') {
-    e.preventDefault(); // or the browser moves the focus to a button
-    if (drafts.ask()) runLog.event('cards_asked');
-    return;
-  }
   if (params.flyMode) return;
   if (e.code === 'KeyE') {
     if (reliquary.inReliquary) {
@@ -908,7 +910,7 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
     }
     else if (weaponCard.visible) swapWeapon();
     else if (!objectives.interact(camera.position)) swapWeapon();
-  } else if (e.code === 'KeyQ') openEvolutions();
+  } else if (e.code === 'KeyQ') toggleEvolutions();
   else if (e.code === 'KeyG' && !reliquary.inReliquary) {
     camera.getWorldDirection(shotDirTmp);
     relics.use(camera.position, shotDirTmp, sampler, params);
@@ -1237,11 +1239,11 @@ function runFacts(relicFound: string | null): RunFacts {
 run.on('breach:spawn', ({ x, z }) => gasZone.closeOnExit(x, z));
 run.on('player:levelup', () => {
   if (!relics.active.bloodiedGrail) healPlayer(gameplay.levelUpHeal);
-  drafts.pending++;
+  cardsPending++;
 });
-function enemyKilled(x: number, z: number, xp: number): void {
+function enemyKilled(x: number, y: number, z: number, xp: number): void {
   shards.drop(x, z, xp, players, sampler, params);
-  poiCaptures.addKill(x, z);
+  poiCaptures.addKill(x, y, z);
   objectives.addKill();
 }
 throneAngels.onKilled = (x, y, z, age) => {
@@ -1252,12 +1254,12 @@ throneAngels.onKilled = (x, y, z, age) => {
   if (hosts.knockDown(x, z, gameplay.wheelBlastRadius, gameplay.wheelBlastPush, gameplay.wheelBlastDown) > 0) {
     audioBus.emit('enemy:knockdown', { position: { x, y, z } });
   }
-  enemyKilled(x, z, gameplay.wheelXp);
+  enemyKilled(x, y, z, gameplay.wheelXp);
 };
 hosts.onKilled = (x, y, z, type) => {
   runLog.enemyDied(type);
   audioBus.emit('enemy:kill', { position: { x, y: y + 1, z } });
-  enemyKilled(x, z, gameplay[HOST_TYPES[hostTypeIndex(type)].xp]);
+  enemyKilled(x, y, z, gameplay[HOST_TYPES[hostTypeIndex(type)].xp]);
 };
 shards.radiusOf = () => loadout.pickupRadius * (relics.active.tallowCandle ? gameplay.candlePickup : 1);
 shards.onCollect = (_player, value, streak) => {
@@ -1269,6 +1271,8 @@ shards.onCollect = (_player, value, streak) => {
 };
 bindRunSounds(run);
 poiCaptures.onWave = sendWave;
+poiCaptures.onSoulRise = (x, y, z) => audioBus.emit('soul:rise', { position: { x, y, z } });
+poiCaptures.onSoulTaken = ({ x, y, z }, fill) => audioBus.emit('soul:crate', { position: { x, y, z }, pitch: 0.8 + 0.7 * fill });
 run.on('poi:captured', ({ name, road }) => runLog.event(road ? 'road_crate' : 'poi', { name }));
 poiCaptures.onCaptured = (drop) => {
   runLog.event('crate', { gun: drop.def.id, rarity: drop.rarity.id });
@@ -1538,6 +1542,8 @@ const hitMarks = new HitMarks(gameplay);
 run.on('phase:change', () => hitMarks.clear());
 const weaponCard = new WeaponCard();
 const draft = new UpgradeDraft();
+const cardTray = new CardTray();
+const poiMarker = new PoiMarker();
 
 hosts.facings.push(throneAngels.playerFacing);
 
@@ -1685,69 +1691,106 @@ function evolveState(): 'ready' | 'noPower' | 'none' {
   return owned ? 'none' : 'noPower';
 }
 
-/** Freezes the game and offers the next pending upgrade. */
-function openDraft(): void {
-  const starting = pendingStartPower;
-  if (starting) pendingStartPower = false;
-  else drafts.pending--;
-  const level = run.level - drafts.pending;
-  const left = drafts.pending > 0 ? ` · ${drafts.pending} more after this` : '';
+function clearCards(): void {
+  cardsPending = 0;
+  levelOffer = null;
+  evolveOffer = null;
+}
+
+/** The cards for the oldest level still open, or null if nothing is left to upgrade. `starting`: Old Soldier's power. */
+function rollLevelOffer(starting: boolean): CardOffer | null {
+  const level = starting ? 0 : run.level - cardsPending + 1;
   const choices = ascension.boons.openEyes ? 4 : 3;
-  const offer = starting || isPowerLevel(gameplay, level) ? rollPowers(loadout.powers, choices) : [];
-  if (offer.length > 0) {
-    const cards = offer.map((p): DraftCard => {
-      const clash = clashWith(p, loadout.powers);
-      return { name: p.name, kind: 'power', effect: p.effect(gameplay), note: p.move, warning: clash ? `Works against ${clash}` : undefined };
-    });
-    showDraft(starting ? 'Old Soldier: choose a power' : `Level ${level}: choose a power${left}`, cards, (i) => {
-      audioBus.emit('power:gain', { id: offer[i].id });
-      runLog.event('draft', { kind: 'power', level: starting ? 0 : level, offered: offer.map((p) => p.id), picked: offer[i].id });
-      loadout.addPower(offer[i].id);
-    });
+  const shownAt = run.timeSec;
+  const taken = (kind: 'power' | 'upgrade', offered: string[], picked: string): void => {
+    runLog.event('draft', { kind, level, offered, picked, waited: Math.round((run.timeSec - shownAt) * 10) / 10 });
+    if (!starting) cardsPending--;
+    levelOffer = null;
+  };
+  const powersOffered = starting || isPowerLevel(gameplay, level) ? rollPowers(loadout.powers, choices) : [];
+  if (powersOffered.length > 0) {
+    return {
+      forLevel: !starting,
+      title: starting ? 'Old Soldier: a power' : `Level ${level}: a power`,
+      cards: powersOffered.map((p) => {
+        const clash = clashWith(p, loadout.powers);
+        return { headline: p.move, name: p.name, kind: 'power', detail: p.effect(gameplay), warning: clash ? `Works against ${clash}` : undefined };
+      }),
+      pick: (i) => {
+        const { id } = powersOffered[i];
+        audioBus.emit('power:gain', { id });
+        taken('power', powersOffered.map((p) => p.id), id);
+        loadout.addPower(id);
+      },
+    };
+  }
+  const options = starting ? [] : rollDraft(gameplay, loadout.stacks, Math.random, choices);
+  if (options.length === 0) return null;
+  return {
+    forLevel: true,
+    title: `Level ${level}`,
+    cards: options.map((u) => ({ headline: u.headline(gameplay), name: u.name, kind: u.kind })),
+    pick: (i) => {
+      const { id } = options[i];
+      audioBus.emit('ui:pick', {});
+      taken('upgrade', options.map((o) => o.id), id);
+      loadout.addUpgrade(id);
+      applyLoadout();
+      if (id === 'maxHp') healPlayer(gameplay.upMaxHp);
+    },
+  };
+}
+
+/** Deals the next hand once the last one is picked. The game goes on meanwhile. */
+function updateCards(): void {
+  const outside = run.isLive && !reliquary.inReliquary;
+  if (outside && !levelOffer) {
+    // The start power waits until the crossing's flash is over
+    if (pendingStartPower && run.timeSec > 1) {
+      pendingStartPower = false;
+      levelOffer = rollLevelOffer(true);
+    } else if (cardsPending > 0) {
+      levelOffer = rollLevelOffer(false);
+      if (!levelOffer) cardsPending--;
+    }
+  }
+  if (evolveOffer && !poiCaptures.canEvolve) evolveOffer = null;
+  const offer = evolveOffer ?? levelOffer;
+  cardTray.show(outside ? offer : null, cardsPending - (offer?.forLevel ? 1 : 0));
+}
+
+/** At a crate that still has its prize: swap the gun inside for an evolution. Pressed again, or walking off, keeps the gun. */
+function toggleEvolutions(): void {
+  if (evolveOffer || !poiCaptures.canEvolve) {
+    evolveOffer = null;
     return;
   }
-  if (starting) return;
-  const options = rollDraft(gameplay, loadout.stacks, Math.random, choices);
-  if (options.length === 0) return;
-  const cards = options.map((u): DraftCard => ({
-    name: u.name, kind: u.kind, effect: u.describe(gameplay), note: `${loadout.stacks[u.id]} of ${gameplay[u.maxKey]} taken`,
-  }));
-  showDraft(`Level ${level}${left}`, cards, (i) => {
-    const u = options[i];
-    audioBus.emit('ui:pick', {});
-    runLog.event('draft', { kind: 'upgrade', level, offered: options.map((o) => o.id), picked: u.id });
-    loadout.addUpgrade(u.id);
-    applyLoadout();
-    if (u.id === 'maxHp') healPlayer(gameplay.upMaxHp);
-  });
-}
-
-/** At a crate that still has its prize: swap the gun inside for an evolution. */
-function openEvolutions(): void {
-  if (!poiCaptures.canEvolve) return;
   const offer = POWERS.filter((p) => loadout.powers[p.id] && !loadout.evolved[p.id]).slice(0, 3);
   if (offer.length === 0) return;
-  const cards = offer.map((p): DraftCard => ({ name: `${p.name}\u00a0+`, kind: 'power', effect: p.evolved(gameplay, loadout.weapon.def), note: 'Uses up this crate' }));
-  showDraft('Evolve a power', cards, (i) => {
-    audioBus.emit('power:gain', { id: offer[i].id });
-    runLog.event('draft', { kind: 'evolution', level: run.level, offered: offer.map((p) => p.id), picked: offer[i].id });
-    loadout.evolve(offer[i].id);
-    poiCaptures.spend();
-  }, true);
+  evolveOffer = {
+    title: 'Evolve a power, use up this crate',
+    cards: offer.map((p) => ({ headline: `${p.name}\u00a0+`, name: 'Q keeps the gun', kind: 'power', detail: p.evolved(gameplay, loadout.weapon.def) })),
+    pick: (i) => {
+      const { id } = offer[i];
+      audioBus.emit('power:gain', { id });
+      runLog.event('draft', { kind: 'evolution', level: run.level, offered: offer.map((p) => p.id), picked: id });
+      loadout.evolve(id);
+      poiCaptures.spend();
+      evolveOffer = null;
+    },
+  };
 }
 
-function showDraft(title: string, cards: DraftCard[], onPick: (index: number) => void, canLeave = false, backText?: string): void {
+/** A full screen of cards that freezes the game. Only for what is offered in the HQ. */
+function showDraft(title: string, cards: DraftCard[], onPick: (index: number) => void, backText: string): void {
   const resume = (): void => {
-    if (drafts.pending > 0) openDraft();
-    if (draft.open) return;
-    drafts.resumed();
     controls.setEnabled(true);
     void lockPointer();
   };
   draft.show(title, cards, (i) => {
     onPick(i);
     resume();
-  }, canLeave ? resume : undefined, backText);
+  }, resume, backText);
   triggerHeld = false;
   controls.setEnabled(false);
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1865,7 +1908,7 @@ function offerAscension(): void {
     controls.triggerFovKick(5.5);
     hud.triggerPortalFlash(1);
     audioBus.emit('altar:lightning', {});
-  }, true, 'Keep my relics');
+  }, 'Keep my relics');
 }
 
 run.on('run:end', (summary) => {
@@ -1877,10 +1920,11 @@ run.on('run:end', (summary) => {
     if (found) relicStash.add(found.id, 1, true);
     for (const r of carried) relicStash.add(r.id);
   }
+  if (cardsPending > 0) runLog.event('cards_left', { count: cardsPending });
   runLog.finish(summary.result, endedIn, runFacts(found?.id ?? null));
   carriedRelics = [];
   syncShelf();
-  drafts.reset();
+  clearCards();
   pendingStartPower = false;
   triggerHeld = false;
   closeDevPanels();
@@ -2114,10 +2158,10 @@ const playerHudFrame: PlayerHudFrame = {
   maxHp: playerMaxHp(),
   xpToNext: 0,
   feeding: false,
-  cardsWaiting: 0,
   poiName: null,
   poiProgress: 0,
   poiInRing: false,
+  poiDone: null,
   crateGoal: null,
   prompt: null,
   hqLine: '',
@@ -2206,9 +2250,7 @@ function animate(now: number): void {
   }
   poiCaptures.update(dt, elapsed, camera.position);
   updateWeapon(dt);
-  // The start power waits until the crossing's flash is over
-  drafts.tick(dt, run.heavenAwake);
-  if ((drafts.ready || (pendingStartPower && run.timeSec > 1)) && isPlaying() && !devPanel.open && !rigStudio.active) openDraft();
+  updateCards();
   if (reliquary.inReliquary) {
     mistFadeAlpha = 0.0;
   } else if (mistFadeAlpha < 1.0) {
@@ -2417,7 +2459,6 @@ function animate(now: number): void {
   playerHudFrame.hqLine = hqLine;
   playerHudFrame.xpToNext = run.nextCost(gameplay);
   playerHudFrame.feeding = run.feeding(gameplay);
-  playerHudFrame.cardsWaiting = drafts.pending;
   const nearCrate = poiCaptures.nearCrate;
   weaponCard.update(
     isPlaying() ? nearCrate?.drop ?? null : null, nearCrate?.crate.weaponPos ?? null, camera, loadout, gameplay, evolveState()
@@ -2440,11 +2481,15 @@ function animate(now: number): void {
   playerHudFrame.poiProgress = poiCaptures.activeSite?.progress ?? 0;
   playerHudFrame.poiInRing = poiCaptures.inRing;
   playerHudFrame.targetDistance = objectives.targetDistance;
-  const goal = run.phase === 'explore' && !run.obeliskAwake(gameplay) ? poiCaptures.nearestClosed(camera.position)?.crate.position ?? null : null;
-  playerHudFrame.crateGoal = goal ? (poiCaptures.anyOpened ? 'another' : 'first') : null;
-  if (goal) playerHudFrame.targetDistance = poiCaptures.inRing ? 0 : Math.hypot(goal.x - camera.position.x, goal.z - camera.position.z);
+  playerHudFrame.poiDone = poiCaptures.doneHere;
+  const closest = run.phase === 'explore' && !poiCaptures.inRing ? poiCaptures.nearestClosed(camera.position) : null;
+  poiMarker.update(closest, camera);
+  const asleep = run.phase === 'explore' && !run.obeliskAwake(gameplay);
+  playerHudFrame.crateGoal = asleep ? (poiCaptures.anyOpened ? 'another' : 'first') : null;
+  // The arrow on the screen already says how far the crate is
+  if (asleep) playerHudFrame.targetDistance = 0;
   // Where rock hides the exit's light, an arrow has to do
-  playerHudFrame.targetDir = goal ? eighthTo(goal) : sampler.routes && run.phase === 'extract' ? eighthTo(objectives.breach.position) : -1;
+  playerHudFrame.targetDir = sampler.routes && run.phase === 'extract' ? eighthTo(objectives.breach.position) : -1;
   playerHudFrame.inZone = objectives.inZone;
   playerHud.update(run, playerHudFrame);
   hints.enabled = settings.values.tutorials;

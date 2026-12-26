@@ -46,6 +46,11 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   hostFrontGapDeg: 110, // the open side
   hostFrontSec: 28, // seconds before the directions change
   hostSpawnSeen: 90, // meters: spawns in plain sight are at least this far away
+  // Everyone rises ahead of where the player looks, so nobody appears behind them. Off: from the directions above
+  hostSpawnInView: true,
+  hostViewDeg: 38, // to either side of the middle of the screen
+  hostViewWait: 3, // seconds without open ground in view before they come from beside it
+  hostViewDepth: 11, // meters behind `hostSpawnSeen` they spread over. Together they must stay below `hostRecycleDistance`
   wheelShare: 0.02, // of all spawns. The timeline sets how many may be out at once
   // A wheel shot dead knocks over the Hosts around it
   wheelBlastRadius: 14, // wheels circle at `standoff` (12 m), so this also reaches whoever is crowding the player
@@ -93,7 +98,6 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   xpBase: 5, // XP for level 2
   xpStep: 6, // extra XP for each level after that
   levelUpHeal: 5,
-  draftGapSec: 45, // seconds of play between two stops for cards. Levels earned meanwhile are picked together
   hostXp: 1,
   quickXp: 1,
   toughXp: 6,
@@ -296,6 +300,11 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   poiWaveMin: 12,
   poiWaveMax: 35,
   poiHeal: 25,
+  // Whoever dies in the ring: the soul leaves the body and flies into the crate
+  soulRiseSec: 0.45,
+  soulFlySec: 1,
+  crateShake: 0.09, // meters, with the crate full
+  crateGlow: 1,
   crateInteractRadius: 5,
   // The crate on the road: the first gun, right on the way. It does not count towards waking the Obelisk
   roadCrateDist: 70, // meters along the road from the breach
@@ -401,6 +410,9 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['hostFrontGapDeg', 'Open side (degrees)', 0, 300, 5],
     ['hostFrontSec', 'Directions last (s)', 3, 180, 1],
     ['hostSpawnSeen', 'In sight, at least (m)', 20, 100, 1],
+    ['hostViewDeg', 'In view: to each side (degrees)', 5, 60, 1],
+    ['hostViewWait', 'In view: blocked for (s)', 0, 20, 0.5],
+    ['hostViewDepth', 'In view: depth (m)', 0, 30, 1],
     ['packSmallMin', 'Small pack, from', 1, 30, 1],
     ['packSmallMax', 'Small pack, to', 1, 30, 1],
     ['packMediumMin', 'Medium pack, from', 1, 30, 1],
@@ -426,7 +438,6 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['xpBase', 'XP for level 2', 1, 100, 1],
     ['xpStep', 'Extra XP / level', 0, 30, 0.5],
     ['levelUpHeal', 'Level-up heal', 0, 100, 1],
-    ['draftGapSec', 'Between card stops (s)', 0, 180, 5],
     ['killHeal', 'HP per kill', 0, 5, 0.05],
   ]),
   ...folder('XP Shards', [
@@ -573,6 +584,10 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['poiWaveMin', 'Wave, start', 0, 60, 1],
     ['poiWaveMax', 'Wave, late', 0, 60, 1],
     ['poiHeal', 'Heal', 0, 100, 1],
+    ['soulRiseSec', 'Soul rises (s)', 0.05, 2, 0.05],
+    ['soulFlySec', 'Soul flies (s)', 0.2, 4, 0.1],
+    ['crateShake', 'Crate shake', 0, 0.4, 0.01],
+    ['crateGlow', 'Crate glow', 0, 2, 0.05],
     ['crateInteractRadius', '[E] radius', 2.5, 12, 0.25],
     ['roadCrateDist', 'Road crate: distance', 30, 200, 5],
     ['roadCrateKills', 'Road crate: kills', 1, 100, 1],

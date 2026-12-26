@@ -27,6 +27,7 @@ const HEAVY_SEEDS = 5; // the bot and the horde are slow, so they only get this 
 const BOT_RUNS = 40;
 const BOT_SEC = 8;
 const HORDE_SPOTS = 3;
+const HORDE_SIZE = 60;
 const HORDE_SEC = 45;
 const LIMITS = { launchesPerMin: 2, slowedPct: 5, hordePct: 85, looksShort: 12, deadEndPct: 3, rejectedPct: 25 };
 
@@ -124,10 +125,17 @@ function horde(sampler: WorldSampler, params: WorldParams, collisions: Collision
     } while (sampler.sample(x, z, params).wallDistance < 12);
     const hosts = new HostSystem(new THREE.Scene(), cfg as typeof DEFAULT_GAMEPLAY_CONFIG);
     const player = new THREE.Vector3(x, sampler.groundHeight(x, z, params) + 2.15, z);
-    hosts.spawnWave(60, [player], sampler, params);
+    const look = x + z; // any direction. Not `rand`, or every other check would run on other spots
+    hosts.facings.push({ x: Math.cos(look), z: Math.sin(look) });
+    hosts.spawnWave(HORDE_SIZE, [player], sampler, params);
     const list = (hosts as unknown as { hosts: Array<{ x: number; z: number; near?: boolean }> }).hosts;
-    for (let i = 0; i < HORDE_SEC * 30; i++) hosts.update(1 / 30, [player], sampler, params, collisions);
-    if (list.length > 0) out.push(list.filter((h) => Math.hypot(h.x - x, h.z - z) < 14).length / list.length);
+    for (let i = 0; i < HORDE_SEC * 30; i++) {
+      hosts.stream(1 / 30, 0, 0, [player], sampler, params); // the rest of the wave, as room is found
+      hosts.update(1 / 30, [player], sampler, params, collisions);
+    }
+    // Those who never found a place to rise count as missing
+    const missing = (hosts as unknown as { owed: number }).owed;
+    if (list.length + missing > 0) out.push(list.filter((h) => Math.hypot(h.x - x, h.z - z) < 14).length / (list.length + missing));
   }
   return out;
 }

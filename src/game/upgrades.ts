@@ -9,22 +9,23 @@ export interface UpgradeDef {
   name: string;
   kind: 'offense' | 'survival';
   maxKey: NumericKey;
-  describe: (cfg: GameplayConfig) => string;
+  /** Short enough to read in the middle of a fight. */
+  headline: (cfg: GameplayConfig) => string;
 }
 
 const pct = (v: number): string => `${Math.round(v * 100)}%`;
 
 export const UPGRADES: readonly UpgradeDef[] = [
-  { id: 'damage', name: 'Higher Caliber', kind: 'offense', maxKey: 'upDamageMax', describe: (c) => `+${pct(c.upDamage)} damage. What a kill does not need carries on into the next enemy` },
-  { id: 'fireRate', name: 'Match Trigger', kind: 'offense', maxKey: 'upFireRateMax', describe: (c) => `+${pct(c.upFireRate)} fire rate` },
-  { id: 'reload', name: 'Reload Drills', kind: 'offense', maxKey: 'upReloadMax', describe: (c) => `+${pct(c.upReload)} reload speed` },
-  { id: 'magazine', name: 'Extendo-Mag', kind: 'offense', maxKey: 'upMagazineMax', describe: (c) => `+${pct(c.upMagazine)} magazine size` },
-  { id: 'maxHp', name: 'Beefcake', kind: 'survival', maxKey: 'upMaxHpMax', describe: (c) => `+${c.upMaxHp} max HP, healed at once` },
-  { id: 'armor', name: 'Thicker Skin', kind: 'survival', maxKey: 'upArmorMax', describe: (c) => `Take ${pct(c.upArmor)} less damage from enemies` },
-  { id: 'speed', name: 'Fitness Training', kind: 'survival', maxKey: 'upSpeedMax', describe: (c) => `+${pct(c.upSpeed)} move speed` },
-  { id: 'leech', name: 'Vampire Survivor', kind: 'survival', maxKey: 'upLeechMax', describe: (c) => `+${Number((c.upLeech * 5).toFixed(1))} HP healed every 5 kills` },
-  { id: 'dash', name: 'Extra Dash', kind: 'survival', maxKey: 'upDashMax', describe: () => '+1 dash charge' },
-  { id: 'pickup', name: 'Chick Magnet', kind: 'survival', maxKey: 'upPickupMax', describe: (c) => `+${pct(c.upPickup)} shard pickup range` },
+  { id: 'damage', name: 'Higher Caliber', kind: 'offense', maxKey: 'upDamageMax', headline: (c) => `+${pct(c.upDamage)} damage` },
+  { id: 'fireRate', name: 'Match Trigger', kind: 'offense', maxKey: 'upFireRateMax', headline: (c) => `+${pct(c.upFireRate)} fire rate` },
+  { id: 'reload', name: 'Reload Drills', kind: 'offense', maxKey: 'upReloadMax', headline: (c) => `+${pct(c.upReload)} reload speed` },
+  { id: 'magazine', name: 'Extendo-Mag', kind: 'offense', maxKey: 'upMagazineMax', headline: (c) => `+${pct(c.upMagazine)} magazine` },
+  { id: 'maxHp', name: 'Beefcake', kind: 'survival', maxKey: 'upMaxHpMax', headline: (c) => `+${c.upMaxHp} max HP` },
+  { id: 'armor', name: 'Thicker Skin', kind: 'survival', maxKey: 'upArmorMax', headline: (c) => `${pct(c.upArmor)} less damage taken` },
+  { id: 'speed', name: 'Fitness Training', kind: 'survival', maxKey: 'upSpeedMax', headline: (c) => `+${pct(c.upSpeed)} move speed` },
+  { id: 'leech', name: 'Vampire Survivor', kind: 'survival', maxKey: 'upLeechMax', headline: (c) => `+${Number((c.upLeech * 5).toFixed(1))} HP every 5 kills` },
+  { id: 'dash', name: 'Extra Dash', kind: 'survival', maxKey: 'upDashMax', headline: () => '+1 dash' },
+  { id: 'pickup', name: 'Chick Magnet', kind: 'survival', maxKey: 'upPickupMax', headline: (c) => `+${pct(c.upPickup)} pickup range` },
 ];
 
 export type UpgradeStacks = Record<UpgradeId, number>;

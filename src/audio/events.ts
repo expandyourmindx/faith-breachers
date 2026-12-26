@@ -104,6 +104,10 @@ export interface AudioEventMap {
   /** Moments of a run. See runSounds.ts. */
   'portal:cross': object;
   'poi:captured': object;
+  /** Killed inside a crate's ring: the soul leaves the body. */
+  'soul:rise': { position: Vec3Like };
+  /** A soul goes into the crate. `pitch` rises as it fills. */
+  'soul:crate': { position: Vec3Like; pitch: number };
   /** The light of the first captured POI reaches the Obelisk. */
   'obelisk:awaken': object;
   'altar:start': object;
