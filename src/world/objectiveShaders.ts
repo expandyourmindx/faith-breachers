@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+/** Brightness of the Obelisk's beam and of its reflection: low while it sleeps, above 1 for a moment as it wakes. */
+export const BEAM_WAKE = { value: 1 };
+
 /** Shared unlit, additive objective effects (altar ring, breach ring, beacons, relic halo). */
 
 const RING_VERTEX = /* glsl */ `

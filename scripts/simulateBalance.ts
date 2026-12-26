@@ -111,6 +111,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
   let level10 = 0;
   let poi = 0;
   let captured = 0;
+  let roadLeft = 1; // the crate on the road, share of its kills still to make
   let holdoutWave = false;
   run.on('player:levelup', ({ level }) => {
     healed += cfg.levelUpHeal;
@@ -142,6 +143,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
   let t = 0;
   const charge = (kills: number): void => {
     if (holdout) holdoutLeft -= kills / cfg.captureKills;
+    else if (roadLeft > 0) roadLeft -= kills / cfg.roadCrateKills;
     else if (poiLeft > 0) poiLeft -= kills / scaleByTime(cfg, run.hordeSec, cfg.poiKillsMin, cfg.poiKillsMax);
   };
   for (; t < runEnd; t += DT) {
@@ -179,8 +181,11 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
       poiSec += DT;
       poiLeft -= DT / cfg.poiIdleSec;
     }
-    if (poi > captured && poiLeft <= 0) {
-      captured++;
+    const road = roadLeft <= 0 && roadLeft > -Infinity;
+    if (road || (poi > captured && poiLeft <= 0)) {
+      if (road) roadLeft = -Infinity;
+      else captured++;
+      run.crateOpened('', road, { x: 0, y: 0, z: 0 }, cfg);
       const drop = crate();
       if (drop) {
         healed += cfg.poiHeal;

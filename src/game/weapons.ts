@@ -132,11 +132,11 @@ function pickWeighted<T>(items: readonly T[], weight: (item: T) => number, rng: 
   return items[0];
 }
 
-/** Rarity first, so the rarity odds stay exact whatever the weapon pool looks like. `better` raises it that many steps. */
-export function rollWeapon(cfg: GameplayConfig, rng: () => number = Math.random, better = 0): WeaponDrop {
+/** Rarity first, so the rarity odds stay exact whatever the weapon pool looks like. `better` raises it that many steps, `never` is a gun to leave out. */
+export function rollWeapon(cfg: GameplayConfig, rng: () => number = Math.random, better = 0, never = ''): WeaponDrop {
   const rolled = RARITIES.indexOf(pickWeighted(RARITIES, (r) => cfg[r.weightKey], rng));
   const tier = Math.min(RARITIES.length - 1, rolled + better);
   const rarity = RARITIES[tier];
-  const pool = WEAPONS.filter((w) => RARITIES.findIndex((r) => r.id === w.minRarity) <= tier);
+  const pool = WEAPONS.filter((w) => w.id !== never && RARITIES.findIndex((r) => r.id === w.minRarity) <= tier);
   return { def: pickWeighted(pool, (w) => cfg[w.crateWeightKey], rng), rarity };
 }

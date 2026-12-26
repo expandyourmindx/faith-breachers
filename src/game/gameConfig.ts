@@ -54,6 +54,13 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
 
   // Obelisk altar & holdout
   altarInteractRadius: 5,
+  // It sleeps until this many POIs are captured, so the way to it leads past a better gun. 0: always awake.
+  // Never more than the map has
+  poisToWake: 1,
+  obeliskSleepGlow: 0.12, // brightness of its beam while it sleeps
+  wakeRaySec: 1.2, // light from the captured crate takes this long to reach it
+  wakeShake: 0.85, // camera shake when it wakes, fading over `wakeShakeSec`
+  wakeShakeSec: 3.5,
   // Kills made inside the ring fill the bar. The same at any time, so lighting it early is not cheaper. It never drains.
   captureKills: 150,
   // Lighting it wakes Heaven: the horde's clock jumps to this minute if it is not there yet, then runs faster until the
@@ -290,6 +297,11 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   poiWaveMax: 35,
   poiHeal: 25,
   crateInteractRadius: 5,
+  // The crate on the road: the first gun, right on the way. It does not count towards waking the Obelisk
+  roadCrateDist: 70, // meters along the road from the breach
+  roadCrateKills: 10,
+  roadCrateRing: 20,
+  roadCrateWave: 6,
   rarityWeightCommon: 60,
   rarityWeightRare: 30,
   rarityWeightRelic: 10,
@@ -542,6 +554,11 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['captureIdleSec', 'No kills (s)', 5, 600, 5],
     ['captureRing', 'Ring radius', 4, 50, 0.5],
     ['altarInteractRadius', 'Altar [E] radius', 2.5, 12, 0.25],
+    ['poisToWake', 'POIs to wake it', 0, 6, 1],
+    ['obeliskSleepGlow', 'Beam while asleep', 0, 1, 0.01],
+    ['wakeRaySec', 'Waking: light travels (s)', 0.1, 5, 0.1],
+    ['wakeShake', 'Waking: shake', 0, 2, 0.05],
+    ['wakeShakeSec', 'Waking: shake (s)', 0.1, 10, 0.1],
     ['altarClockMinute', 'Clock jumps to minute', 0, 15, 0.5],
     ['altarClockRate', 'Clock speed after ×', 1, 10, 0.25],
     ['altarWaveFill', 'Field filled when lit', 0, 1, 0.05],
@@ -557,6 +574,10 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['poiWaveMax', 'Wave, late', 0, 60, 1],
     ['poiHeal', 'Heal', 0, 100, 1],
     ['crateInteractRadius', '[E] radius', 2.5, 12, 0.25],
+    ['roadCrateDist', 'Road crate: distance', 30, 200, 5],
+    ['roadCrateKills', 'Road crate: kills', 1, 100, 1],
+    ['roadCrateRing', 'Road crate: ring', 4, 40, 0.5],
+    ['roadCrateWave', 'Road crate: wave', 0, 60, 1],
     ['rarityWeightCommon', 'Common weight', 0, 100, 1],
     ['rarityWeightRare', 'Rare weight', 0, 100, 1],
     ['rarityWeightRelic', 'Relic weight', 0, 100, 1],

@@ -122,7 +122,7 @@ any live phase -> dead -> menu        any live phase -> menu
 | `menu` | Page load, Return to Menu |
 | `reliquary` | Enter the Reliquary. Resets time, kills, level, XP and progress |
 | `explore` | Player crosses the breach. The run clock starts |
-| `holdout` | `[E]` at the altar. The horde's clock jumps and races from here on, and the field fills; spawning runs without breathers |
+| `holdout` | `[E]` at the altar, once the Obelisk is awake. The horde's clock jumps and races from here on, and the field fills; spawning runs without breathers |
 | `relic_dropped` | `captureProgress` reaches 1. Lightning strike |
 | `extract` | Relic picked up (walk-over or `[E]`). The field fills again, and a sealed exit breach appears with the gas closing on it. It opens after `exitOpenSec` |
 | `victory` | `extractProgress` reaches 1 |
@@ -138,7 +138,8 @@ Change phase only through `run.transition(to)`; invalid edges are ignored with a
 | `player:kill` | `{ kills }` |
 | `player:levelup` | `{ level }` |
 | `relic:fed` | `{ tier }`, the altar relic's new lowest rarity |
-| `poi:captured` | `{ name }` |
+| `poi:captured` | `{ name, road }`, any crate opening; `road` is the one on the road |
+| `obelisk:wake` | `{ x, y, z }` of the crate that woke it |
 | `breach:spawn` | `{ x, y, z }`, still sealed |
 | `breach:open` | `{ x, y, z }`, when it unseals |
 | `run:end` | `{ result, timeSec, kills, level }` |
@@ -195,6 +196,8 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **Damage carries over:** what a kill does not use hits the next enemy in line, so damage is never wasted on Hosts.
 - **Kills not made by a bullet** must go through `creditKills` in `main.ts`, with what made them, or they give no heal and do not count.
 - **The clock:** the run's time drives the horde, never the player's level. Each row of `timeline` sets the limits and shares at one minute. The order is Hosts, Quicks, the wheel, Toughs. It gets harder through numbers first; health only rises after 10 minutes. Goal: still holding at 10 minutes, overwhelming by 12.
+- **The Obelisk sleeps until `poisToWake` POIs are captured** (`run.obeliskAwake`): its beam is dim and the altar does nothing. Then light flies from the crate to the Obelisk (`ObjectiveSystem.sendRay`), the ground shakes, `obelisk:awaken` plays and the beam flares (`BEAM_WAKE`). Three runs by two new players ended without a POI, because the biggest signal in the game pointed at its hardest fight. Now the way to it leads past the things that make you stronger.
+- **The crate on the road** (`placeRoadCrate`) stands `roadCrateDist` from the breach on every map: few kills, and never the starting gun. It does **not** count towards waking the Obelisk, or nobody would have to leave the road, and it cannot evolve a power. While the Obelisk sleeps, the objective points to the nearest closed crate.
 - **Lighting the altar wakes Heaven** (`RunState.lightAltar`, `heavenAwake`): the horde's clock jumps to `altarClockMinute` (never back) and runs `altarClockRate` times as fast until the run ends. The field fills to `altarWaveFill` of that minute's limit at once, and to `relicWaveFill` when the relic is taken. It starts at the altar, not at the relic, because the player outruns every walker in the open: with the ramp only on the escape, the user rushed out in 2:48. In the ring they have to stay and kill, and a weak gun makes the holdout longer, which costs three times over on the clock.
 - **The sim's death rates are for comparing settings only.** `-- relic` shows them by when the altar is lit; they should fall until about minute 8 and rise again at 10. It assumes walkers reach the player after `KITE_SEC`, so it overrates how deadly an escape is.
 - **Two clocks:** `run.hordeSec` drives everything that gets harder with time and is what the HUD shows; `run.timeSec` is real time, for the end screen and rates. New difficulty code reads `hordeSec`.
@@ -211,7 +214,7 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **Pushes** alternate with the timeline's breathers, except in the holdout and inside a POI ring.
 - **Rams:** a wheel winds up (`windupTime`), locks its aim for the last `ramLock` seconds with a white flash, lunges in a straight line, then sits stunned. Only `ramSlots` may ram at once; the others circle at `standoff`. It aims along the player's path, curves included, so changing course after the flash is the only dodge. Those values are in the F1 enemy panel (`savedEnemy.json`).
 - **Captures:** at a POI, enemies that die inside the ring fill the bar. At the Obelisk, kills made while the player stands in the ring do. Time adds a trickle, and it never drains. No objective should make the player stand still.
-- **Crates:** every POI except the Mega Statues. Rarity is rolled first, then a weapon allowed at that rarity.
+- **Crates:** every POI except the Mega Statues, and one on the road. Rarity is rolled first, then a weapon allowed at that rarity.
 - **Gas:** closes on the altar once it is lit, then on the exit. `gasMainRun` also closes it slowly from the start; it is off. It ignores armor and blocks on-kill healing. Enemies ignore it.
 
 The sim does not model powers or evolutions. `npm run sim` compares builds: random picks should mostly keep up ("time swarmed" under about 10%), and no upgrades should be overrun. Its DPS column says little about Hosts, which die in one hit. "Overrun at" is when a build stops keeping up if it never lights the altar: aim for 10 minutes without upgrades and 11-13 with them.
@@ -414,6 +417,7 @@ To add one: an id and a row in `HINTS`, when it helps in `helps()`, and how it c
 - `place`, `seed` and `mood` say which map it was and how it looked.
 - Leave out runs with anything in `dev`: dev tools were used. `tuning` lists values that differ from the code's defaults, `build` is the git commit.
 - `hint` and `learned` events say which key hint appeared, and when the player first made a move. Moves first made in the HQ, or known from earlier runs, are in `movesKnown`; hints shown in the HQ are not recorded.
+- `road_crate`: the crate on the road was opened. `poi` is only for real POIs. `obelisk_awake`: the light reached the Obelisk.
 - `cards_asked`: the player opened waiting cards with `Tab`.
 - Files from the same browser overlap. Tell runs apart by `id`.
 - A new power, relic or damage source must pass its id to `creditKills` or `damagePlayer`. A new dev tool must call `runLog.devUsed`; callbacks of the dev panel do so by themselves.
@@ -443,6 +447,9 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `altarInteractRadius` | 5 | `[E]` range at the altar |
+| `poisToWake`, `obeliskSleepGlow` | 1, 0.12 | POIs that wake the Obelisk (0: always awake), brightness of its beam until then |
+| `wakeRaySec`, `wakeShake`, `wakeShakeSec` | 1.2, 0.85, 3.5 | Waking: how long the light flies, how hard and how long the ground shakes |
+| `roadCrateDist`, `roadCrateKills`, `roadCrateRing`, `roadCrateWave` | 70, 10, 20, 6 | The crate on the road |
 | `host*`, `tough*`, `quick*` | | Health, speed (m/s) and damage per type; spawn ring, spacing |
 | `pack*` | | Host pack sizes, the share of medium ones, and when big ones come |
 | `contact*` | | Contact damage: gap between hits, crowd bonus and limit |

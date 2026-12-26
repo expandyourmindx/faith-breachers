@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AtmosphereConfig } from './atmosphereConfig';
+import { BEAM_WAKE } from './objectiveShaders';
 import { SHARED_FOG_GLSL, SHARED_FOG_UNIFORMS } from './sharedFog';
 
 const SKY_VERTEX = /* glsl */ `
@@ -133,6 +134,7 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform vec3 uFogColor;
   uniform float uFogDensity;
   uniform float uBeamReflStrength;
+  uniform float uBeamWake;
   uniform float uMirror;
   uniform float uRoofed;
   uniform vec3 uObelisk;
@@ -186,7 +188,7 @@ const WATER_FRAGMENT = /* glsl */ `
       stoneCol += uBeaconColor * (1.0 - smoothstep(0.6, 1.8 + soft, o.x)) * step(0.16, h) * step(h, 0.66) * 1.2;
       col = mix(col, stoneCol, stone * 0.94);
       float beam = 1.0 - smoothstep(1.2, 5.5 + soft, o.x);
-      col += mix(uBeaconColor, vec3(1.0, 0.85, 0.65), 0.35) * beam * smoothstep(0.96, 1.05, h) * uBeamReflStrength;
+      col += mix(uBeaconColor, vec3(1.0, 0.85, 0.65), 0.35) * beam * smoothstep(0.96, 1.05, h) * uBeamReflStrength * uBeamWake;
     }
 
     for (int i = 0; i < ${MIRRORED_PYLONS}; i++) {
@@ -244,7 +246,7 @@ const WATER_FRAGMENT = /* glsl */ `
     vec2 beacXZ = normalize(vec2(beaconD.x, beaconD.z) + vec2(1e-5));
     float beacAlign = max(dot(reflXZ, beacXZ), 0.0);
     float beamCol = pow(beacAlign, 85.0) * 2.4 + pow(beacAlign, 14.0) * 0.48;
-    float beaconSpec = beamCol * smoothstep(-0.08, 0.28, reflDir.y) * uBeamReflStrength;
+    float beaconSpec = beamCol * smoothstep(-0.08, 0.28, reflDir.y) * uBeamReflStrength * uBeamWake;
 
     if (uMirror > 0.0) {
       // Still water shows the sky as it is, its glow over the Obelisk included
@@ -543,6 +545,7 @@ export class AtmosphereSystem {
         uFogColor: { value: preset.fogColor.clone() },
         uFogDensity: { value: cfg.fogDensity },
         uBeamReflStrength: { value: 1.0 },
+        uBeamWake: BEAM_WAKE,
         uMirror: { value: 0 },
         uRoofed: { value: 0 },
         uObelisk: { value: new THREE.Vector3() },

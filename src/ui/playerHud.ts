@@ -32,6 +32,8 @@ export interface PlayerHudFrame {
   poiName: string | null;
   poiProgress: number;
   poiInRing: boolean;
+  /** While the Obelisk sleeps: what to do about it, instead of the usual objective. */
+  crateGoal: 'first' | 'another' | null;
   prompt: string | null;
   /** Shown in place of the clock inside the Reliquary. */
   hqLine: string;
@@ -40,6 +42,8 @@ export interface PlayerHudFrame {
   targetDir: number;
   inZone: boolean;
 }
+
+const CRATE_GOAL_TEXT = { first: 'Open a weapon crate', another: 'Open another crate to wake the Obelisk' };
 
 /** From straight ahead, clockwise in eighths. */
 const COMPASS_ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
@@ -189,7 +193,7 @@ export class PlayerHud {
     const opensIn = run.phase === 'extract' ? Math.ceil(run.exitOpensIn) : 0;
     const opensChanged = this.changed('opensIn', opensIn);
     const daring = f.feeding && f.xpToNext > 0;
-    if (this.changed('objective', holdout && !f.inZone ? 'Return to the ring' : daring ? 'Leave, or stay and feed the relic' : OBJECTIVE_TEXT[run.phase]) || opensChanged) {
+    if (this.changed('objective', holdout && !f.inZone ? 'Return to the ring' : daring ? 'Leave, or stay and feed the relic' : f.crateGoal ? (f.poiInRing ? 'Kill inside the ring' : CRATE_GOAL_TEXT[f.crateGoal]) : OBJECTIVE_TEXT[run.phase]) || opensChanged) {
       e.objective.textContent = opensIn > 0
         ? `Survive. Exit opens in ${Math.floor(opensIn / 60)}:${String(opensIn % 60).padStart(2, '0')}`
         : String(this.last.get('objective'));

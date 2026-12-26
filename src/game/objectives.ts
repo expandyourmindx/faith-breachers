@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { WorldSampler } from '../world/biomes';
 import { CollisionWorld } from '../world/collision';
 import { ExitBreach, findExitBreachSpot } from '../world/exitBreach';
+import { BEAM_WAKE, createColumnMaterial } from '../world/objectiveShaders';
 import { ObeliskAltar } from '../world/obeliskAltar';
 import { SharedPropAssets } from '../world/props';
 import { WorldParams } from '../world/types';
@@ -11,9 +12,18 @@ import { RunState } from './runState';
 const RELIC_LIGHT = new THREE.Color('#ffb15c');
 const FLASH_LIGHT = new THREE.Color('#dfeaff');
 const BREACH_LIGHT = new THREE.Color('#57d6ff');
+/** The light that wakes the Obelisk: where it hits above the ground (lower under a roof), its width, its fade (s). */
+const RAY_TOP = 195;
+const RAY_TOP_ROOFED = 60;
+const RAY_RADIUS = 0.9;
+const RAY_FADE = 2.5;
+const RAY_OPACITY = 0.7;
+/** The beam flares to this as it wakes, then settles at 1. */
+const WAKE_FLARE = 1.8;
+const UP = new THREE.Vector3(0, 1, 0);
 
 /**
- * Objective loop: altar -> holdout -> lightning -> relic -> random exit breach, sealed at first -> extraction.
+ * Objective loop: a captured POI wakes the Obelisk -> altar -> holdout -> lightning -> relic -> random exit breach, sealed at first -> extraction.
  * Owns capture/extract progress and drives RunState; visuals live in ObeliskAltar / ExitBreach.
  */
 export class ObjectiveSystem {
@@ -26,6 +36,8 @@ export class ObjectiveSystem {
   /** True while the player stands in the zone that is charging. */
   public inZone = false;
   public onLightning?: () => void;
+  /** The light from the captured POI has reached the Obelisk. */
+  public onWake?: () => void;
 
   private readonly run: RunState;
   private readonly cfg: GameplayConfig;
@@ -36,19 +48,35 @@ export class ObjectiveSystem {
   private collisions!: CollisionWorld;
   private relicTimer = 0;
   private exitOpen = false;
+  /** Flies from the captured crate to the Obelisk. */
+  private readonly ray = new THREE.Mesh(
+    new THREE.CylinderGeometry(1, 1, 1, 12, 1, true).translate(0, 0.5, 0),
+    createColumnMaterial('#ffd9a0', 0, { bottomFade: 0, topFade: 0, edgePow: 1.4 })
+  );
+  private rayLength = 0;
+  /** Seconds since the light set out, or -1. */
+  private rayAge = -1;
+  private readonly rayDir = new THREE.Vector3();
 
   constructor(scene: THREE.Scene, assets: SharedPropAssets, run: RunState, cfg: GameplayConfig) {
     this.run = run;
     this.cfg = cfg;
     this.altar = new ObeliskAltar(assets);
-    scene.add(this.altar.group, this.breach.group, this.light);
+    this.ray.frustumCulled = false;
+    this.ray.renderOrder = 21;
+    this.ray.visible = false;
+    scene.add(this.altar.group, this.breach.group, this.light, this.ray);
+    run.on('obelisk:wake', (from) => this.sendRay(from));
     run.on('phase:change', ({ to }) => {
       this.prompt = null;
       this.inZone = false;
       if (to === 'menu' || to === 'reliquary') {
         this.altar.clearEffects();
         this.breach.group.visible = false;
+        this.rayAge = -1;
+        this.ray.visible = false;
       }
+      if (to === 'reliquary') BEAM_WAKE.value = run.obeliskAwake(cfg) ? 1 : cfg.obeliskSleepGlow;
     });
   }
 
@@ -68,6 +96,40 @@ export class ObjectiveSystem {
     const p = this.altar.position;
     collisions.addCircle(p.x, p.z, ObeliskAltar.COLLIDER_RADIUS, p.y + ObeliskAltar.COLLIDER_HEIGHT);
     if (this.run.phase === 'extract') this.spawnBreach();
+  }
+
+  private sendRay(from: { x: number; y: number; z: number }): void {
+    const ob = this.sampler.layout?.obeliskPos;
+    if (!ob) return;
+    const top = this.sampler.land?.roof ? RAY_TOP_ROOFED : RAY_TOP;
+    this.ray.position.set(from.x, from.y + 1, from.z);
+    this.rayDir.set(ob.x, this.groundY(ob.x, ob.z) + top, ob.z).sub(this.ray.position);
+    this.rayLength = this.rayDir.length();
+    this.ray.quaternion.setFromUnitVectors(UP, this.rayDir.normalize());
+    this.rayAge = 0;
+  }
+
+  private updateWake(dt: number, elapsed: number): void {
+    const { run, cfg, ray } = this;
+    if (run.isLive) {
+      const coming = this.rayAge >= 0 && this.rayAge < cfg.wakeRaySec;
+      const glow = run.obeliskAwake(cfg) && !coming ? 1 : cfg.obeliskSleepGlow;
+      BEAM_WAKE.value += (glow - BEAM_WAKE.value) * Math.min(1, dt * 1.5);
+    }
+    if (this.rayAge < 0) return;
+    const before = this.rayAge;
+    this.rayAge += dt;
+    if (before < cfg.wakeRaySec && this.rayAge >= cfg.wakeRaySec) {
+      BEAM_WAKE.value = WAKE_FLARE;
+      this.onWake?.();
+    }
+    const fade = Math.max(0, this.rayAge - cfg.wakeRaySec) / RAY_FADE;
+    ray.visible = fade < 1;
+    if (!ray.visible) this.rayAge = -1;
+    ray.scale.set(RAY_RADIUS, this.rayLength * Math.min(1, Math.max(0.01, this.rayAge / cfg.wakeRaySec)), RAY_RADIUS);
+    const u = (ray.material as THREE.ShaderMaterial).uniforms;
+    u.uTime.value = elapsed;
+    u.uOpacity.value = RAY_OPACITY * Math.max(0, 1 - fade);
   }
 
   /** A kill while standing in the ring charges the capture. */
@@ -122,7 +184,7 @@ export class ObjectiveSystem {
     switch (run.phase) {
       case 'explore':
         this.targetDistance = altarDist;
-        if (altarDist <= cfg.altarInteractRadius) this.prompt = 'Activate Obelisk';
+        if (altarDist <= cfg.altarInteractRadius && run.obeliskAwake(cfg)) this.prompt = 'Activate Obelisk';
         break;
       case 'holdout': {
         this.targetDistance = altarDist;
@@ -165,7 +227,9 @@ export class ObjectiveSystem {
 
     const holdout = run.phase === 'holdout';
     const spent = run.phase === 'extract' || run.phase === 'victory';
-    altar.update(dt, elapsed, cfg.captureRing, run.captureProgress, spent ? 0.15 : holdout ? 1.25 : 0.8, holdout);
+    const asleep = run.phase === 'explore' && !run.obeliskAwake(cfg);
+    altar.update(dt, elapsed, cfg.captureRing, run.captureProgress, spent || asleep ? 0.15 : holdout ? 1.25 : 0.8, holdout);
+    this.updateWake(dt, elapsed);
     this.breach.update(elapsed, cfg.exitBreachRadius, run.extractProgress, this.exitOpen);
     this.updateLight(elapsed);
   }

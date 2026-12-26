@@ -14,6 +14,7 @@ import { AirshipSystem } from './world/airships';
 import { AtmosphereSystem } from './world/atmosphere';
 import { WorldSampler } from './world/biomes';
 import { checkMap } from './world/mapCheck';
+import { BEAM_WAKE } from './world/objectiveShaders';
 import { SKY_FLARE_MATERIAL, type ObeliskPathLayout } from './world/obeliskPath';
 import { type PoiId, rollPlace, rollSeed } from './world/places';
 import { ChunkManager } from './world/chunkManager';
@@ -620,6 +621,7 @@ function startRun(): void {
   hints.reset();
   pendingSpawnAction = null;
   pendingSpawnTimer = 0;
+  wakeShakeLeft = 0;
   hud.setCountdown(null);
   throneAngels.clear();
   hosts.clear();
@@ -799,6 +801,9 @@ function applyLook(room: number): void {
   film.uChroma.value = look.chroma;
 }
 
+/** The mood's glow in the clouds over the Obelisk, before `BEAM_WAKE`. */
+let skyFlare = 0;
+
 function applyAtmosphereConfig(cfg: AtmosphereConfig, immediateBake = false): void {
   applyPlaceFog(cfg);
   roomLook.set(atmosphereStudio.getConfig(ROOM_MOOD));
@@ -808,7 +813,7 @@ function applyAtmosphereConfig(cfg: AtmosphereConfig, immediateBake = false): vo
   outdoorLook.hemiIntensity *= fill;
   viewmodel.applyAtmosphereConfig(cfg);
   OBELISK_SCATTER_MULT.value = cfg.obeliskHaze;
-  SKY_FLARE_MATERIAL.opacity = cfg.skyFlare;
+  skyFlare = cfg.skyFlare;
   valleyMist.setConfig(cfg.fogColor, cfg.beaconColor, cfg.mistOpacity, cfg.mistScatter, {
     enabled: cfg.mistEnabled && settings.values.postFx,
     quality: cfg.mistQuality,
@@ -1151,6 +1156,15 @@ objectives.onLightning = () => {
   hud.triggerPortalFlash(0.85);
 };
 
+/** Seconds of shaking left from the Obelisk waking up. */
+let wakeShakeLeft = 0;
+objectives.onWake = () => {
+  runLog.event('obelisk_awake');
+  audioBus.emit('obelisk:awaken', {});
+  controls.triggerFovKick(4);
+  wakeShakeLeft = gameplay.wakeShakeSec;
+};
+
 function sendWave(count: number): void {
   hosts.spawnWave(count, players, sampler, params);
 }
@@ -1255,7 +1269,7 @@ shards.onCollect = (_player, value, streak) => {
 };
 bindRunSounds(run);
 poiCaptures.onWave = sendWave;
-run.on('poi:captured', ({ name }) => runLog.event('poi', { name }));
+run.on('poi:captured', ({ name, road }) => runLog.event(road ? 'road_crate' : 'poi', { name }));
 poiCaptures.onCaptured = (drop) => {
   runLog.event('crate', { gun: drop.def.id, rarity: drop.rarity.id });
   healPlayer(gameplay.poiHeal);
@@ -1642,6 +1656,7 @@ function devSkipToHoldout(): void {
   camera.position.set(position.x + outward.x * 5, position.y + controls.stats.eyeHeight, position.z + outward.y * 5);
   controls.lookAt(position.x, position.y + 3, position.z);
   shadowDirty = true;
+  run.poisTaken = Math.max(run.poisTaken, gameplay.poisToWake);
   run.lightAltar(gameplay);
 }
 
@@ -2103,6 +2118,7 @@ const playerHudFrame: PlayerHudFrame = {
   poiName: null,
   poiProgress: 0,
   poiInRing: false,
+  crateGoal: null,
   prompt: null,
   hqLine: '',
   targetDistance: 0,
@@ -2183,6 +2199,11 @@ function animate(now: number): void {
   reliquary.update(dt, elapsed, camera.position);
   run.tick(dt, gameplay);
   objectives.update(dt, elapsed, camera.position);
+  SKY_FLARE_MATERIAL.opacity = skyFlare * BEAM_WAKE.value;
+  if (wakeShakeLeft > 0) {
+    controls.addShake((gameplay.wakeShake * wakeShakeLeft) / gameplay.wakeShakeSec);
+    wakeShakeLeft -= dt;
+  }
   poiCaptures.update(dt, elapsed, camera.position);
   updateWeapon(dt);
   // The start power waits until the crossing's flash is over
@@ -2419,8 +2440,11 @@ function animate(now: number): void {
   playerHudFrame.poiProgress = poiCaptures.activeSite?.progress ?? 0;
   playerHudFrame.poiInRing = poiCaptures.inRing;
   playerHudFrame.targetDistance = objectives.targetDistance;
+  const goal = run.phase === 'explore' && !run.obeliskAwake(gameplay) ? poiCaptures.nearestClosed(camera.position)?.crate.position ?? null : null;
+  playerHudFrame.crateGoal = goal ? (poiCaptures.anyOpened ? 'another' : 'first') : null;
+  if (goal) playerHudFrame.targetDistance = poiCaptures.inRing ? 0 : Math.hypot(goal.x - camera.position.x, goal.z - camera.position.z);
   // Where rock hides the exit's light, an arrow has to do
-  playerHudFrame.targetDir = sampler.routes && run.phase === 'extract' ? eighthTo(objectives.breach.position) : -1;
+  playerHudFrame.targetDir = goal ? eighthTo(goal) : sampler.routes && run.phase === 'extract' ? eighthTo(objectives.breach.position) : -1;
   playerHudFrame.inZone = objectives.inZone;
   playerHud.update(run, playerHudFrame);
   hints.enabled = settings.values.tutorials;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CollisionWorld } from './collision';
 import { hashSeed, smoothstep } from './noise';
+import { BEAM_WAKE } from './objectiveShaders';
 import { SharedPropAssets } from './props';
 import { GAS_START_RADIUS, WorldParams } from './types';
 
@@ -547,6 +548,7 @@ export class ObeliskPathLayout {
     const beamFrag = /* glsl */ `
       uniform vec3 uColor;
       uniform float uOpacity;
+      uniform float uWake;
       varying vec2 vUv;
       varying vec3 vNormalView;
       varying vec3 vViewDir;
@@ -555,7 +557,7 @@ export class ObeliskPathLayout {
         float botFade = smoothstep(0.0, 0.08, vUv.y);
         float topFade = 1.0 - smoothstep(0.85, 1.0, vUv.y);
         float edge = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 1.6);
-        float alpha = botFade * topFade * edge * uOpacity;
+        float alpha = botFade * topFade * edge * uOpacity * uWake;
         gl_FragColor = vec4(uColor, alpha);
       }
     `;
@@ -570,6 +572,7 @@ export class ObeliskPathLayout {
       uniforms: {
         uColor: { value: new THREE.Color('#fff2cc') },
         uOpacity: { value: 0.95 },
+        uWake: BEAM_WAKE,
       },
     });
     const beamCore = new THREE.Mesh(
@@ -589,6 +592,7 @@ export class ObeliskPathLayout {
       uniforms: {
         uColor: { value: new THREE.Color('#ff5e2b') },
         uOpacity: { value: 0.42 },
+        uWake: BEAM_WAKE,
       },
     });
     const beamHalo = new THREE.Mesh(

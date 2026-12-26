@@ -104,6 +104,8 @@ export interface AudioEventMap {
   /** Moments of a run. See runSounds.ts. */
   'portal:cross': object;
   'poi:captured': object;
+  /** The light of the first captured POI reaches the Obelisk. */
+  'obelisk:awaken': object;
   'altar:start': object;
   'altar:lightning': object;
   'relic:pickup': object;

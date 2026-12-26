@@ -33,8 +33,10 @@ export interface RunEventMap {
   'player:levelup': { level: number };
   /** Fired when XP past the max level raises the lowest rarity of the altar's relic. `tier` indexes `RELIC_RARITIES`. */
   'relic:fed': { tier: number };
-  /** Fired when a POI is captured and its crate opens. */
-  'poi:captured': { name: string };
+  /** Fired when a crate opens. `road`: the one on the road, which is no POI. */
+  'poi:captured': { name: string; road: boolean };
+  /** Fired when enough POIs are captured to wake the Obelisk. The position is the last one's crate. */
+  'obelisk:wake': { x: number; y: number; z: number };
   /** Fired once the exit breach has a location. It is still sealed then. */
   'breach:spawn': { x: number; y: number; z: number };
   /** Fired when the exit breach unseals. */
@@ -70,6 +72,9 @@ export class RunState {
   public relicTier = 0;
   /** Layers of Heaven already broken (`Ascension`). Set before the run starts. */
   public depth = 0;
+  /** POIs captured in this run, and how many this map has. */
+  public poisTaken = 0;
+  public poisOnMap = Infinity;
   /** 0..1, owned by ObjectiveSystem. */
   public captureProgress = 0;
   public extractProgress = 0;
@@ -109,6 +114,7 @@ export class RunState {
       this.level = 1;
       this.xp = 0;
       this.relicTier = 0;
+      this.poisTaken = 0;
       this.captureProgress = 0;
       this.extractProgress = 0;
       this.exitOpensIn = 0;
@@ -163,8 +169,22 @@ export class RunState {
     return this.phase === 'holdout' || this.phase === 'relic_dropped' || this.phase === 'extract';
   }
 
+  /** The Obelisk can be lit. It sleeps until enough POIs are captured. */
+  public obeliskAwake(cfg: GameplayConfig): boolean {
+    return this.poisTaken >= Math.min(cfg.poisToWake, this.poisOnMap);
+  }
+
+  /** A crate opened at `at`. Every one but the road's counts towards waking the Obelisk. */
+  public crateOpened(name: string, road: boolean, at: { x: number; y: number; z: number }, cfg: GameplayConfig): void {
+    const slept = !this.obeliskAwake(cfg);
+    if (!road) this.poisTaken++;
+    this.emit('poi:captured', { name, road });
+    if (slept && this.obeliskAwake(cfg)) this.emit('obelisk:wake', { x: at.x, y: at.y, z: at.z });
+  }
+
   /** Lighting the altar wakes Heaven: the horde's clock jumps ahead, and races from here on. */
   public lightAltar(cfg: GameplayConfig): boolean {
+    if (!this.obeliskAwake(cfg)) return false;
     if (this.phase === 'explore') this.hordeSec = Math.max(this.hordeSec, cfg.altarClockMinute * 60);
     return this.transition('holdout');
   }

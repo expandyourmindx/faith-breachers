@@ -8,7 +8,11 @@ import { GameplayConfig, scaleByTime } from './gameConfig';
 import { RunState } from './runState';
 import { rollWeapon, WEAPONS, WeaponDrop } from './weapons';
 
-const MAX_SITES = 6;
+/** Six POIs, and the crate on the road. */
+const MAX_SITES = 7;
+/** The crate on the road: how far from its spot it may end up, and how far from rock it stays. Meters. */
+const ROAD_SEARCH = 30;
+const ROAD_WALL_ROOM = 5;
 /** How much of the crate's surroundings must be clear, best first. */
 const CLEARANCE_PASSES = [6, 4.5, 3, 2.2];
 /** Meters the ground may rise or fall across the crate. */
@@ -24,6 +28,8 @@ const DISPLAY_RANGE = 90;
 interface Site {
   crate: PoiCrate;
   name: string;
+  /** On the road: a gun early on. No POI, and too close by to evolve a power at. */
+  road: boolean;
   active: boolean;
   progress: number;
   waveSent: boolean;
@@ -57,7 +63,7 @@ export class PoiCaptureSystem {
     for (let i = 0; i < MAX_SITES; i++) {
       const crate = new PoiCrate();
       scene.add(crate.group);
-      this.sites.push({ crate, name: '', active: false, progress: 0, waveSent: false, done: false, drop: null, prize: null });
+      this.sites.push({ crate, name: '', road: false, active: false, progress: 0, waveSent: false, done: false, drop: null, prize: null });
     }
     run.on('phase:change', ({ to }) => {
       if (to === 'reliquary') this.reset();
@@ -132,6 +138,7 @@ export class PoiCaptureSystem {
       { name: 'Hanging Tree', poi: sampler.hangingTree, search: 36 },
       { name: 'Train Depot', poi: sampler.trainDepot, search: 42 },
     ];
+    this.run.poisOnMap = pois.filter((p) => p.poi).length;
     this.sites.forEach((site, i) => {
       const entry = pois[i];
       site.active = Boolean(entry?.poi);
@@ -139,19 +146,56 @@ export class PoiCaptureSystem {
       if (!entry?.poi) return;
       site.name = entry.name;
       const c = entry.poi.center;
-      const spot = this.findSpot(c.x, c.z, entry.search, sampler, params, collisions, poiGroups);
+      const spot = this.findSpot(c.x, c.z, entry.search, sampler, params, collisions, poiGroups)
+        ?? { x: c.x, y: Math.max(sampler.groundHeight(c.x, c.z, params), params.waterLevel), z: c.z };
       site.crate.place(spot.x, spot.y, spot.z, Math.atan2(c.x - spot.x, c.z - spot.z) + Math.PI, this.cfg.poiRing, (x, z) =>
         Math.max(sampler.groundHeight(x, z, params), params.waterLevel)
       );
       collisions.addCircle(spot.x, spot.z, PoiCrate.COLLIDER_RADIUS, spot.y + PoiCrate.COLLIDER_HEIGHT);
     });
+    this.placeRoadCrate(this.sites[pois.length], sampler, params, collisions, poiGroups);
   }
 
-  /** Spirals out from the POI center to the first open, level, dry spot with clear sky above it. */
+  /** After the others: its ring must not touch theirs. */
+  private placeRoadCrate(
+    site: Site, sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld, poiGroups: THREE.Object3D[]
+  ): void {
+    const { cfg } = this;
+    site.name = 'Supply Crate';
+    site.road = true;
+    site.active = false;
+    site.crate.group.visible = false;
+    if (!sampler.layout) return;
+    const rings = cfg.poiRing + cfg.roadCrateRing;
+    const fits = (x: number, z: number): boolean =>
+      (sampler.walls?.distance(x, z) ?? Infinity) > ROAD_WALL_ROOM &&
+      !((sampler.land?.trench?.(x, z) ?? 0) > 0) &&
+      !this.sites.some((s) => s.active && Math.hypot(s.crate.position.x - x, s.crate.position.z - z) < rings);
+    // Where the road offers nothing, a little further along it
+    for (let d = cfg.roadCrateDist; d < cfg.roadCrateDist + 80; d += 20) {
+      const at = sampler.layout.samplePathAtDist(d);
+      const spot = this.findSpot(at.x, at.z, ROAD_SEARCH, sampler, params, collisions, poiGroups, fits);
+      if (!spot) continue;
+      site.active = true;
+      site.crate.group.visible = true;
+      site.crate.place(spot.x, spot.y, spot.z, Math.atan2(-at.dirX, -at.dirZ), cfg.roadCrateRing, (x, z) =>
+        Math.max(sampler.groundHeight(x, z, params), params.waterLevel)
+      );
+      collisions.addCircle(spot.x, spot.z, PoiCrate.COLLIDER_RADIUS, spot.y + PoiCrate.COLLIDER_HEIGHT);
+      return;
+    }
+    console.warn('[World] No room for the crate on the road');
+  }
+
+  private ringOf(s: Site): number {
+    return s.road ? this.cfg.roadCrateRing : this.cfg.poiRing;
+  }
+
+  /** Spirals out from the center to the first open, level, dry spot with clear sky above it, or null. */
   private findSpot(
     cx: number, cz: number, maxR: number, sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld,
-    poiGroups: THREE.Object3D[]
-  ): { x: number; y: number; z: number } {
+    poiGroups: THREE.Object3D[], fits?: (x: number, z: number) => boolean
+  ): { x: number; y: number; z: number } | null {
     const heightAt = (x: number, z: number): number => sampler.groundHeight(x, z, params);
     // Not everything solid has a collider (the airship's hull, for one), so look down through the real meshes too
     const ray = new THREE.Raycaster();
@@ -173,7 +217,7 @@ export class PoiCaptureSystem {
           const a = facing + (k / n) * Math.PI * 2;
           const x = cx + Math.cos(a) * r;
           const z = cz + Math.sin(a) * r;
-          if (!collisions.isAreaClear(x, z, clear)) continue;
+          if (!collisions.isAreaClear(x, z, clear) || (fits && !fits(x, z))) continue;
           const y = heightAt(x, z);
           if (y < params.waterLevel + 0.4) continue;
           let lo = y;
@@ -187,7 +231,7 @@ export class PoiCaptureSystem {
         }
       }
     }
-    return { x: cx, y: Math.max(heightAt(cx, cz), params.waterLevel), z: cz };
+    return null;
   }
 
   /** Swaps the gun in the crate for the one passed in. Returns the new gun, or null if none is in reach. */
@@ -203,7 +247,7 @@ export class PoiCaptureSystem {
   /** The crate in reach still has its prize: take the gun, or evolve a power. */
   public get canEvolve(): boolean {
     const s = this.nearCrate;
-    return s !== null && s.drop !== null && s.drop === s.prize;
+    return s !== null && !s.road && s.drop !== null && s.drop === s.prize;
   }
 
   /** Uses the crate in reach up for an evolution. */
@@ -214,6 +258,11 @@ export class PoiCaptureSystem {
     s.prize = null;
     s.crate.spend();
     this.nearCrate = null;
+  }
+
+  /** A crate has been opened in this run. */
+  public get anyOpened(): boolean {
+    return this.sites.some((s) => s.done);
   }
 
   /** The closest crate still closed, or null. */
@@ -242,9 +291,9 @@ export class PoiCaptureSystem {
     const first = !this.sites.some((s) => s.done);
     site.progress = 1;
     site.done = true;
-    site.drop = site.prize = rollWeapon(this.cfg, Math.random, first ? this.firstCrateBetter : 0);
+    site.drop = site.prize = rollWeapon(this.cfg, Math.random, first ? this.firstCrateBetter : 0, site.road ? this.cfg.starterWeaponId : '');
     site.crate.openWith(site.drop.rarity.color);
-    this.run.emit('poi:captured', { name: site.name });
+    this.run.crateOpened(site.name, site.road, site.crate.position, this.cfg);
     this.onCaptured?.(site.drop);
   }
 
@@ -253,8 +302,8 @@ export class PoiCaptureSystem {
     const { run, cfg } = this;
     if (run.phase === 'holdout') return;
     for (const s of this.sites) {
-      if (!s.active || s.done || Math.hypot(s.crate.position.x - x, s.crate.position.z - z) > cfg.poiRing) continue;
-      s.progress = Math.min(1, s.progress + 1 / scaleByTime(cfg, run.hordeSec, cfg.poiKillsMin, cfg.poiKillsMax));
+      if (!s.active || s.done || Math.hypot(s.crate.position.x - x, s.crate.position.z - z) > this.ringOf(s)) continue;
+      s.progress = Math.min(1, s.progress + 1 / (s.road ? cfg.roadCrateKills : scaleByTime(cfg, run.hordeSec, cfg.poiKillsMin, cfg.poiKillsMax)));
       s.crate.flashRing();
       return;
     }
@@ -271,15 +320,16 @@ export class PoiCaptureSystem {
     for (const s of this.sites) {
       if (!s.active) continue;
       const d = Math.hypot(s.crate.position.x - p.x, s.crate.position.z - p.z);
-      const inside = outdoors && d <= cfg.poiRing;
+      const ring = this.ringOf(s);
+      const inside = outdoors && d <= ring;
       // The Obelisk holdout is its own fight; no ring nearby should distract from it
       if (!s.done && outdoors && run.phase !== 'holdout') {
         if (inside && !s.waveSent) {
           s.waveSent = true;
-          this.onWave?.(Math.round(scaleByTime(cfg, run.hordeSec, cfg.poiWaveMin, cfg.poiWaveMax)));
+          this.onWave?.(s.road ? cfg.roadCrateWave : Math.round(scaleByTime(cfg, run.hordeSec, cfg.poiWaveMin, cfg.poiWaveMax)));
         }
         if (inside) s.progress = Math.min(1, s.progress + dt / cfg.poiIdleSec);
-        if (inside || (s.progress > 0 && d < cfg.poiRing * 1.6)) {
+        if (inside || (s.progress > 0 && d < ring * 1.6)) {
           this.activeSite = s;
           this.inRing = inside;
         }
@@ -292,7 +342,7 @@ export class PoiCaptureSystem {
         nearD = d;
         this.nearCrate = s;
       }
-      s.crate.update(dt, elapsed, cfg.poiRing, s.progress, inside);
+      s.crate.update(dt, elapsed, ring, s.progress, inside);
     }
     this.updateDisplays(elapsed, p);
   }
