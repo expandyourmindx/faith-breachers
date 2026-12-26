@@ -123,7 +123,10 @@ const STICK_SLOPE = 1.6;
 export class ExplorerControls {
   private camera: THREE.PerspectiveCamera;
   private domElement: HTMLElement;
+  /** Keys that act on the player. Empty while disabled. */
   private keys = new Set<string>();
+  /** Keys physically held, also while disabled, so a card screen does not make the player let go of W. */
+  private readonly held = new Set<string>();
   private yaw = 0;
   private pitch = -0.08;
   private isDragging = false;
@@ -249,8 +252,9 @@ export class ExplorerControls {
   public setEnabled(on: boolean): void {
     this.enabled = on;
     this.keys.clear();
+    // Whatever is still held goes on, but not as a new press: no dash, jump or slide of its own
+    if (on) for (const code of this.held) this.keys.add(code);
     this.isDragging = false;
-    this.sprintArmed = false;
   }
 
   /** Applies immediately, so the Settings slider previews even while the game is paused. */
@@ -362,12 +366,18 @@ export class ExplorerControls {
 
   private onBlur = (): void => {
     this.keys.clear();
+    this.held.clear();
+    this.sprintArmed = false;
     this.isDragging = false;
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (!this.enabled) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    this.held.add(e.code);
+    if (!this.enabled) {
+      if (!e.repeat && (e.code === 'ShiftLeft' || e.code === 'ShiftRight')) this.sprintArmed = true;
+      return;
+    }
     if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
       e.preventDefault();
     }
@@ -392,6 +402,7 @@ export class ExplorerControls {
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
+    this.held.delete(e.code);
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       this.sprintArmed = false;
       if (this.isSprinting) {

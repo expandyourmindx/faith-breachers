@@ -524,7 +524,7 @@ Other tuning has its own `saved*.json` beside its system. `localStorage` still w
 - **Enemy speed** is based on `controls.stats.baseSpeed`. Do not pass the upgraded speed, or move-speed upgrades do nothing.
 - **Weapon models** are preloaded in `warmUpWorld()`. The floating copies in crates need their own materials: sharing them with the arms scene makes three.js re-resolve programs every frame.
 - **Dev key gate:** the `F1`-`F5` gate near the top of `main.ts` must be registered before any dev panel is constructed, or that panel's own listener runs first.
-- **Controls** start disabled; `controls.setEnabled(true)` runs when a run starts.
+- **Controls** start disabled; `controls.setEnabled(true)` runs when a run starts. Keys held through a card or pause screen (`held`) keep working afterwards, but never count as a new press. Clearing them made a playtester stand still after every level-up.
 - **Pointer lock:** Chrome refuses to re-lock for about a second after `Esc`, so use `lockPointer()`, which retries.
 - **Saving a dev panel** writes JSON into `src/`, which makes Vite reload the page and return to the menu. Rig Studio is the exception.
 
