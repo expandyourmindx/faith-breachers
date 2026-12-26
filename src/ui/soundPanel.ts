@@ -244,6 +244,8 @@ export class SoundPanel {
     addSpaceSlider('Echo Filtering', 0, 1, 0.02, () => engine.config.echoFiltering, (v) => { engine.config.echoFiltering = v; }, (v) => `${Math.round(v * 100)}% (${fmtEchoCut(v)})`);
     addSpaceSlider('Max Echo Distance', 60, 500, 10, () => engine.config.maxEchoDist, (v) => { engine.config.maxEchoDist = v; }, (v) => `${Math.round(v)}m`);
     addSpaceSlider('Speed of Sound', 300, 400, 1, () => engine.config.speedOfSound, (v) => { engine.config.speedOfSound = v; }, (v) => `${Math.round(v)} m/s`);
+    addSpaceSlider('Gun Tail Choke', 5, 400, 5, () => engine.config.tailChokeMs, (v) => { engine.config.tailChokeMs = v; }, (v) => `${Math.round(v)} ms`);
+    addSpaceSlider('Auto-Fire Steady Timing', 0, 40, 1, () => engine.config.shotSteadyMs, (v) => { engine.config.shotSteadyMs = v; }, (v) => (v < 0.5 ? 'off' : `${Math.round(v)} ms`));
 
     const soloRow = document.createElement('div');
     soloRow.className = 'snd-btn-row';

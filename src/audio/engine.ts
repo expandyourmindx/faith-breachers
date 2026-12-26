@@ -42,6 +42,24 @@ interface ActiveVoice {
   filter: BiquadFilterNode | null;
 }
 
+/**
+ * One gun's shot split into layers, one folder each: `player_fire_<weapon id>_<layer>`.
+ * Every shot picks a file from each layer on its own, at its own pitch.
+ * Layers ending in `_tail` fade out when the next shot fires, so only the last one rings out.
+ */
+interface GunLayers {
+  heads: AudioBuffer[][];
+  tails: AudioBuffer[][];
+  folders: string[];
+}
+
+/** A file picked for one layer of one shot, played the same by the close and the report path. */
+interface ShotPick {
+  buffer: AudioBuffer;
+  rate: number;
+  tail: boolean;
+}
+
 interface WheelLoopVoice {
   source: AudioBufferSourceNode | null;
   gain: GainNode;
@@ -107,6 +125,13 @@ export class GameAudioEngine {
   private lastVariantIdx = new Map<string, number>();
   private lastTriggerTime = new Map<string, number>();
   private activeVoices: ActiveVoice[] = [];
+
+  // Layered gunshots (GunLayers): found once per weapon, forgotten when the files reload
+  private gunLayers = new Map<string, GunLayers | null>();
+  private lastShotAt = -Infinity; // audio-clock time the last layered shot was scheduled
+  private lastShotWeapon = '';
+  private lastShotDelayed = false;
+  private openTails: { gain: GainNode; src: AudioBufferSourceNode }[] = [];
 
   // Continuous loop nodes
   // Loops that follow where the player is (setPlace): the ambience bed outdoors, the portal's hum
@@ -309,6 +334,7 @@ export class GameAudioEngine {
     );
 
     this.buffers = nextBuffers;
+    this.gunLayers.clear();
     this.loadedFolderCount = nextBuffers.size;
     this.loadedClipCount = clipTotal;
 
@@ -503,11 +529,11 @@ export class GameAudioEngine {
     this.unsubs.push(audioBus.on('player:foley', (p) => this.playEvent(p.sound, p.position)));
     for (const ev of ALL_AUDIO_EVENTS) {
       const unsub = audioBus.on(ev, (payload) => {
-        const p = payload as { position?: Vec3Like; origin?: Vec3Like; pitch?: number; weapon?: string; phase?: string; slam?: boolean; active?: boolean; inside?: boolean };
+        const p = payload as { position?: Vec3Like; origin?: Vec3Like; pitch?: number; weapon?: string; interval?: number; phase?: string; slam?: boolean; active?: boolean; inside?: boolean };
         const pos = p?.position ?? p?.origin;
         if (ev === 'player:fire') {
           this.triggerWeaponDuck();
-          this.playLayeredShot(pos, 0, p.weapon);
+          this.playLayeredShot(pos, 0, p.weapon, p.interval ?? 0);
           return;
         }
         if (ev === 'player:gas') {
@@ -531,13 +557,22 @@ export class GameAudioEngine {
    * `shot_report` (distant body, heavy reverb send + reused for slapback echoes).
    * For distant/enemy/other-player shots (`distance > 0`), balance shifts from close -> report.
    */
-  public playLayeredShot(pos: Vec3Like | undefined, distance = 0, weapon = ''): void {
+  public playLayeredShot(pos: Vec3Like | undefined, distance = 0, weapon = '', interval = 0): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
-    // A gun with its own folder, `player_fire_<weapon id>`, uses that. The rest share `player_fire`
-    const own = `player_fire_${weapon}`;
     const distT = Math.max(0, Math.min(1, distance / 85));
     const closeScale = (1 - distT) * (1 - distT);
     const reportScale = 0.55 + distT * 0.45;
+
+    // A gun with layer folders builds each shot from them (GunLayers)
+    const layers = weapon ? this.getGunLayers(weapon) : null;
+    if (layers) {
+      this.playGunLayers(layers, pos, distance, weapon, interval, closeScale, reportScale);
+      this.playShotEchoes();
+      return;
+    }
+
+    // A gun with its own folder, `player_fire_<weapon id>`, uses that. The rest share `player_fire`
+    const own = `player_fire_${weapon}`;
 
     // 1. Close layer (independent dry level & light reverb send)
     if (closeScale > 0.02) {
@@ -567,6 +602,86 @@ export class GameAudioEngine {
     this.playShotEchoes();
   }
 
+  /** The layer folders of a gun, or null if it has none. */
+  private getGunLayers(weapon: string): GunLayers | null {
+    const known = this.gunLayers.get(weapon);
+    if (known !== undefined) return known;
+    const prefix = `player_fire_${weapon}_`;
+    const found: GunLayers = { heads: [], tails: [], folders: [] };
+    for (const [folder, clips] of this.buffers) {
+      if (!folder.startsWith(prefix) || clips.length === 0) continue;
+      (folder.endsWith('_tail') ? found.tails : found.heads).push(clips);
+      found.folders.push(folder.slice(prefix.length));
+    }
+    const result = found.heads.length + found.tails.length > 0 ? found : null;
+    this.gunLayers.set(weapon, result);
+    return result;
+  }
+
+  /** Picks a file from a layer, never the one it played last time. */
+  private pickClip(key: string, clips: AudioBuffer[]): AudioBuffer {
+    let idx = 0;
+    if (clips.length > 1) {
+      const prev = this.lastVariantIdx.get(key) ?? -1;
+      idx = Math.floor(Math.random() * clips.length);
+      if (idx === prev) idx = (idx + 1 + Math.floor(Math.random() * (clips.length - 1))) % clips.length;
+    }
+    this.lastVariantIdx.set(key, idx);
+    return clips[idx];
+  }
+
+  /**
+   * One shot of a gun with layer folders. Each layer gets its own file and pitch. In automatic fire,
+   * shots after the first keep the gun's exact rhythm on the audio clock (`shotSteadyMs` late at most),
+   * and the last shot's tails fade out over `tailChokeMs` as this one starts.
+   */
+  private playGunLayers(
+    layers: GunLayers,
+    pos: Vec3Like | undefined,
+    distance: number,
+    weapon: string,
+    interval: number,
+    closeScale: number,
+    reportScale: number
+  ): void {
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+    const steady = Math.max(0, this.config.shotSteadyMs) / 1000;
+    let when = now;
+    const inBurst = interval > 0 && weapon === this.lastShotWeapon && now - this.lastShotAt < interval * 1.5 + steady;
+    if (inBurst && steady > 0) {
+      const due = this.lastShotAt + interval + (this.lastShotDelayed ? 0 : steady);
+      when = Math.max(now, Math.min(now + steady, due));
+    }
+    this.lastShotDelayed = when > now + 0.001;
+    this.lastShotAt = when;
+    this.lastShotWeapon = weapon;
+
+    // The last shot's tails make room for this one
+    const choke = Math.max(0.005, this.config.tailChokeMs / 1000);
+    for (const t of this.openTails) {
+      t.gain.gain.setTargetAtTime(0, when, choke / 3);
+      try { t.src.stop(when + choke * 2); } catch { /* already ended */ }
+    }
+    this.openTails.length = 0;
+
+    const pitchRand = this.config.events['shot:close']?.pitchRand ?? 0;
+    const picks: ShotPick[] = [];
+    const add = (group: AudioBuffer[][], tail: boolean, key: number) => {
+      for (let i = 0; i < group.length; i++) {
+        const jitter = pitchRand > 0 ? (Math.random() * 2 - 1) * pitchRand : 0;
+        picks.push({ buffer: this.pickClip(`${weapon}#${key + i}`, group[i]), rate: Math.max(0.25, 1 + jitter), tail });
+      }
+    };
+    add(layers.heads, false, 0);
+    add(layers.tails, true, layers.heads.length);
+
+    if (closeScale > 0.02) {
+      this.playPicksWithSend('shot:close', picks, when, pos, closeScale, this.config.closeDry, this.config.closeReverbSend, distance > 1);
+    }
+    this.playPicksWithSend('shot:report', picks, when, pos, reportScale, this.config.reportDry, this.config.reportReverbSend, distance > 1);
+  }
+
   private playLayerWithSend(
     eventId: string,
     folderPriority: string[],
@@ -594,28 +709,39 @@ export class GameAudioEngine {
       this.logEvent(eventId, 'empty');
       return;
     }
+    const pitchJitter = cfg.pitchRand > 0 ? (Math.random() * 2 - 1) * cfg.pitchRand : 0;
+    const pick: ShotPick = { buffer: this.pickClip(chosenFolder, clips), rate: Math.max(0.25, 1 + pitchJitter), tail: false };
+    this.playPicksWithSend(eventId, [pick], this.ctx.currentTime, pos, gainScale, dryLevel, reverbSend, forceSpatial);
+  }
+
+  /**
+   * Plays the files of one shot layer together at `when`, through one dry path and one reverb send.
+   * Tail picks get their own gain, kept in `openTails` for the next shot to fade.
+   */
+  private playPicksWithSend(
+    eventId: string,
+    picks: ShotPick[],
+    when: number,
+    pos: Vec3Like | undefined,
+    gainScale: number,
+    dryLevel: number,
+    reverbSend: number,
+    forceSpatial: boolean
+  ): void {
+    if (!this.ctx || picks.length === 0) return;
+    const cfg = this.config.events[eventId];
+    if (!cfg) return;
     const busNode = this.busGains.get(cfg.bus);
     if (!busNode) return;
-
-    let idx = 0;
-    if (clips.length > 1) {
-      const prev = this.lastVariantIdx.get(chosenFolder) ?? -1;
-      idx = Math.floor(Math.random() * clips.length);
-      if (idx === prev) idx = (idx + 1 + Math.floor(Math.random() * (clips.length - 1))) % clips.length;
-    }
-    this.lastVariantIdx.set(chosenFolder, idx);
-
-    const src = this.ctx.createBufferSource();
-    src.buffer = clips[idx];
-    const pitchJitter = cfg.pitchRand > 0 ? (Math.random() * 2 - 1) * cfg.pitchRand : 0;
-    src.playbackRate.value = Math.max(0.25, 1 + pitchJitter);
 
     const gain = this.ctx.createGain();
     const volJitter = cfg.volRand > 0 ? (Math.random() * 2 - 1) * cfg.volRand : 0;
     const baseLayerGain = Math.max(0, cfg.volume * gainScale * (1 + volJitter));
     gain.gain.value = baseLayerGain * Math.max(0, dryLevel);
 
-    let tail: AudioNode = src;
+    // Every file of the shot meets here, before the shared filter, panner and sends
+    const mix = this.ctx.createGain();
+    let tail: AudioNode = mix;
     let panner: PannerNode | null = null;
     let filter: BiquadFilterNode | null = null;
 
@@ -658,22 +784,27 @@ export class GameAudioEngine {
       sendGain.connect(this.reverbBusIn);
     }
 
-    const voice: ActiveVoice = {
-      id: eventId,
-      priority: cfg.priority,
-      startTime: this.ctx.currentTime,
-      source: src,
-      gain,
-      panner,
-      filter,
-    };
-    this.activeVoices.push(voice);
-    src.onended = () => {
-      const i = this.activeVoices.indexOf(voice);
-      if (i !== -1) this.activeVoices.splice(i, 1);
-    };
-    src.start();
-    this.logEvent(eventId, 'played', `#${idx + 1}`);
+    for (const pick of picks) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = pick.buffer;
+      src.playbackRate.value = pick.rate;
+      if (pick.tail) {
+        const tailGain = this.ctx.createGain();
+        src.connect(tailGain);
+        tailGain.connect(mix);
+        this.openTails.push({ gain: tailGain, src });
+      } else {
+        src.connect(mix);
+      }
+      const voice: ActiveVoice = { id: eventId, priority: cfg.priority, startTime: when, source: src, gain, panner, filter };
+      this.activeVoices.push(voice);
+      src.onended = () => {
+        const i = this.activeVoices.indexOf(voice);
+        if (i !== -1) this.activeVoices.splice(i, 1);
+      };
+      src.start(when);
+    }
+    this.logEvent(eventId, 'played', picks.length > 1 ? `${picks.length} layers` : undefined);
   }
 
   /** Plays up to `echoCount` delayed, filtered, directional slapback echoes reusing `shot_report`. */

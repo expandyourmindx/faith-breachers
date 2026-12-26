@@ -49,6 +49,8 @@ export interface AudioSystemConfig {
   echoFiltering: number; // 0..1 darkening with distance
   maxEchoDist: number; // meters (default 400)
   speedOfSound: number; // m/s clamped 300..400 (default 343)
+  tailChokeMs: number; // layered guns: how fast the last shot's tail fades when the next fires
+  shotSteadyMs: number; // layered guns: how late a shot in automatic fire may play to keep an even rhythm
   buses: Record<AudioBusId, BusConfig>;
   events: Record<string, EventSoundConfig>;
 }
@@ -358,6 +360,8 @@ export function createDefaultAudioConfig(): AudioSystemConfig {
     echoFiltering: 0.9,
     maxEchoDist: 400,
     speedOfSound: 343,
+    tailChokeMs: 60,
+    shotSteadyMs: 20,
     buses: {
       master: { volume: 1.0, muted: false, solo: false },
       sfx: { volume: 0.9, muted: false, solo: false },
@@ -394,6 +398,8 @@ export function mergeAudioConfig(base: AudioSystemConfig, saved: unknown): Audio
     echoFiltering: typeof s.echoFiltering === 'number' ? s.echoFiltering : base.echoFiltering,
     maxEchoDist: typeof s.maxEchoDist === 'number' ? s.maxEchoDist : base.maxEchoDist,
     speedOfSound: typeof s.speedOfSound === 'number' ? Math.max(300, Math.min(400, s.speedOfSound)) : base.speedOfSound,
+    tailChokeMs: typeof s.tailChokeMs === 'number' ? Math.max(5, Math.min(400, s.tailChokeMs)) : base.tailChokeMs,
+    shotSteadyMs: typeof s.shotSteadyMs === 'number' ? Math.max(0, Math.min(40, s.shotSteadyMs)) : base.shotSteadyMs,
     buses: { ...base.buses },
     events: { ...base.events },
   };

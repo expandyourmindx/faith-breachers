@@ -29,7 +29,7 @@ export interface AudioEventMap {
   /** Fired when entering or exiting a power slide. */
   'player:slide': { active: boolean; surface: SurfaceType; position: Vec3Like };
   /** Fired when the player fires a weapon. */
-  'player:fire': { weapon: string; position: Vec3Like; direction: Vec3Like };
+  'player:fire': { weapon: string; position: Vec3Like; direction: Vec3Like; interval?: number };
   /** Fired on every shot (including misses) with hitscan result data. */
   'player:shot': {
     weapon: string;

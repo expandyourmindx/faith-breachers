@@ -1048,6 +1048,7 @@ export class ViewmodelSystem {
         weapon: this.activeWeaponId,
         position: { x: worldCamera.position.x, y: worldCamera.position.y, z: worldCamera.position.z },
         direction: { x: this.tmpDir.x, y: this.tmpDir.y, z: this.tmpDir.z },
+        interval,
       });
     }
   }
