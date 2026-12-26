@@ -1155,6 +1155,48 @@ body.in-menu #hud {
   display: flex;
 }
 
+/* At a stat machine: both levers and what a pull costs */
+#ph-levers {
+  position: fixed;
+  left: 50%;
+  top: 58%;
+  transform: translateX(-50%);
+  display: none;
+  padding: 9px 16px 8px;
+  text-align: center;
+  white-space: nowrap;
+  background: rgba(8, 8, 10, 0.94);
+  border-radius: 4px;
+}
+
+#ph-levers.on {
+  display: block;
+}
+
+#ph-levers > div {
+  display: flex;
+  justify-content: center;
+  gap: 24px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+#ph-levers .kbd {
+  font-size: 17px;
+  padding: 3px 11px;
+  margin-right: 3px;
+}
+
+#ph-levers .off {
+  opacity: 0.4;
+}
+
+#ph-levers small {
+  display: block;
+  margin-top: 6px;
+  font-size: 14px;
+}
+
 /* Tutorial hints: below the [E] prompt, plain text without a box */
 #ph-hint {
   position: fixed;
@@ -1191,6 +1233,196 @@ body.in-menu #hud {
   width: 240px;
   text-shadow: 0 1px 5px rgba(0, 0, 0, 0.9);
 }
+
+/* XP is waiting to be spent at a stat machine */
+#ph-vitals .ready {
+  color: #ffc247;
+  font-weight: 700;
+}
+
+/* What the player has become: rows of icons above their health, a multiplier in front */
+#build-hud {
+  --offense: #ff6a4a;
+  --survival: #7fd77a;
+  --power: #ffc247;
+  margin-bottom: 10px;
+}
+
+.bh-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  margin-top: 5px;
+  width: max-content;
+}
+
+.bh-power {
+  min-height: 0;
+}
+
+.bh-offense { color: var(--offense); }
+.bh-survival { color: var(--survival); }
+.bh-power { color: var(--power); }
+
+.bh-row > b {
+  min-width: 62px;
+  font-size: 24px;
+  line-height: 1;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  transform-origin: left center;
+  opacity: 0.6;
+}
+
+.bh-row > b[data-step='1'] { opacity: 1; font-size: 28px; }
+.bh-row > b[data-step='2'] { opacity: 1; font-size: 33px; }
+.bh-row > b[data-step='3'] { opacity: 1; font-size: 39px; }
+.bh-row > b[data-step='4'] { opacity: 1; font-size: 46px; text-shadow: 0 0 14px currentColor, 0 1px 5px #000; }
+
+.bh-tile {
+  position: relative;
+  width: 34px;
+  height: 36px;
+  padding: 3px 4px 0;
+  background: rgba(8, 8, 10, 0.72);
+  border: 1px solid currentColor;
+  border-radius: 4px;
+}
+
+.bh-tile svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+.bh-tile > i {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 3px;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.bh-tile u {
+  display: block;
+  height: 100%;
+  background: currentColor;
+}
+
+.bh-tile.max {
+  color: #0b0b0e;
+  background: var(--offense);
+  border-color: #fff;
+}
+
+.bh-survival .bh-tile.max { background: var(--survival); }
+.bh-power .bh-tile.max { background: var(--power); }
+
+.bh-power .bh-tile {
+  width: 46px;
+  height: 46px;
+  padding: 6px;
+  border-width: 2px;
+}
+
+.bh-power .bh-tile svg {
+  width: 30px;
+  height: 30px;
+}
+
+.bh-tile kbd {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  min-width: 18px;
+  padding: 1px 4px;
+  font: 700 12px/1.2 inherit;
+  font-family: inherit;
+  text-align: center;
+  color: #0b0b0e;
+  background: #f4efe8;
+  border-radius: 3px;
+  text-shadow: none;
+}
+
+/* What the stat machine paid: above the crosshair, gone by itself */
+#prize-feed {
+  position: fixed;
+  left: 50%;
+  top: 21%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.pf-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+  color: #ff6a4a;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 2px #000;
+  font-size: 26px;
+}
+
+.pf-survival { color: #7fd77a; }
+.pf-power { color: #ffc247; }
+
+.pf-line svg {
+  width: 1.7em;
+  height: 1.7em;
+  filter: drop-shadow(0 2px 5px #000);
+}
+
+.pf-line > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.pf-line strong { font-weight: 800; }
+
+.pf-line span {
+  font-size: 0.7em;
+  font-weight: 700;
+  color: #f4efe8;
+}
+
+.pf-small { font-size: 21px; }
+.pf-large { font-size: 40px; }
+.pf-jackpot { font-size: 36px; }
+
+.pf-jackpot > div {
+  flex-direction: column;
+  gap: 0;
+}
+
+.pf-jackpot svg {
+  width: 2.3em;
+  height: 2.3em;
+}
+
+.pf-jackpot span { font-size: 0.5em; }
+
+.pf-flying {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 40px;
+  height: 40px;
+  color: #ff6a4a;
+  pointer-events: none;
+}
+
+.pf-flying.pf-survival { color: #7fd77a; }
+.pf-flying.pf-power { color: #ffc247; }
+
+#ph-levers [data-el='leverQ'] { color: #ff6a4a; }
+#ph-levers [data-el='leverE'] { color: #7fd77a; }
 
 /* Cards on offer: big and moving until one is picked, because the game does not stop for them */
 #card-tray {
@@ -1839,13 +2071,6 @@ body.mode-dev #ph-vitals {
   border-color: rgba(255, 194, 71, 0.45);
 }
 
-#ph-powers {
-  font-size: 13px;
-  line-height: 1.45;
-  white-space: pre-line;
-  color: #ffc247;
-}
-
 #ph-relic {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -1935,4 +2160,9 @@ body.mode-dev #ph-vitals {
   margin-top: auto;
   font-size: 12px;
   color: #a79d95;
+}
+
+/* In the Reliquary, and while the text past the breach stands: nothing may cover it */
+body.hud-quiet .quiet-part {
+  visibility: hidden;
 }

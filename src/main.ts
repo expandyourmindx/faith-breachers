@@ -36,6 +36,7 @@ import { shootThrough, ShotTargets } from './enemies/shotTargets';
 import { HOST_TYPES, hostTypeIndex, HostTypeId } from './game/enemyTypes';
 import { FuelTrail } from './world/fuelTrail';
 import { Puffs } from './world/puffs';
+import { WorldTitles } from './world/worldTitles';
 import { XpShards } from './world/xpShards';
 import { bindRunSounds } from './audio/runSounds';
 import { DEFAULT_THRONE_ANGEL_CONFIG, ThroneAngelConfig, ThroneAngelSystem } from './enemies/throneAngel';
@@ -66,10 +67,14 @@ import { clashWith, isPowerLevel, POWERS, rollPowers } from './game/powers';
 import { PlayerPowers } from './player/powers';
 import { PlayerRelics } from './player/relics';
 import { noRelics, RelicDef, RelicId, RelicStash, relicDef, rollRelic } from './game/relics';
+import { slotCost, SlotLever, SlotLuck, SlotPrize } from './game/slots';
 import { WaveDirector } from './game/waveDirector';
 import { WEAPONS } from './game/weapons';
 import { CardOffer, CardTray } from './ui/cardTray';
 import { PoiMarker } from './ui/poiMarker';
+import { BuildHud } from './ui/buildHud';
+import { PrizeFeed } from './ui/prizeFeed';
+import { StatMachine } from './world/statMachine';
 import { DraftCard, UpgradeDraft } from './ui/upgradeDraft';
 import { WeaponCard } from './ui/weaponCard';
 import { RunPhase, RunState } from './game/runState';
@@ -485,6 +490,9 @@ reliquary.setSunlight(settings.values.interiorSun && settings.values.shadows !==
 chunkManager.setReliquaryExclusion((x, z) => reliquary.isInsideFootprint(x, z, 4, 10, 4));
 const objectives = new ObjectiveSystem(scene, propAssets, run, gameplay);
 const poiCaptures = new PoiCaptureSystem(scene, run, gameplay);
+const statMachine = new StatMachine(scene);
+const slotLuck = new SlotLuck();
+const titles = new WorldTitles(scene, gameplay);
 const loadout = new Loadout(gameplay);
 const director = new WaveDirector(gameplay);
 const gasZone = new GasZone(gameplay, GAS_START_RADIUS);
@@ -573,6 +581,12 @@ let levelOffer: CardOffer | null = null;
 let evolveOffer: CardOffer | null = null;
 /** Old Soldier: the power this run starts with is still to be chosen. */
 let pendingStartPower = false;
+/** The stat machine is in reach, which lever's key is held there, and what comes out once the reels stop. */
+let atMachine = false;
+let leverHeld: SlotLever | null = null;
+let slotPrize: SlotPrize | null = null;
+/** `[Q]` and `[E]` pull these. */
+const LEVER_KEYS: Record<string, SlotLever | undefined> = { KeyQ: 'offense', KeyE: 'survival' };
 
 function playerMaxHp(): number {
   return gameplay.playerMaxHp + loadout.bonusMaxHp;
@@ -647,11 +661,19 @@ function startRun(): void {
   syncHeldWeapon();
   director.reset();
   clearCards();
+  slotLuck.reset();
+  slotLuck.headStart = ascension.boons.openEyes ? 1 : 0;
+  slotPrize = null;
+  leverHeld = null;
+  statMachine.reset();
+  prizeFeed.clear();
   triggerHeld = false;
   playerHp = playerMaxHp();
   playerInvulnTimer = 0.5;
   spawnPlayerWithObeliskSightline();
   placePlayerAtShelf();
+  const breach = sampler.breach!;
+  titles.place('cross', breach.x, breach.y + controls.stats.eyeHeight, breach.z, breach.dirX, breach.dirZ, sampler, params);
   run.transition('reliquary');
   // Seeded now (enemies stay frozen until the crossing) so the crossing frame itself allocates nothing
   if (gameplay.exploreEnemyPatrols) throneAngels.spawnWorldPatrols(sampler, params);
@@ -817,6 +839,7 @@ function applyAtmosphereConfig(cfg: AtmosphereConfig, immediateBake = false): vo
   outdoorLook.ambientIntensity *= fill;
   outdoorLook.hemiIntensity *= fill;
   viewmodel.applyAtmosphereConfig(cfg);
+  titles.setMood(cfg);
   OBELISK_SCATTER_MULT.value = cfg.obeliskHaze;
   skyFlare = cfg.skyFlare;
   valleyMist.setConfig(cfg.fogColor, cfg.beaconColor, cfg.mistOpacity, cfg.mistScatter, {
@@ -903,7 +926,9 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
   }
 
   if (params.flyMode) return;
-  if (e.code === 'KeyE') {
+  const lever = LEVER_KEYS[e.code];
+  if (lever && atMachine) slamLever(lever, e.repeat);
+  else if (e.code === 'KeyE') {
     if (reliquary.inReliquary) {
       if (shelfNiche >= 0) useShelf();
       else if (atWarTable) offerAscension();
@@ -990,6 +1015,9 @@ renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
     triggerHeld = true;
     clickBuffer = CLICK_BUFFER_SEC;
   }
+});
+window.addEventListener('keyup', (e: KeyboardEvent) => {
+  if (leverHeld && LEVER_KEYS[e.code] === leverHeld) leverHeld = null;
 });
 window.addEventListener('mouseup', (e: MouseEvent) => {
   if (e.button === 0) triggerHeld = false;
@@ -1150,6 +1178,8 @@ reliquary.onCrossPortal = () => {
   shadowDirty = true;
   runLog.begin(carriedRelics.slice(), hints.known);
   run.transition('explore');
+  titles.show('cross');
+  setHudQuiet(true);
 };
 
 objectives.onLightning = () => {
@@ -1166,6 +1196,54 @@ objectives.onWake = () => {
   controls.triggerFovKick(4);
   wakeShakeLeft = gameplay.wakeShakeSec;
 };
+
+objectives.onSoulRise = (x, y, z) => audioBus.emit('soul:rise', { position: { x, y, z } });
+objectives.onSoulTaken = ({ x, y, z }, fill) => {
+  audioBus.emit('soul:obelisk', { position: { x, y, z }, pitch: 0.8 + 0.7 * fill });
+  controls.addShake(gameplay.obeliskSoulShake * fill);
+};
+
+/** Text on the way to the exit is seen from the way there: this far along it, in meters. */
+const EXIT_AIM = 40;
+/** How far a text may turn aside, in degrees, where rock or the Obelisk stands in the way. */
+const TITLE_TURN = { charge: 15, exit: 120 };
+
+/** Stands a text up ahead of the player, toward (x, z). */
+function titleToward(id: keyof typeof TITLE_TURN, x: number, z: number): void {
+  const p = camera.position;
+  const dx = x - p.x;
+  const dz = z - p.z;
+  const len = Math.hypot(dx, dz) || 1;
+  titles.appear(id, p.x, p.y, p.z, dx / len, dz / len, TITLE_TURN[id], chunkManager.collisions, sampler, params);
+}
+
+/** The relic is taken. In a maze the text stands along the way to the exit, not where the rock hides it. */
+run.on('breach:spawn', (exit) => {
+  const p = camera.position;
+  let { x, z } = exit;
+  const far = (): number => Math.hypot(x - p.x, z - p.z);
+  for (let i = 0; sampler.routes && i < 200 && far() > EXIT_AIM; i++) {
+    const way = sampler.routes.toward(0, p.x, p.z, x, z);
+    // Off the known part of the map: straight on until it is
+    const step = 3 / (way ? 1 : far());
+    x += (way ? way.x : p.x - x) * step;
+    z += (way ? way.z : p.z - z) * step;
+  }
+  titleToward('exit', x, z);
+});
+
+/** The text before the Obelisk, once per run. */
+let chargeShown = false;
+run.on('phase:change', ({ to }) => {
+  if (to === 'reliquary') chargeShown = false;
+});
+function updateChargeTitle(): void {
+  if (chargeShown || run.phase !== 'explore' || !objectives.awake || poiCaptures.inRing) return;
+  const { x, z } = layout.obeliskPos;
+  if (Math.hypot(x - camera.position.x, z - camera.position.z) > gameplay.titleChargeFrom) return;
+  chargeShown = true;
+  titleToward('charge', x, z);
+}
 
 function sendWave(count: number): void {
   hosts.spawnWave(count, players, sampler, params);
@@ -1244,7 +1322,7 @@ run.on('player:levelup', () => {
 function enemyKilled(x: number, y: number, z: number, xp: number): void {
   shards.drop(x, z, xp, players, sampler, params);
   poiCaptures.addKill(x, y, z);
-  objectives.addKill();
+  objectives.addKill(x, y, z);
 }
 throneAngels.onKilled = (x, y, z, age) => {
   relics.wheelKilled();
@@ -1298,6 +1376,8 @@ function buildMap(): void {
 function dressMap(): void {
   objectives.rebuild(sampler, params, chunkManager.collisions);
   poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
+  const { graves } = sampler;
+  statMachine.place(graves && { ...graves.machine, y: graves.groundY }, chunkManager.collisions);
   reliquary.buildWarTable(sampler, params);
   valleyMist.populateBanks(sampler, params);
   const ob = layout.obeliskPos;
@@ -1330,7 +1410,7 @@ if ((import.meta as { env?: { DEV?: boolean } }).env?.DEV) {
       controls.lookAt(layout.obeliskPos.x, b.y + 40, layout.obeliskPos.z);
       return { place: params.place, seed: params.seed };
     },
-    __FAITH_WORLD__: () => ({ sampler, params, camera, controls, scene, renderer, reliquary, hosts, poiCaptures, collisions: chunkManager.collisions }),
+    __FAITH_WORLD__: () => ({ sampler, params, camera, controls, scene, renderer, reliquary, hosts, poiCaptures, objectives, titles, collisions: chunkManager.collisions }),
     /** Loads one map and leaves the HQ. */
     __FAITH_MAP__: (place: PlaceId, seed: string, mood = params.atmosphere) => {
       Object.assign(params, { place, seed, atmosphere: mood });
@@ -1540,9 +1620,12 @@ hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
 const playerHud = new PlayerHud();
 const hitMarks = new HitMarks(gameplay);
 run.on('phase:change', () => hitMarks.clear());
+run.on('phase:change', () => titles.clear());
 const weaponCard = new WeaponCard();
 const draft = new UpgradeDraft();
 const cardTray = new CardTray();
+const buildHud = new BuildHud(gameplay);
+const prizeFeed = new PrizeFeed(buildHud);
 const poiMarker = new PoiMarker();
 
 hosts.facings.push(throneAngels.playerFacing);
@@ -1589,7 +1672,12 @@ const devPanel = new DevPanel(gameplay, marksRun({
   },
   onSetLevel: (level) => {
     while (run.isLive && run.level < Math.min(level, gameplay.maxLevel)) {
-      run.addXp(xpToNext(gameplay, run.level) - run.xp, gameplay);
+      if (gameplay.statMachines) {
+        run.xp += slotCost(gameplay, run.level - 1);
+        run.payPull(gameplay);
+        const lever = run.level % 2 ? 'survival' : 'offense';
+        takePrize(slotLuck.pull(gameplay, lever, loadout.stacks, loadout.powers));
+      } else run.addXp(xpToNext(gameplay, run.level) - run.xp, gameplay);
     }
     devPanel.setOpen(false);
   },
@@ -1756,7 +1844,76 @@ function updateCards(): void {
   }
   if (evolveOffer && !poiCaptures.canEvolve) evolveOffer = null;
   const offer = evolveOffer ?? levelOffer;
-  cardTray.show(outside ? offer : null, cardsPending - (offer?.forLevel ? 1 : 0));
+  // Cards nobody can see must not be picked by their keys
+  cardTray.show(outside && !hudQuiet ? offer : null, cardsPending - (offer?.forLevel ? 1 : 0));
+}
+
+/** Its key goes down. Pressed while the reels still turn, they stop at once and pay, so every press is a pull. */
+function slamLever(lever: SlotLever, repeat: boolean): void {
+  if (repeat) return;
+  leverHeld = lever;
+  if (statMachine.stop()) payOut();
+  if (!pullLever(lever)) audioBus.emit('slot:broke', { position: statMachine.mouth });
+}
+
+function payOut(): void {
+  if (slotPrize) statMachine.celebrate(slotPrize.size);
+  takePrize(slotPrize);
+  slotPrize = null;
+}
+
+/** Pays for a pull and starts the reels. False if there is not enough XP, or nothing left to win. */
+function pullLever(lever: SlotLever): boolean {
+  if (!slotLuck.open(gameplay, lever, loadout.stacks)) return false;
+  const cost = slotCost(gameplay, run.level - 1);
+  if (!run.payPull(gameplay)) return false;
+  const { heat } = slotLuck;
+  slotPrize = slotLuck.pull(gameplay, lever, loadout.stacks, loadout.powers);
+  statMachine.spin(lever, slotPrize!.size, gameplay.slotSpinSec);
+  runLog.event('pull', { lever, cost, heat, size: slotPrize!.size, prize: slotPrize!.power?.id ?? slotPrize!.upgrade!.id });
+  audioBus.emit('slot:pull', { position: statMachine.mouth });
+  return true;
+}
+
+function takePrize(prize: SlotPrize | null): void {
+  if (!prize) return;
+  if (!relics.active.bloodiedGrail) healPlayer(gameplay.levelUpHeal);
+  const { size, upgrade, power, amount } = prize;
+  if (power) {
+    loadout.addPower(power.id);
+    audioBus.emit('slot:jackpot', { position: statMachine.mouth });
+  } else if (upgrade) {
+    loadout.addUpgrade(upgrade.id, amount);
+    audioBus.emit('slot:win', { position: statMachine.mouth, pitch: size === 'small' ? 0.85 : size === 'medium' ? 1 : 1.26 });
+  }
+  applyLoadout();
+  buildHud.update(loadout);
+  prizeFeed.add(prize, gameplay);
+  if (upgrade?.id === 'maxHp') healPlayer(gameplay.upMaxHp * amount);
+}
+
+/** Reels, whether the machine is in reach, and pulling on for as long as a key is held. The game never stops for it. */
+function updateMachine(dt: number): void {
+  if (statMachine.update(dt)) payOut();
+  statMachine.shine(dt, run.xp >= slotCost(gameplay, run.level - 1));
+  atMachine = gameplay.statMachines && run.isLive && !reliquary.inReliquary && !params.flyMode && !weaponCard.visible
+    && statMachine.inReach(camera.position, gameplay.slotRadius);
+  if (!atMachine || !isPlaying()) {
+    leverHeld = null;
+    return;
+  }
+  statMachine.setHeat(slotLuck.jackpotChance(gameplay, loadout.powers));
+  if (leverHeld && !statMachine.spinning) pullLever(leverHeld);
+}
+
+/** Fills the prompt at a stat machine. */
+function updateLeverPrompt(f: PlayerHudFrame): void {
+  f.atMachine = atMachine;
+  if (!atMachine) return;
+  f.pullMissing = Math.max(0, slotCost(gameplay, run.level - 1) - run.xp);
+  f.pullChance = Math.round(slotLuck.jackpotChance(gameplay, loadout.powers) * 100);
+  f.attackOpen = slotLuck.open(gameplay, 'offense', loadout.stacks);
+  f.survivalOpen = slotLuck.open(gameplay, 'survival', loadout.stacks);
 }
 
 /** At a crate that still has its prize: swap the gun inside for an evolution. Pressed again, or walking off, keeps the gun. */
@@ -2006,6 +2163,8 @@ async function warmUpWorld(): Promise<void> {
   poiCaptures.addDisplays(scene, (id) => viewmodel.getWeaponModel(id));
   // The war table's furniture must be in the scene before the warm-up compiles everything
   await reliquary.furnitureReady();
+  await titles.ready;
+  statMachine.paint();
   if (reliquary.inReliquary) reliquary.syncWorldStencils();
   // Give the button's busy state a chance to paint before blocking
   await new Promise((r) => window.setTimeout(r, 40));
@@ -2029,6 +2188,7 @@ function renderWarmUpFrame(): void {
       obj.frustumCulled = false;
     });
   }
+  titles.warmUp(renderer);
   const prevTarget = renderer.getRenderTarget();
   renderer.shadowMap.needsUpdate = true;
   renderer.setRenderTarget(worldRT);
@@ -2156,7 +2316,15 @@ const playerHudFrame: PlayerHudFrame = {
   hp: playerMaxHp(),
   shield: 0,
   maxHp: playerMaxHp(),
+  xp: 0,
   xpToNext: 0,
+  atMachine: false,
+  pullMissing: 0,
+  pullChance: 0,
+  attackOpen: true,
+  survivalOpen: true,
+  machineMeters: -1,
+  machineDir: 0,
   feeding: false,
   poiName: null,
   poiProgress: 0,
@@ -2188,6 +2356,31 @@ function updateGas(dt: number): void {
   const damage = relics.filterGas(gasZone.update(dt, camera.position.x, camera.position.z), gasZone.exposureSec);
   // The gas ignores armor, the Grail's shield included
   if (damage > 0 && !godMode && !params.flyMode) damagePlayer(damage, 'gas', true, true);
+}
+
+/** Set while the HUD is hidden: in the Reliquary, and until the text past the breach begins to fade. */
+let hudQuiet = false;
+/** The parts it hides. The [E] prompt, hit marks and flashes stay. */
+const quietParts = document.querySelectorAll('#ph-top, #ph-vitals, #ph-weapon, #poi-marker, #stamina-hud, #dash-hud, #crosshair');
+for (const el of quietParts) el.classList.add('quiet-part');
+
+function setHudQuiet(quiet: boolean): void {
+  hudQuiet = quiet;
+  document.body.classList.toggle('hud-quiet', quiet);
+}
+
+/** Hides the HUD, and fades it back in while the text fades out. Whoever is hurt before that needs it at once. */
+function updateQuietHud(): void {
+  const hurt = playerHp < playerMaxHp();
+  // Once back it stays: only the Reliquary hides it anew
+  const waiting = hudQuiet && titles.holds('cross') && !hurt && run.timeSec < gameplay.titleHudMaxSec;
+  const quiet = run.isLive && (reliquary.inReliquary || waiting);
+  if (quiet === hudQuiet) return;
+  setHudQuiet(quiet);
+  if (quiet || !run.isLive) return;
+  const ms = hurt ? 150 : gameplay.titleFadeSec * 1000;
+  // Only a start is given, so each part ends at its own opacity
+  for (const el of quietParts) el.animate([{ opacity: 0, offset: 0 }], ms);
 }
 
 const FIXED_DT = 1 / 60;
@@ -2251,6 +2444,7 @@ function animate(now: number): void {
   poiCaptures.update(dt, elapsed, camera.position);
   updateWeapon(dt);
   updateCards();
+  updateMachine(dt);
   if (reliquary.inReliquary) {
     mistFadeAlpha = 0.0;
   } else if (mistFadeAlpha < 1.0) {
@@ -2269,6 +2463,8 @@ function animate(now: number): void {
       applyLook(reliquaryFogBlend);
     }
   }
+  updateChargeTitle();
+  if (scene.fog instanceof THREE.FogExp2) titles.update(dt, camera, scene.fog);
   const movementState = controls.getState();
   viewmodel.config.visible = rigStudio.active || (!params.flyMode && run.isLive);
   viewmodel.update(rigStudio.active ? frameDt : dt, movementState, camera);
@@ -2457,6 +2653,7 @@ function animate(now: number): void {
   playerHudFrame.shield = playerShield;
   playerHudFrame.maxHp = playerMaxHp();
   playerHudFrame.hqLine = hqLine;
+  playerHudFrame.xp = run.purse(gameplay);
   playerHudFrame.xpToNext = run.nextCost(gameplay);
   playerHudFrame.feeding = run.feeding(gameplay);
   const nearCrate = poiCaptures.nearCrate;
@@ -2477,13 +2674,18 @@ function animate(now: number): void {
   } else {
     playerHudFrame.prompt = weaponCard.visible ? null : objectives.prompt ?? (nearCrate ? 'Swap weapon' : null);
   }
+  updateLeverPrompt(playerHudFrame);
+  const machineOn = gameplay.statMachines && statMachine.active && run.isLive && !reliquary.inReliquary;
+  playerHudFrame.machineMeters = machineOn ? Math.hypot(statMachine.position.x - camera.position.x, statMachine.position.z - camera.position.z) : -1;
+  playerHudFrame.machineDir = machineOn ? eighthTo(statMachine.position) : 0;
   playerHudFrame.poiName = poiCaptures.activeSite?.name ?? null;
   playerHudFrame.poiProgress = poiCaptures.activeSite?.progress ?? 0;
   playerHudFrame.poiInRing = poiCaptures.inRing;
   playerHudFrame.targetDistance = objectives.targetDistance;
   playerHudFrame.poiDone = poiCaptures.doneHere;
   const closest = run.phase === 'explore' && !poiCaptures.inRing ? poiCaptures.nearestClosed(camera.position) : null;
-  poiMarker.update(closest, camera);
+  poiMarker.update(closest, camera, 1 - titles.strength);
+  updateQuietHud();
   const asleep = run.phase === 'explore' && !run.obeliskAwake(gameplay);
   playerHudFrame.crateGoal = asleep ? (poiCaptures.anyOpened ? 'another' : 'first') : null;
   // The arrow on the screen already says how far the crate is
@@ -2496,7 +2698,7 @@ function animate(now: number): void {
   if (isPlaying() && !params.flyMode && !rigStudio.active) {
     const f = hintFrame;
     f.inHq = reliquary.inReliquary;
-    f.busy = weaponCard.visible;
+    f.busy = weaponCard.visible || atMachine;
     f.speed = movementState.speed;
     f.dashing = movementState.isDashing;
     f.dashCharges = movementState.dashCharges;
@@ -2507,9 +2709,10 @@ function animate(now: number): void {
     f.reloading = loadout.reloadLeft > 0;
     f.nearestHost = hosts.nearest;
     f.nearestAhead = hosts.nearestAhead(camera.position, throneAngels.playerFacing);
-    hints.update(dt, f);
+    // No key hints over the text either
+    if (!hudQuiet || f.inHq) hints.update(dt, f);
   }
-  playerHud.updateHint(isPlaying() ? hints.current : null);
+  playerHud.updateHint(isPlaying() && (!hudQuiet || reliquary.inReliquary) ? hints.current : null);
   if (isDevMode()) timelineEditor.update(frameDt);
   if (isPlaying()) {
     if (godMode) runLog.devUsed('god');
@@ -2520,6 +2723,7 @@ function animate(now: number): void {
   }
   playerHud.updateGas(gasZone, gameplay.gasWarnDistance, run.isLive && run.phase !== 'reliquary');
   playerHud.updateWeapon(loadout);
+  buildHud.update(loadout);
   let crateMeters = -1;
   let crateDir = 0;
   const crate = relics.active.pilgrimCompass && run.isLive && !reliquary.inReliquary ? poiCaptures.nearestClosed(camera.position)?.crate.position : null;

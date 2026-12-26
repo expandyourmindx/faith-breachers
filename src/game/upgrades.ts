@@ -9,23 +9,26 @@ export interface UpgradeDef {
   name: string;
   kind: 'offense' | 'survival';
   maxKey: NumericKey;
-  /** Short enough to read in the middle of a fight. */
-  headline: (cfg: GameplayConfig) => string;
+  /** Short enough to read in the middle of a fight. `n`: how many picks' worth, 1 on a card. */
+  headline: (cfg: GameplayConfig, n?: number) => string;
+  /** The same for one glance: a word or two, and the number that goes with it. */
+  tag: string;
+  gain: (cfg: GameplayConfig, n: number) => string;
 }
 
 const pct = (v: number): string => `${Math.round(v * 100)}%`;
 
 export const UPGRADES: readonly UpgradeDef[] = [
-  { id: 'damage', name: 'Higher Caliber', kind: 'offense', maxKey: 'upDamageMax', headline: (c) => `+${pct(c.upDamage)} damage` },
-  { id: 'fireRate', name: 'Match Trigger', kind: 'offense', maxKey: 'upFireRateMax', headline: (c) => `+${pct(c.upFireRate)} fire rate` },
-  { id: 'reload', name: 'Reload Drills', kind: 'offense', maxKey: 'upReloadMax', headline: (c) => `+${pct(c.upReload)} reload speed` },
-  { id: 'magazine', name: 'Extendo-Mag', kind: 'offense', maxKey: 'upMagazineMax', headline: (c) => `+${pct(c.upMagazine)} magazine` },
-  { id: 'maxHp', name: 'Beefcake', kind: 'survival', maxKey: 'upMaxHpMax', headline: (c) => `+${c.upMaxHp} max HP` },
-  { id: 'armor', name: 'Thicker Skin', kind: 'survival', maxKey: 'upArmorMax', headline: (c) => `${pct(c.upArmor)} less damage taken` },
-  { id: 'speed', name: 'Fitness Training', kind: 'survival', maxKey: 'upSpeedMax', headline: (c) => `+${pct(c.upSpeed)} move speed` },
-  { id: 'leech', name: 'Vampire Survivor', kind: 'survival', maxKey: 'upLeechMax', headline: (c) => `+${Number((c.upLeech * 5).toFixed(1))} HP every 5 kills` },
-  { id: 'dash', name: 'Extra Dash', kind: 'survival', maxKey: 'upDashMax', headline: () => '+1 dash' },
-  { id: 'pickup', name: 'Chick Magnet', kind: 'survival', maxKey: 'upPickupMax', headline: (c) => `+${pct(c.upPickup)} pickup range` },
+  { id: 'damage', tag: 'DAMAGE', gain: (c, n) => `+${pct(c.upDamage * n)}`, name: 'Higher Caliber', kind: 'offense', maxKey: 'upDamageMax', headline: (c, n = 1) => `+${pct(c.upDamage * n)} damage` },
+  { id: 'fireRate', tag: 'FIRE RATE', gain: (c, n) => `+${pct(c.upFireRate * n)}`, name: 'Match Trigger', kind: 'offense', maxKey: 'upFireRateMax', headline: (c, n = 1) => `+${pct(c.upFireRate * n)} fire rate` },
+  { id: 'reload', tag: 'RELOAD', gain: (c, n) => `+${pct(c.upReload * n)}`, name: 'Reload Drills', kind: 'offense', maxKey: 'upReloadMax', headline: (c, n = 1) => `+${pct(c.upReload * n)} reload speed` },
+  { id: 'magazine', tag: 'AMMO', gain: (c, n) => `+${pct(c.upMagazine * n)}`, name: 'Extendo-Mag', kind: 'offense', maxKey: 'upMagazineMax', headline: (c, n = 1) => `+${pct(c.upMagazine * n)} magazine` },
+  { id: 'maxHp', tag: 'MAX HP', gain: (c, n) => `+${Math.round(c.upMaxHp * n)}`, name: 'Beefcake', kind: 'survival', maxKey: 'upMaxHpMax', headline: (c, n = 1) => `+${Math.round(c.upMaxHp * n)} max HP` },
+  { id: 'armor', tag: 'ARMOR', gain: (c, n) => `+${pct(c.upArmor * n)}`, name: 'Thicker Skin', kind: 'survival', maxKey: 'upArmorMax', headline: (c, n = 1) => `${pct(c.upArmor * n)} less damage taken` },
+  { id: 'speed', tag: 'SPEED', gain: (c, n) => `+${pct(c.upSpeed * n)}`, name: 'Fitness Training', kind: 'survival', maxKey: 'upSpeedMax', headline: (c, n = 1) => `+${pct(c.upSpeed * n)} move speed` },
+  { id: 'leech', tag: 'HP PER KILL', gain: (c, n) => `+${Number((c.upLeech * n).toFixed(2))}`, name: 'Vampire Survivor', kind: 'survival', maxKey: 'upLeechMax', headline: (c, n = 1) => `+${Number((c.upLeech * 5 * n).toFixed(1))} HP every 5 kills` },
+  { id: 'dash', tag: 'DASH', gain: (_, n) => `+${n}`, name: 'Extra Dash', kind: 'survival', maxKey: 'upDashMax', headline: (_, n = 1) => `+${n} dash${n > 1 ? 'es' : ''}` },
+  { id: 'pickup', tag: 'MAGNET', gain: (c, n) => `+${pct(c.upPickup * n)}`, name: 'Chick Magnet', kind: 'survival', maxKey: 'upPickupMax', headline: (c, n = 1) => `+${pct(c.upPickup * n)} pickup range` },
 ];
 
 export type UpgradeStacks = Record<UpgradeId, number>;

@@ -7,7 +7,8 @@ const MAX_RUNS = 200;
 const SAMPLE_SEC = 30;
 const SLOW_FRAME_SEC = 0.025;
 /** Bump when the meaning of a field changes. */
-const FORMAT = 1;
+/** 2: `level` counts pulls at stat machines, and `upgrades` can hold parts of a pick. */
+const FORMAT = 2;
 
 /** What took health: a crowd's touch, a wheel, the gas, or the player's own fuel. */
 export type HurtBy = 'touch' | 'wheel' | 'gas' | 'fire';

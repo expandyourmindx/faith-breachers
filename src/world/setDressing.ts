@@ -111,6 +111,13 @@ export class SetDressingSystem {
       this.buildBirdFlocks(group, sampler, params);
     }
 
+    if (sampler.graves) {
+      const { x, y, z } = sampler.graves.lamp;
+      this.addLamp(new THREE.Vector3(x, y, z), 0.4);
+      // In front of the stat machine, so its bulbs light it and the ground
+      const { machine, groundY } = sampler.graves;
+      this.addLamp(new THREE.Vector3(machine.x + Math.sin(machine.yaw) * 1.7, groundY + 2.3, machine.z + Math.cos(machine.yaw) * 1.7), 0.7);
+    }
     if (sampler.land?.beams) this.buildTrenchLamps(group, sampler, params);
     else this.buildTrenchWireFrames(group, sampler, assets, params, seed);
     this.buildBurnedForestEmbers(group, sampler, params, seed);
@@ -165,6 +172,7 @@ export class SetDressingSystem {
       const px = ps.x + rightX * sideOffset;
       const pz = ps.z + rightZ * sideOffset;
       if (sampler.megaStatues?.isInside(px, pz)) continue;
+      if (sampler.graves?.isInside(px, pz)) continue;
       const s = sampler.sample(px, pz, params);
       // Skip placing a pole directly in water — wires span cleanly over the creek
       const { flooded } = sampler.place;
@@ -244,7 +252,7 @@ export class SetDressingSystem {
         const x = p.x - p.dirZ * side * LANTERN_OFFSET;
         const z = p.z + p.dirX * side * LANTERN_OFFSET;
         if (sampler.walls && sampler.walls.distance(x, z) < 2) continue;
-        if (sampler.pois.some((q) => q.isInside(x, z, 2)) || spots.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 100)) continue;
+        if (sampler.graves?.isInside(x, z, 1) || sampler.pois.some((q) => q.isInside(x, z, 2)) || spots.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 100)) continue;
         // The arm reaches over the way
         spots.push({ x, z, yaw: Math.atan2(p.dirZ * side, -p.dirX * side) + Math.PI / 2 });
       }
@@ -426,6 +434,7 @@ export class SetDressingSystem {
       const leftZ = -ps.dirX;
       const cx = ps.x + leftX * (8.5 + fIdx * 2.5);
       const cz = ps.z + leftZ * (8.5 + fIdx * 2.5);
+      if (sampler.graves?.isInside(cx, cz, 8)) continue;
       const cSample = sampler.sample(cx, cz, params);
       if (cSample.riverFactor > 0.2 || cSample.height < params.waterLevel + 0.3) continue;
 

@@ -8,11 +8,13 @@ import { HangingTreePOI } from './pois/hangingTree';
 import { MegaStatuesPOI } from './pois/megaStatues';
 import { PoiAllocator } from './pois/poiAllocator';
 import { RadarArrayPOI } from './pois/radarArray';
+import { findGravesSlot, RoadsideGraves } from './pois/roadsideGraves';
 import { TrainDepotPOI } from './pois/trainDepot';
 import { Landform, PLACES, Place, PoiId, Trunk } from './places';
 import { RockMass } from './rockMass';
 import { RockWalls, type Walls } from './rockWalls';
 import { Routes } from './routes';
+import { GRAVES } from './terrainConfig';
 
 export interface TerrainPad {
   x: number;
@@ -43,6 +45,8 @@ export class WorldSampler {
   public bombedTemple: BombedTemplePOI | null = null;
   public hangingTree: HangingTreePOI | null = null;
   public trainDepot: TrainDepotPOI | null = null;
+  /** The first stop, beside the road. No POI: it does not count towards waking the Obelisk. */
+  public graves: RoadsideGraves | null = null;
   public walls: Walls | null = null;
   /** The way through, on maps where rock fills the land. */
   public routes: Routes | null = null;
@@ -312,6 +316,8 @@ export class WorldSampler {
       });
     }
 
+    this.placeGraves(params);
+
     const { land } = this;
     const free = this.buildKeepOpen(this.layout);
     land?.placeProws(this.layout, free);
@@ -334,6 +340,19 @@ export class WorldSampler {
     return this.layout;
   }
 
+  /** On every map. Last, so it can keep clear of everything else, and before the walls, which keep clear of it. */
+  private placeGraves(params: WorldParams): void {
+    this.graves = null;
+    const slot = findGravesSlot(
+      this.layout!, params,
+      (x, z) => this.sample(x, z, params),
+      (x, z, room) => this.pois.some((p) => p.isInside(x, z, room + 12) || Math.hypot(p.center.x - x, p.center.z - z) < GRAVES.fromPois)
+    );
+    if (!slot) return;
+    this.graves = new RoadsideGraves(slot);
+    this.addPad({ x: slot.center.x, z: slot.center.z, innerRadius: GRAVES.radius + 1, outerRadius: GRAVES.radius + GRAVES.slope, height: slot.groundY });
+  }
+
   /** The trees of a place that is a forest. Placed on first use, so maps that are thrown out never pay for it. */
   public get trunks(): readonly Trunk[] {
     if (!this.forest) this.forest = this.layout && this.land?.placeTrunks ? this.land.placeTrunks(this.buildKeepOpen(this.layout)) : [];
@@ -347,6 +366,8 @@ export class WorldSampler {
       this.bombedTemple, this.hangingTree, this.trainDepot,
     ].filter((p) => p !== null);
     const spurs = pois.flatMap((p) => ('roadLink' in p ? [{ from: p.center, to: p.roadLink }] : []));
+    const { graves } = this;
+    if (graves) spurs.push({ from: graves.center, to: graves.roadLink });
     if (this.battleLine && this.trainDepot) spurs.push({ from: this.battleLine.center, to: this.trainDepot.center });
     const TERRAIN = this.place.terrain;
     const ob = layout.obeliskPos;
@@ -368,6 +389,7 @@ export class WorldSampler {
       for (const p of pois) {
         if (p.isInside(x, z, TERRAIN.poiMargin)) return -1;
       }
+      if (graves) open = Math.min(open, Math.hypot(x - graves.center.x, z - graves.center.z) - GRAVES.radius - GRAVES.margin);
       for (const { from, to } of spurs) {
         const vx = to.x - from.x;
         const vz = to.z - from.z;
@@ -428,6 +450,7 @@ export class WorldSampler {
     const airshipSpur = applyLayout && this.crashedAirship ? this.crashedAirship.getSpurPathFactor(x, z) : 0;
     const templeSpur = applyLayout && this.bombedTemple ? this.bombedTemple.getSpurPathFactor(x, z) : 0;
     const treeSpur = applyLayout && this.hangingTree ? this.hangingTree.getSpurPathFactor(x, z) : 0;
+    const gravesSpur = applyLayout && this.graves ? this.graves.getSpurPathFactor(x, z) : 0;
     const railTrack = applyLayout && this.trainDepot ? this.trainDepot.getTrackFactor(x, z) : 0;
     const pathFactor = Math.max(
       pathInfo ? pathInfo.pathFactor : 0,
@@ -436,7 +459,8 @@ export class WorldSampler {
       battleSpur,
       airshipSpur,
       templeSpur,
-      treeSpur
+      treeSpur,
+      gravesSpur
     );
     const arenaFactor = applyLayout && this.layout ? this.layout.getArenaFactor(x, z) : 0;
     const poiClear =
@@ -447,6 +471,7 @@ export class WorldSampler {
         (this.crashedAirship && this.crashedAirship.isInside(x, z, 10)) ||
         (this.bombedTemple && this.bombedTemple.isInside(x, z, 10)) ||
         (this.hangingTree && this.hangingTree.isInside(x, z, 10)) ||
+        (this.graves && this.graves.isInside(x, z, 6)) ||
         (this.trainDepot && this.trainDepot.isInside(x, z, 12)) ||
         railTrack > 0.2)
         ? 1.0

@@ -106,6 +106,25 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   shardPullSpeed: 42, // m/s; faster than any player can run, so a pulled shard always arrives
   shardMergeAt: 350, // more shards than this on the ground start to merge
   killHealOn: true,
+  // The stat machine: XP is money, spent at its levers. Off: a hand of cards at every level, as before
+  statMachines: true,
+  slotCostBase: 14, // XP for the first pull
+  slotCostStep: 4, // and more for each one after it
+  slotSpinSec: 0.6, // and until a held lever pulls again
+  slotRadius: 5, // meters. The crate at the graves is 10 m off and has 5 of its own
+  // Odds are weights. Heat is the number of pulls since the last jackpot
+  slotSmall: 60,
+  slotSmallHeat: 9, // less per heat
+  slotSmallMin: 5,
+  slotMedium: 30,
+  slotLarge: 10,
+  slotLargeHeat: 3, // more per heat
+  slotJackpotHeat: 4, // weight per heat, once past slotJackpotAfter
+  slotJackpotAfter: 1,
+  slotSureAfter: 11, // a jackpot for certain after this many pulls without one
+  slotPaySmall: 0.5, // shares of what a level-up card gives. A medium prize is one card
+  slotPayLarge: 2,
+  slotMaxPowers: 4, // jackpots stop once the player owns this many
   killHeal: 0.1, // HP per kill for everyone; Vampire Survivor adds to it
 
   // Weapons
@@ -305,9 +324,11 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   soulFlySec: 1,
   crateShake: 0.09, // meters, with the crate full
   crateGlow: 1,
+  // The same souls charge the Obelisk
+  obeliskFillGlow: 1.2, // how much brighter its doorway and beam are when full
+  obeliskSoulShake: 0.14, // shake as a soul goes in, when full
   crateInteractRadius: 5,
-  // The crate on the road: the first gun, right on the way. It does not count towards waking the Obelisk
-  roadCrateDist: 70, // meters along the road from the breach
+  // The crate in the Roadside Graves: the first gun, right on the way. It does not count towards waking the Obelisk
   roadCrateKills: 10,
   roadCrateRing: 20,
   roadCrateWave: 6,
@@ -341,6 +362,19 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   hitMarkMergeDeg: 40, // hits closer together than this share a mark
 
   // Tutorials: key hints that appear when the move would help. See hints.ts
+  // Text that stands in the world (titles.ts)
+  titleCrossSize: 5.6, // height of the letters. They shrink to fit between walls and under the Obelisk
+  titleCrossDist: 55, // meters from the breach
+  titleChargeSize: 5,
+  titleChargeDist: 45, // meters ahead of the player
+  titleChargeFrom: 100, // it appears this close to the awake Obelisk
+  titleExitSize: 9,
+  titleExitDist: 45,
+  titleSeenSec: 2.2, // seconds on screen before it starts to fade
+  titleFadeSec: 3,
+  titleHudMaxSec: 8, // the HUD comes back by then, even if nobody ever looked at the text
+  titleNear: 12, // meters to the camera at which it is gone. It thins out from twice as far
+
   hintShowSec: 5, // seconds on screen
   hintGapSec: 8, // quiet seconds after any hint
   hintAgainSec: 45, // seconds until the same one may come back
@@ -439,6 +473,24 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['xpStep', 'Extra XP / level', 0, 30, 0.5],
     ['levelUpHeal', 'Level-up heal', 0, 100, 1],
     ['killHeal', 'HP per kill', 0, 5, 0.05],
+  ]),
+  ...folder('Stat Machine', [
+    ['slotCostBase', 'First pull (XP)', 1, 200, 1],
+    ['slotCostStep', 'More per pull (XP)', 0, 50, 0.5],
+    ['slotSpinSec', 'Spin (s)', 0.1, 3, 0.05],
+    ['slotRadius', '[Q] / [E] radius', 1.5, 8, 0.1],
+    ['slotSmall', 'Small: weight', 0, 200, 1],
+    ['slotSmallHeat', 'Small: less per heat', 0, 50, 1],
+    ['slotSmallMin', 'Small: at least', 0, 100, 1],
+    ['slotMedium', 'Medium: weight', 0, 200, 1],
+    ['slotLarge', 'Large: weight', 0, 200, 1],
+    ['slotLargeHeat', 'Large: more per heat', 0, 50, 0.5],
+    ['slotJackpotHeat', 'Jackpot: more per heat', 0, 50, 0.5],
+    ['slotJackpotAfter', 'Jackpot: heat it starts at', 0, 20, 1],
+    ['slotSureAfter', 'Jackpot: sure after', 1, 40, 1],
+    ['slotPaySmall', 'Small pays (cards)', 0.1, 1, 0.05],
+    ['slotPayLarge', 'Large pays (cards)', 1, 5, 0.25],
+    ['slotMaxPowers', 'Most powers', 0, 8, 1],
   ]),
   ...folder('XP Shards', [
     ['hostXp', 'Host value', 0, 50, 1],
@@ -588,8 +640,9 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['soulFlySec', 'Soul flies (s)', 0.2, 4, 0.1],
     ['crateShake', 'Crate shake', 0, 0.4, 0.01],
     ['crateGlow', 'Crate glow', 0, 2, 0.05],
+    ['obeliskFillGlow', 'Obelisk glow', 0, 3, 0.05],
+    ['obeliskSoulShake', 'Obelisk soul shake', 0, 1, 0.01],
     ['crateInteractRadius', '[E] radius', 2.5, 12, 0.25],
-    ['roadCrateDist', 'Road crate: distance', 30, 200, 5],
     ['roadCrateKills', 'Road crate: kills', 1, 100, 1],
     ['roadCrateRing', 'Road crate: ring', 4, 40, 0.5],
     ['roadCrateWave', 'Road crate: wave', 0, 60, 1],
@@ -691,6 +744,19 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
   ...folder('Hit Direction', [
     ['hitMarkSec', 'Mark lasts (s)', 0.2, 5, 0.1],
     ['hitMarkMergeDeg', 'One mark within (degrees)', 5, 120, 5],
+  ]),
+  ...folder('World Titles', [
+    ['titleCrossSize', 'Crossing: letters (m)', 0.5, 20, 0.1],
+    ['titleCrossDist', 'Crossing: distance (m)', 15, 200, 1],
+    ['titleChargeSize', 'Obelisk: letters (m)', 0.5, 20, 0.1],
+    ['titleChargeDist', 'Obelisk: distance (m)', 15, 70, 1],
+    ['titleChargeFrom', 'Obelisk: appears within (m)', 50, 250, 5],
+    ['titleExitSize', 'Get out: letters (m)', 0.5, 20, 0.1],
+    ['titleExitDist', 'Get out: distance (m)', 15, 120, 1],
+    ['titleSeenSec', 'Seen before it fades (s)', 0, 10, 0.1],
+    ['titleFadeSec', 'Fade (s)', 0.1, 15, 0.1],
+    ['titleHudMaxSec', 'HUD back by (s)', 0, 30, 0.5],
+    ['titleNear', 'Gone within (m)', 0, 40, 1],
   ]),
   ...folder('Tutorials', [
     ['hintShowSec', 'On screen (s)', 1, 15, 0.5],

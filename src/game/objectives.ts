@@ -5,6 +5,7 @@ import { ExitBreach, findExitBreachSpot } from '../world/exitBreach';
 import { BEAM_WAKE, createColumnMaterial } from '../world/objectiveShaders';
 import { ObeliskAltar } from '../world/obeliskAltar';
 import { SharedPropAssets } from '../world/props';
+import { Souls } from '../world/souls';
 import { WorldParams } from '../world/types';
 import { GameplayConfig } from './gameConfig';
 import { RunState } from './runState';
@@ -20,6 +21,13 @@ const RAY_FADE = 2.5;
 const RAY_OPACITY = 0.7;
 /** The beam flares to this as it wakes, then settles at 1. */
 const WAKE_FLARE = 1.8;
+/** The burning doorway of the Obelisk that souls fly into: meters up, and out from its middle. They come in from this far in front. */
+const DOOR_UP = 14.5;
+const DOOR_OUT = 14.5;
+const DOOR_AHEAD = 12;
+/** What one soul adds to the glow of the doorway, and how fast that is gone again (per second). */
+const SOUL_FLARE = 0.8;
+const SOUL_FLARE_FADE = 5;
 const UP = new THREE.Vector3(0, 1, 0);
 
 /**
@@ -38,6 +46,19 @@ export class ObjectiveSystem {
   public onLightning?: () => void;
   /** The light from the captured POI has reached the Obelisk. */
   public onWake?: () => void;
+
+  /** A soul leaves a body, and one goes into the Obelisk, which is this full, 0 to 1. */
+  public onSoulRise?: (x: number, y: number, z: number) => void;
+  public onSoulTaken?: (at: THREE.Vector3, fill: number) => void;
+
+  private readonly souls: Souls;
+  private soulsOut = 0;
+  private readonly door = new THREE.Vector3();
+  private readonly doorFrom = new THREE.Vector3();
+  /** The doorway and the slit above it, and how they look with nothing in them. */
+  private readonly core: THREE.MeshBasicMaterial;
+  private readonly coreColor: THREE.Color;
+  private flare = 0;
 
   private readonly run: RunState;
   private readonly cfg: GameplayConfig;
@@ -62,6 +83,14 @@ export class ObjectiveSystem {
     this.run = run;
     this.cfg = cfg;
     this.altar = new ObeliskAltar(assets);
+    this.core = assets.glowCoreMat;
+    this.coreColor = this.core.color.clone();
+    this.souls = new Souls(scene);
+    this.souls.onArrive = () => {
+      this.soulsOut--;
+      this.flare = 1;
+      this.onSoulTaken?.(this.door, run.captureProgress);
+    };
     this.ray.frustumCulled = false;
     this.ray.renderOrder = 21;
     this.ray.visible = false;
@@ -75,6 +104,9 @@ export class ObjectiveSystem {
         this.breach.group.visible = false;
         this.rayAge = -1;
         this.ray.visible = false;
+        this.souls.clear();
+        this.soulsOut = 0;
+        this.flare = 0;
       }
       if (to === 'reliquary') BEAM_WAKE.value = run.obeliskAwake(cfg) ? 1 : cfg.obeliskSleepGlow;
     });
@@ -93,6 +125,11 @@ export class ObjectiveSystem {
     // The bastion leaves its entrance side open, which faces back along the end of the path
     const end = layout.samplePathAt(1);
     this.altar.place(layout.obeliskPos.x, layout.obeliskPos.z, -end.dirX, -end.dirZ, this.cfg.captureRing, this.groundY);
+    const ob = layout.obeliskPos;
+    const out = this.altar.outward;
+    // The Obelisk stands on the plain ground, water or not
+    this.door.set(ob.x + out.x * DOOR_OUT, sampler.groundHeight(ob.x, ob.z, params) + DOOR_UP, ob.z + out.y * DOOR_OUT);
+    this.doorFrom.set(out.x * DOOR_AHEAD, 0, out.y * DOOR_AHEAD);
     const p = this.altar.position;
     collisions.addCircle(p.x, p.z, ObeliskAltar.COLLIDER_RADIUS, p.y + ObeliskAltar.COLLIDER_HEIGHT);
     if (this.run.phase === 'extract') this.spawnBreach();
@@ -113,7 +150,12 @@ export class ObjectiveSystem {
     const { run, cfg, ray } = this;
     if (run.isLive) {
       const coming = this.rayAge >= 0 && this.rayAge < cfg.wakeRaySec;
-      const glow = run.obeliskAwake(cfg) && !coming ? 1 : cfg.obeliskSleepGlow;
+      // The fuller, the brighter, until the relic is taken out
+      const fill = run.phase === 'holdout' || run.phase === 'relic_dropped' ? run.captureProgress : 0;
+      this.flare *= Math.exp(-SOUL_FLARE_FADE * dt);
+      const heat = cfg.obeliskFillGlow * fill;
+      this.core.color.copy(this.coreColor).multiplyScalar(1 + heat + this.flare * SOUL_FLARE * (0.3 + heat));
+      const glow = run.obeliskAwake(cfg) && !coming ? 1 + heat * (0.5 + 0.3 * this.flare) : cfg.obeliskSleepGlow;
       BEAM_WAKE.value += (glow - BEAM_WAKE.value) * Math.min(1, dt * 1.5);
     }
     if (this.rayAge < 0) return;
@@ -132,12 +174,20 @@ export class ObjectiveSystem {
     u.uOpacity.value = RAY_OPACITY * Math.max(0, 1 - fade);
   }
 
-  /** A kill while standing in the ring charges the capture. */
-  public addKill(): void {
+  /** The Obelisk is awake, and the light that woke it has arrived. */
+  public get awake(): boolean {
+    return this.run.obeliskAwake(this.cfg) && !(this.rayAge >= 0 && this.rayAge < this.cfg.wakeRaySec);
+  }
+
+  /** A kill while standing in the ring charges the capture. The soul flies in, and the last one brings the relic. */
+  public addKill(x: number, y: number, z: number): void {
     const { run, cfg } = this;
-    if (run.phase !== 'holdout' || !this.inZone) return;
+    if (run.phase !== 'holdout' || !this.inZone || run.captureProgress >= 1) return;
     run.captureProgress = Math.min(1, run.captureProgress + 1 / cfg.captureKills);
     this.altar.flashRing();
+    if (!this.souls.send(x, y, z, this.door, 0, this.doorFrom)) return;
+    this.soulsOut++;
+    this.onSoulRise?.(x, y, z);
   }
 
   /** Handles the interact key. Returns true if it was used here. */
@@ -180,17 +230,18 @@ export class ObjectiveSystem {
     this.inZone = false;
     this.targetDistance = 0;
     const altarDist = this.distTo(altar.position, playerPos);
+    this.souls.update(dt, cfg.soulRiseSec, cfg.soulFlySec);
 
     switch (run.phase) {
       case 'explore':
         this.targetDistance = altarDist;
-        if (altarDist <= cfg.altarInteractRadius && run.obeliskAwake(cfg)) this.prompt = 'Activate Obelisk';
+        if (altarDist <= cfg.altarInteractRadius && run.obeliskAwake(cfg)) this.prompt = 'Charge the Relic';
         break;
       case 'holdout': {
         this.targetDistance = altarDist;
         this.inZone = altarDist <= cfg.captureRing;
         if (this.inZone) run.captureProgress = Math.min(1, run.captureProgress + dt / cfg.captureIdleSec);
-        if (run.captureProgress >= 1 && run.transition('relic_dropped')) {
+        if (run.captureProgress >= 1 && this.soulsOut <= 0 && run.transition('relic_dropped')) {
           this.relicTimer = cfg.relicPickupDelay;
           altar.strikeLightning();
           altar.setRelicVisible(true);

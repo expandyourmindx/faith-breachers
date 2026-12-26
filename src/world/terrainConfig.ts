@@ -415,3 +415,20 @@ export const FRONT = {
   lampGap: 22,
   wireOut: 7.5,
 };
+
+/** The Roadside Graves, the first stop of every run. Meters. */
+export const GRAVES = {
+  radius: 13,
+  /** How far along the road it may lie, nearest first, and how far beside it. */
+  along: [66, 138],
+  offRoad: [21, 37],
+  /** From the middle of any POI, so no two crates' rings touch. */
+  fromPois: 70,
+  /** It faces the road this much closer to the breach. */
+  turnBack: 16,
+  aboveWater: 0.9,
+  /** Over this distance its flat ground meets the land around it. */
+  slope: 9,
+  /** What walls, trees and trenches keep off its edge. */
+  margin: 4,
+} as const;

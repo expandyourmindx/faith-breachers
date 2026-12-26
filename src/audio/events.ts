@@ -103,11 +103,22 @@ export interface AudioEventMap {
   'power:refill': Record<string, never>;
   /** Moments of a run. See runSounds.ts. */
   'portal:cross': object;
+  /** A text stands up in the world (titles.ts), one event each. */
+  'title:cross': { position: Vec3Like };
+  'title:charge': { position: Vec3Like };
+  'title:exit': { position: Vec3Like };
   'poi:captured': object;
   /** Killed inside a crate's ring: the soul leaves the body. */
   'soul:rise': { position: Vec3Like };
   /** A soul goes into the crate. `pitch` rises as it fills. */
   'soul:crate': { position: Vec3Like; pitch: number };
+  /** The same into the Obelisk, during the holdout. */
+  'soul:obelisk': { position: Vec3Like; pitch: number };
+  /** The stat machine: a lever goes down, a prize (`pitch` rises with its size), a power, and too little XP. */
+  'slot:pull': { position: Vec3Like };
+  'slot:win': { position: Vec3Like; pitch: number };
+  'slot:jackpot': { position: Vec3Like };
+  'slot:broke': { position: Vec3Like };
   /** The light of the first captured POI reaches the Obelisk. */
   'obelisk:awaken': object;
   'altar:start': object;

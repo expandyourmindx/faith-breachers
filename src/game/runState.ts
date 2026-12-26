@@ -1,4 +1,5 @@
 import { GameplayConfig, xpToNext } from './gameConfig';
+import { slotCost } from './slots';
 
 /**
  * Core run state machine. Systems subscribe instead of being wired through `main.ts`:
@@ -65,9 +66,11 @@ export class RunState {
   /** The horde's clock: everything that gets harder with time reads this. Runs ahead once the altar is lit. */
   public hordeSec = 0;
   public kills = 0;
-  /** XP is spent on each level-up; how much a level costs comes from `xpToNext()` in gameConfig. */
+  /** With stat machines: 1 and one more per pull, and the XP not spent yet. Else levels cost `xpToNext()` and come by themselves. */
   public level = 1;
   public xp = 0;
+  /** With stat machines: XP collected since the exit opened, which goes to the relic. */
+  public fedXp = 0;
   /** Lowest rarity the altar's relic can have, raised by staying after the exit opens. Indexes `RELIC_RARITIES`. */
   public relicTier = 0;
   /** Layers of Heaven already broken (`Ascension`). Set before the run starts. */
@@ -113,6 +116,7 @@ export class RunState {
       this.kills = 0;
       this.level = 1;
       this.xp = 0;
+      this.fedXp = 0;
       this.relicTier = 0;
       this.poisTaken = 0;
       this.captureProgress = 0;
@@ -136,20 +140,50 @@ export class RunState {
     this.emit('player:kill', { kills: this.kills });
   }
 
-  /** The exit stands open and the player is still here at the max level: XP feeds the relic. */
+  /** The exit stands open and the player is still here, at the max level if there are levels: XP feeds the relic. */
   public feeding(cfg: GameplayConfig): boolean {
-    return this.phase === 'extract' && this.exitOpensIn <= 0 && this.level >= cfg.maxLevel;
+    return this.phase === 'extract' && this.exitOpensIn <= 0 && (cfg.statMachines || this.level >= cfg.maxLevel);
   }
 
-  /** XP the next level costs, or the relic's next rarity while `feeding`. 0 when there is nothing to buy. */
+  /** XP the next pull or level costs, or the relic's next rarity while `feeding`. 0 when there is nothing to buy. */
   public nextCost(cfg: GameplayConfig): number {
-    if (this.level < cfg.maxLevel) return xpToNext(cfg, this.level);
+    if (cfg.statMachines ? !this.feeding(cfg) : this.level < cfg.maxLevel) return cfg.statMachines ? slotCost(cfg, this.level - 1) : xpToNext(cfg, this.level);
     if (!this.feeding(cfg) || this.relicTier >= 3) return 0;
     return Math.max(1, this.relicTier === 0 ? cfg.relicFeedRare : this.relicTier === 1 ? cfg.relicFeedEpic : cfg.relicFeedLegendary);
   }
 
-  /** Adds XP and pays for as many levels as it covers. Past the max level it feeds the relic, or is lost. */
+  /** What counts towards `nextCost()`. */
+  public purse(cfg: GameplayConfig): number {
+    return cfg.statMachines && this.feeding(cfg) ? this.fedXp : this.xp;
+  }
+
+  /** Pays for one pull at a stat machine, if there is enough. */
+  public payPull(cfg: GameplayConfig): boolean {
+    const cost = slotCost(cfg, this.level - 1);
+    if (this.xp < cost) return false;
+    this.xp -= cost;
+    this.level++;
+    return true;
+  }
+
+  /**
+   * Adds XP. With stat machines it is saved up for them, until the exit opens and it feeds the relic. Else it pays for
+   * as many levels as it covers. Past the max level it feeds the relic, or is lost.
+   */
   public addXp(amount: number, cfg: GameplayConfig): void {
+    if (cfg.statMachines) {
+      if (!this.feeding(cfg)) {
+        this.xp += amount;
+        return;
+      }
+      this.fedXp += amount;
+      for (let cost = this.nextCost(cfg); cost > 0 && this.fedXp >= cost; cost = this.nextCost(cfg)) {
+        this.fedXp -= cost;
+        this.relicTier++;
+        this.emit('relic:fed', { tier: this.relicTier });
+      }
+      return;
+    }
     this.xp += amount;
     for (let cost = this.nextCost(cfg); cost > 0 && this.xp >= cost; cost = this.nextCost(cfg)) {
       this.xp -= cost;

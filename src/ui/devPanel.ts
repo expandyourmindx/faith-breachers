@@ -104,6 +104,7 @@ export class DevPanel {
       folder.add(config, s.key, s.min, s.max, s.step).name(s.label).onChange(cb.onChange);
     }
     folders.get('XP & Levels')?.add(config, 'killHealOn').name('Heal on kill').onChange(cb.onChange);
+    folders.get('Stat Machine')?.add(config, 'statMachines').name('On (off: cards)').onChange(cb.onChange);
     folders.get('Closing Gas')?.add(config, 'gasMainRun').name('Also in the main run');
     folders.get('Hosts')?.add(config, 'hostSpawnInView').name('Only in view').onChange(cb.onChange);
     folders.get('Run')?.add(config, 'exploreEnemyPatrols').name('POI patrols');

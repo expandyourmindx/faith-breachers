@@ -117,6 +117,9 @@ export function checkMap(sampler: WorldSampler, params: WorldParams): MapReport 
   };
   if (!near(layout.obeliskPos.x, layout.obeliskPos.z)) problems.push('Obelisk out of reach');
 
+  if (!sampler.graves) problems.push('no room for the graves');
+  else if (!near(sampler.graves.center.x, sampler.graves.center.z)) problems.push('graves out of reach');
+
   let padStep = 0;
   for (const poi of sampler.pois) {
     if (!near(poi.center.x, poi.center.z)) problems.push('POI out of reach');

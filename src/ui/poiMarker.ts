@@ -23,6 +23,7 @@ export class PoiMarker {
   private lastX = NaN;
   private lastY = NaN;
   private lastTurn = NaN;
+  private lastOpacity = '';
 
   constructor() {
     this.root.id = 'poi-marker';
@@ -34,9 +35,11 @@ export class PoiMarker {
     document.getElementById('player-hud')!.appendChild(this.root);
   }
 
-  public update(target: { name: string; crate: { position: THREE.Vector3 } } | null, camera: THREE.PerspectiveCamera): void {
+  public update(target: { name: string; crate: { position: THREE.Vector3 } } | null, camera: THREE.PerspectiveCamera, opacity: number): void {
     if (this.root.hidden !== !target) this.root.hidden = !target;
     if (!target) return;
+    const shown = opacity.toFixed(2);
+    if (shown !== this.lastOpacity) this.root.style.opacity = this.lastOpacity = shown;
     const p = target.crate.position;
     const dist = Math.round(Math.hypot(p.x - camera.position.x, p.z - camera.position.z));
     if (target.name !== this.shownName) this.name.textContent = this.shownName = target.name;

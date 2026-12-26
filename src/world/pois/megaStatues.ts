@@ -82,6 +82,15 @@ export class MegaStatuesPOI {
     return Math.abs(along) <= this.length * 0.5 + 8 + margin && perp <= this.corridorHalfWidth + 16 + margin;
   }
 
+  /** Whether (x, z) lies in the robes to either side of the corridor. */
+  public inRobes(x: number, z: number): boolean {
+    const dx = x - this.center.x;
+    const dz = z - this.center.z;
+    const along = dx * this.forward.x + dz * this.forward.z;
+    const perp = Math.abs(-dx * this.forward.z + dz * this.forward.x);
+    return Math.abs(along) <= this.length / 2 + 2 && perp > this.corridorHalfWidth && perp < this.corridorHalfWidth + 16;
+  }
+
   /** Returns 0..1 weight for the short worn spur trail linking the main road to the canyon mouth */
   public getSpurPathFactor(x: number, z: number): number {
     const vx = this.entrance.x - this.roadLink.x;

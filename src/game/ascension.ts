@@ -17,7 +17,7 @@ export interface BoonDef {
 /** Most of these must be worth taking for someone who never carries a relic. */
 export const BOONS: readonly BoonDef[] = [
   { id: 'oldSoldier', name: 'Old Soldier', effect: 'Begin every run by choosing a power', note: 'On top of those at levels' },
-  { id: 'openEyes', name: 'Open Eyes', effect: 'Every level-up offers one more choice', note: 'Powers too' },
+  { id: 'openEyes', name: 'Open Eyes', effect: 'Luckier pulls at every stat machine', note: 'And one more card, where there are cards' },
   { id: 'secondHand', name: 'Second Hand', effect: 'Carry two relics into a run', note: 'Dying still loses both' },
 ];
 

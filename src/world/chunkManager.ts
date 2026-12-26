@@ -102,6 +102,7 @@ export class ChunkManager {
   private crashedAirshipGroup: THREE.Group | null = null;
   private bombedTempleGroup: THREE.Group | null = null;
   private hangingTreeGroup: THREE.Group | null = null;
+  private gravesGroup: THREE.Group | null = null;
   private trainDepotGroup: THREE.Group | null = null;
   private prowGroup: THREE.Group | null = null;
   private forestGroup: THREE.Group | null = null;
@@ -350,7 +351,7 @@ export class ChunkManager {
   public get poiGroups(): THREE.Object3D[] {
     return [
       this.megaStatuesGroup, this.radarArrayGroup, this.battleLineGroup, this.crashedAirshipGroup,
-      this.bombedTempleGroup, this.hangingTreeGroup, this.trainDepotGroup,
+      this.bombedTempleGroup, this.hangingTreeGroup, this.trainDepotGroup, this.gravesGroup,
     ].filter((g): g is THREE.Group => g !== null);
   }
 
@@ -429,6 +430,11 @@ export class ChunkManager {
     if (this.hangingTreeGroup) {
       this.scene.remove(this.hangingTreeGroup);
       this.hangingTreeGroup = null;
+    }
+
+    if (this.gravesGroup) {
+      this.scene.remove(this.gravesGroup);
+      this.gravesGroup = null;
     }
 
     if (this.trainDepotGroup) {
@@ -534,6 +540,11 @@ export class ChunkManager {
       this.scene.add(this.hangingTreeGroup);
     }
 
+    if (this.sampler.graves) {
+      this.gravesGroup = this.sampler.graves.buildGroup(this.assets, this.sampler.seedNum, this.collisions);
+      this.scene.add(this.gravesGroup);
+    }
+
     if (this.sampler.trainDepot) {
       this.trainDepotGroup = this.sampler.trainDepot.buildGroup(
         this.assets,
@@ -608,6 +619,7 @@ export class ChunkManager {
     if (this.bombedTempleGroup) applySharedFogToGroup(this.bombedTempleGroup);
     if (this.hangingTreeGroup) applySharedFogToGroup(this.hangingTreeGroup);
     if (this.trainDepotGroup) applySharedFogToGroup(this.trainDepotGroup);
+    if (this.gravesGroup) applySharedFogToGroup(this.gravesGroup);
 
     return this.chunks.size;
   }
@@ -974,6 +986,7 @@ export class ChunkManager {
     if (this.sampler.crashedAirship?.isInside(x, z, 8)) return true;
     if (this.sampler.bombedTemple?.isInside(x, z, 8)) return true;
     if (this.sampler.hangingTree?.isInside(x, z, 8)) return true;
+    if (this.sampler.graves?.isInside(x, z, 3)) return true;
     if (this.sampler.trainDepot?.isInside(x, z, 8)) return true;
     if (this.sampler.trainDepot && this.sampler.trainDepot.getTrackFactor(x, z) > 0.1) return true;
     const layout = this.sampler.layout;
@@ -1022,6 +1035,7 @@ export class ChunkManager {
         if (this.sampler.crashedAirship?.isInside(wx, wz, 22)) continue;
         if (this.sampler.bombedTemple?.isInside(wx, wz, 22)) continue;
         if (this.sampler.hangingTree?.isInside(wx, wz, 22)) continue;
+        if (this.sampler.graves?.isInside(wx, wz, 26)) continue;
         if (this.sampler.trainDepot?.isInside(wx, wz, 24)) continue;
         if (this.sampler.layout) {
           const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);
@@ -1074,6 +1088,7 @@ export class ChunkManager {
     if (this.sampler.crashedAirship?.isInside(wx, wz, 22)) return null;
     if (this.sampler.bombedTemple?.isInside(wx, wz, 22)) return null;
     if (this.sampler.hangingTree?.isInside(wx, wz, 22)) return null;
+    if (this.sampler.graves?.isInside(wx, wz, 26)) return null;
     if (this.sampler.trainDepot?.isInside(wx, wz, 24)) return null;
     if (this.sampler.layout) {
       const dObs = Math.hypot(wx - this.sampler.layout.obeliskPos.x, wz - this.sampler.layout.obeliskPos.z);

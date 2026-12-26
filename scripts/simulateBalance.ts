@@ -1,5 +1,6 @@
 /**
  * Headless balance check: `npm run sim`. `-- builds`, `relic`, `stay` or `layers` prints only that table, so they can run at once.
+ * `cards` after it plays with level-up cards instead of the stat machine.
  *
  * Plays whole runs with the real loadout, upgrade, XP and wave code. Only the player is a model:
  * a fixed accuracy, no powers, and Hosts that get to touch it once it cannot keep up. Use it to compare
@@ -10,12 +11,14 @@ import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, scaleByTime } from '../src/gam
 import { contactDamage, HOST_TYPES, hostTypeIndex } from '../src/game/enemyTypes';
 import { Loadout } from '../src/game/loadout';
 import { RunState } from '../src/game/runState';
-import { isPowerLevel } from '../src/game/powers';
+import { isPowerLevel, noPowers } from '../src/game/powers';
+import { SlotLever, SlotLuck } from '../src/game/slots';
 import { rollDraft, UpgradeDef, UpgradeId } from '../src/game/upgrades';
 import { WaveDirector } from '../src/game/waveDirector';
 import { RARITIES, rollWeapon, WEAPONS, WeaponDrop } from '../src/game/weapons';
 
 const cfg: GameplayConfig = { ...DEFAULT_GAMEPLAY_CONFIG, ...savedGameplay };
+if (process.argv.includes('cards')) cfg.statMachines = false;
 
 const ACCURACY = 0.7;
 const ENGAGE_DIST = 35; // meters at which the player starts shooting them
@@ -25,6 +28,9 @@ const SHARD_SHARE = 0.65; // of the shards get collected, plus a bit for each pi
 const SHARD_SHARE_UP = 0.07;
 const SHARD_DELAY = 5;
 const POI_TIMES = [60, 165, 270];
+// The stat machine: how often the player gets to one, and spends all they have. Not during the holdout or the escape
+const MACHINE_FIRST_SEC = 60;
+const MACHINE_EVERY_SEC = Number(process.argv.find((a) => a.startsWith('every='))?.slice(6)) || 90;
 const HOLDOUT_START = 540;
 const EXIT_WALK_SEC = 5; // from wherever the player waited to the exit, once it opens
 const RUSH_MINUTES = [1, 2, 4, 6, 8, 9, 10, 11]; // when the altar is lit, to see what taking the relic then costs
@@ -55,6 +61,8 @@ const prefer = (order: UpgradeId[]): Policy => (o) => {
 const DPS_ORDER: UpgradeId[] = ['damage', 'fireRate', 'magazine', 'reload'];
 
 const relic = (i: number): WeaponDrop => ({ def: WEAPONS[i], rarity: RARITIES[RARITIES.length - 1] });
+/** Which lever each build pulls. A machine leaves less to choose than cards do. */
+const levers = new Map<Policy, SlotLever | 'both' | null>();
 const BUILDS: Array<{ name: string; pick: Policy; crate: () => WeaponDrop | null }> = [
   { name: 'No upgrades, no crates', pick: () => null, crate: () => null },
   { name: 'All survival', pick: prefer(['armor', 'leech', 'maxHp', 'speed', 'dash']), crate: () => rollWeapon(cfg, rng) },
@@ -66,7 +74,10 @@ const BUILDS: Array<{ name: string; pick: Policy; crate: () => WeaponDrop | null
   { name: 'Lucky: all damage + Relic Vetterli', pick: prefer(DPS_ORDER), crate: () => relic(3) },
 ];
 
+BUILDS.forEach((b, i) => levers.set(b.pick, i === 0 ? null : i === 1 ? 'survival' : i === 2 ? 'both' : 'offense'));
+
 interface Result {
+  powers: number;
   poiSec: number; holdoutSec: number; endSec: number; kills: number; level: number; dps: number; killTimeRatio: number;
   escapeLost: number; escapeSwarmed: number; escapeLevel: number; escapeEnd: number; escapeDied: number; relicTier: number;
   capShare: number; overrunAt: number; damageTaken: number; healed: number; maxTime: number; level2: number; level10: number;
@@ -118,7 +129,30 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
     if (level === 10) level10 = t;
     cards++;
   });
+  const luck = new SlotLuck();
+  const owned = noPowers();
+  let nextVisit = MACHINE_FIRST_SEC;
+  /** Powers are only counted, like with cards. */
+  const visitMachine = (): void => {
+    const lever = levers.get(pick) ?? null;
+    if (lever === null || holdout || t < nextVisit || t > escapeAt) return;
+    nextVisit = t + MACHINE_EVERY_SEC;
+    for (;;) {
+      const side = lever === 'both' ? (run.level % 2 ? 'offense' : 'survival') : lever;
+      if (!luck.open(cfg, side, gun.stacks) || !run.payPull(cfg)) return;
+      healed += cfg.levelUpHeal;
+      if (run.level === 2) level2 = t;
+      if (run.level === 10) level10 = t;
+      const prize = luck.pull(cfg, side, gun.stacks, owned, rng)!;
+      if (prize.power) owned[prize.power.id] = true;
+      if (prize.upgrade) gun.addUpgrade(prize.upgrade.id, prize.amount);
+    }
+  };
   const pickCards = (): void => {
+    if (cfg.statMachines) {
+      visitMachine();
+      return;
+    }
     for (; cards > 0; cards--) {
       // Powers are not modelled: the pick is simply gone
       if (isPowerLevel(cfg, run.level - cards + 1)) continue;
@@ -252,13 +286,14 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
   }
   const base = new Loadout(cfg);
   return {
+    powers: Object.values(owned).filter(Boolean).length,
     escapeLost: taken - escapeTaken, escapeSwarmed: (capTime - escapeCap) / Math.max(DT, t - escapeAt), escapeLevel, escapeEnd: run.hordeSec / 60, escapeDied, relicTier: run.relicTier,
     poiSec: poiSec / POI_TIMES.length, holdoutSec, endSec: t, kills: run.kills, level: run.level, dps: gun.stats.sustainedDps, killTimeRatio: gun.stats.sustainedDps / base.stats.sustainedDps,
     capShare: capTime / t, overrunAt: overrunAt || t, damageTaken: taken, healed: healed + gun.bonusMaxHp, maxTime: Math.min(maxTime, t), level2, level10,
   };
 }
 
-const only = process.argv[2];
+const only = ['builds', 'relic', 'stay', 'layers'].find((a) => process.argv.includes(a));
 if (!only || only === 'builds') {
   console.log(`${RUNS} runs per build\n`);
   const rows = BUILDS.map((b) => {
@@ -269,6 +304,7 @@ if (!only || only === 'builds') {
       build: b.name,
       kills: Math.round(avg('kills')),
       level: Number(avg('level').toFixed(1)),
+      ...(cfg.statMachines ? { powers: Number(avg('powers').toFixed(1)) } : {}),
       'level 2 at (s)': Math.round(avg('level2')),
       'level 10 at (s)': Math.round(avg('level10')),
       'max level at (s)': Math.round(avg('maxTime')),

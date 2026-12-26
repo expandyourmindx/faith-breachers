@@ -9,11 +9,8 @@ import { GameplayConfig, scaleByTime } from './gameConfig';
 import { RunState } from './runState';
 import { rollWeapon, WEAPONS, WeaponDrop } from './weapons';
 
-/** Six POIs, and the crate on the road. */
+/** Six POIs, and the Roadside Graves. */
 const MAX_SITES = 7;
-/** The crate on the road: how far from its spot it may end up, and how far from rock it stays. Meters. */
-const ROAD_SEARCH = 30;
-const ROAD_WALL_ROOM = 5;
 /** How much of the crate's surroundings must be clear, best first. */
 const CLEARANCE_PASSES = [6, 4.5, 3, 2.2];
 /** Meters the ground may rise or fall across the crate. */
@@ -29,7 +26,7 @@ const DISPLAY_RANGE = 90;
 interface Site {
   crate: PoiCrate;
   name: string;
-  /** On the road: a gun early on. No POI, and too close by to evolve a power at. */
+  /** Beside the road: a gun early on. No POI, and too close by to evolve a power at. */
   road: boolean;
   active: boolean;
   progress: number;
@@ -172,38 +169,23 @@ export class PoiCaptureSystem {
       );
       collisions.addCircle(spot.x, spot.z, PoiCrate.COLLIDER_RADIUS, spot.y + PoiCrate.COLLIDER_HEIGHT);
     });
-    this.placeRoadCrate(this.sites[pois.length], sampler, params, collisions, poiGroups);
+    this.placeRoadCrate(this.sites[pois.length], sampler, params, collisions);
   }
 
-  /** After the others: its ring must not touch theirs. */
-  private placeRoadCrate(
-    site: Site, sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld, poiGroups: THREE.Object3D[]
-  ): void {
-    const { cfg } = this;
-    site.name = 'Supply Crate';
+  /** In the Roadside Graves, which keep its spot free. */
+  private placeRoadCrate(site: Site, sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld): void {
+    const { graves } = sampler;
+    site.name = 'Roadside Graves';
     site.road = true;
-    site.active = false;
-    site.crate.group.visible = false;
-    if (!sampler.layout) return;
-    const rings = cfg.poiRing + cfg.roadCrateRing;
-    const fits = (x: number, z: number): boolean =>
-      (sampler.walls?.distance(x, z) ?? Infinity) > ROAD_WALL_ROOM &&
-      !((sampler.land?.trench?.(x, z) ?? 0) > 0) &&
-      !this.sites.some((s) => s.active && Math.hypot(s.crate.position.x - x, s.crate.position.z - z) < rings);
-    // Where the road offers nothing, a little further along it
-    for (let d = cfg.roadCrateDist; d < cfg.roadCrateDist + 80; d += 20) {
-      const at = sampler.layout.samplePathAtDist(d);
-      const spot = this.findSpot(at.x, at.z, ROAD_SEARCH, sampler, params, collisions, poiGroups, fits);
-      if (!spot) continue;
-      site.active = true;
-      site.crate.group.visible = true;
-      site.crate.place(spot.x, spot.y, spot.z, Math.atan2(-at.dirX, -at.dirZ), cfg.roadCrateRing, (x, z) =>
-        Math.max(sampler.groundHeight(x, z, params), params.waterLevel)
-      );
-      collisions.addCircle(spot.x, spot.z, PoiCrate.COLLIDER_RADIUS, spot.y + PoiCrate.COLLIDER_HEIGHT);
+    site.active = site.crate.group.visible = graves !== null;
+    if (!graves) {
+      console.warn('[World] No room for the Roadside Graves');
       return;
     }
-    console.warn('[World] No room for the crate on the road');
+    const { x, z } = graves.crate;
+    const y = sampler.groundHeight(x, z, params);
+    site.crate.place(x, y, z, graves.yaw, this.cfg.roadCrateRing, (px, pz) => Math.max(sampler.groundHeight(px, pz, params), params.waterLevel));
+    collisions.addCircle(x, z, PoiCrate.COLLIDER_RADIUS, y + PoiCrate.COLLIDER_HEIGHT);
   }
 
   private ringOf(s: Site): number {
@@ -213,7 +195,7 @@ export class PoiCaptureSystem {
   /** Spirals out from the center to the first open, level, dry spot with clear sky above it, or null. */
   private findSpot(
     cx: number, cz: number, maxR: number, sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld,
-    poiGroups: THREE.Object3D[], fits?: (x: number, z: number) => boolean
+    poiGroups: THREE.Object3D[]
   ): { x: number; y: number; z: number } | null {
     const heightAt = (x: number, z: number): number => sampler.groundHeight(x, z, params);
     // Not everything solid has a collider (the airship's hull, for one), so look down through the real meshes too
@@ -236,7 +218,7 @@ export class PoiCaptureSystem {
           const a = facing + (k / n) * Math.PI * 2;
           const x = cx + Math.cos(a) * r;
           const z = cz + Math.sin(a) * r;
-          if (!collisions.isAreaClear(x, z, clear) || (fits && !fits(x, z))) continue;
+          if (!collisions.isAreaClear(x, z, clear)) continue;
           const y = heightAt(x, z);
           if (y < params.waterLevel + 0.4) continue;
           let lo = y;

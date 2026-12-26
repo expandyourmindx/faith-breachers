@@ -13,3 +13,5 @@ Third-party 3D models. The game changes how some of them look and move (material
 | [Wooden Table](https://sketchfab.com/3d-models/wooden-table-0dc1c7d6cbab4d74bef7c4f82abf2caf) | [FlukierJupiter](https://sketchfab.com/FlukierJupiter) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 
 From [Poly Haven](https://polyhaven.com/models), [CC0](https://creativecommons.org/publicdomain/zero/1.0/) (no credit required): Caged Hanging Light, over the war table. The Reliquary's models live in `public/models/hq/`.
+
+Font: [Anton](https://github.com/google/fonts/tree/main/ofl/anton), © 2020 The Anton Project Authors, [SIL Open Font License 1.1](https://openfontlicense.org). The license text is in `public/fonts/Anton-OFL.txt` and must ship with the font.

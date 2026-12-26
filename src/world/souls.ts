@@ -7,8 +7,8 @@ const COLOR = new THREE.Color(0.4, 0.58, 0.62);
 /** Meters above the feet where it leaves the body, and how far it rises before it sets off. */
 const CHEST = 1.1;
 const RISE = 1.9;
-/** It dives into the crate from this high above it. */
-const DIVE = 7;
+/** It dives into a crate from this high above it. */
+const DIVE = { x: 0, y: 7, z: 0 };
 /** Widest turn of the spiral it flies in, meters, and how many turns. */
 const SWIRL = 1.3;
 const TURNS = 2.2;
@@ -16,6 +16,8 @@ const TURNS = 2.2;
 interface Soul {
   /** What it flies to, or null while unused. */
   to: { readonly x: number; readonly y: number; readonly z: number } | null;
+  /** Where it comes in from, seen from there: over a crate, or out in front of a wall. */
+  from: { readonly x: number; readonly y: number; readonly z: number };
   id: number;
   x: number;
   y: number;
@@ -53,7 +55,7 @@ function createSoulGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-/** Souls of those killed in a ring, on their way into its crate. One draw call, and nothing allocated once running. */
+/** Souls of those killed in a ring, on their way into its crate or the Obelisk. One draw call, and nothing allocated once running. */
 export class Souls {
   /** One has reached what it flew to. `id` is what `send` was given. */
   public onArrive?: (id: number) => void;
@@ -71,7 +73,7 @@ export class Souls {
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 22;
-    for (let i = 0; i < CAPACITY; i++) this.souls.push({ to: null, id: 0, x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0, age: 0, turn: 0, size: 1 });
+    for (let i = 0; i < CAPACITY; i++) this.souls.push({ to: null, from: DIVE, id: 0, x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0, age: 0, turn: 0, size: 1 });
     scene.add(this.mesh);
     this.update(0, 1, 1);
   }
@@ -81,10 +83,11 @@ export class Souls {
   }
 
   /** From the feet of a body at (x, y, z). `to` is read every frame. False if too many are out. */
-  public send(x: number, y: number, z: number, to: { readonly x: number; readonly y: number; readonly z: number }, id: number): boolean {
+  public send(x: number, y: number, z: number, to: { readonly x: number; readonly y: number; readonly z: number }, id: number, from: Soul['from'] = DIVE): boolean {
     const s = this.souls.find((o) => !o.to);
     if (!s) return false;
     s.to = to;
+    s.from = from;
     s.id = id;
     s.x = s.px = x;
     s.y = s.py = y + CHEST;
@@ -117,16 +120,16 @@ export class Souls {
       let z = s.z;
       let size = s.size * (0.25 + 0.75 * up);
       if (k > 0) {
-        // Slow at first, then sucked in: along a curve that ends straight above the crate, spiralling around it
+        // Slow at first, then sucked in: along a curve through `from`, spiralling around it
         const e = k * k * (1.6 - 0.6 * k);
         const a = (1 - e) * (1 - e);
         const b = 2 * e * (1 - e);
         const c = e * e;
         const wide = SWIRL * Math.sin(Math.PI * e);
         const turn = s.turn + e * TURNS * Math.PI * 2;
-        x = s.x * a + to.x * b + to.x * c + Math.cos(turn) * wide;
-        y = top * a + (to.y + DIVE) * b + to.y * c;
-        z = s.z * a + to.z * b + to.z * c + Math.sin(turn) * wide;
+        x = s.x * a + (to.x + s.from.x) * b + to.x * c + Math.cos(turn) * wide;
+        y = top * a + (to.y + s.from.y) * b + to.y * c;
+        z = s.z * a + (to.z + s.from.z) * b + to.z * c + Math.sin(turn) * wide;
         size *= 1 - 0.6 * e * e;
       }
       // Nose along the way it moves

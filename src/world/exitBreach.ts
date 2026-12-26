@@ -38,7 +38,7 @@ export function findExitBreachSpot(
   const maxR = GAS_START_RADIUS - EDGE_MARGIN;
   const pois = [
     sampler.megaStatues, sampler.radarArray, sampler.battleLine, sampler.crashedAirship,
-    sampler.bombedTemple, sampler.hangingTree, sampler.trainDepot,
+    sampler.bombedTemple, sampler.hangingTree, sampler.trainDepot, sampler.graves,
   ];
   const minDrySurface = params.waterLevel + 0.4;
 

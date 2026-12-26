@@ -1,6 +1,5 @@
 import { GasZone } from '../game/gasZone';
 import type { HintDef } from '../game/hints';
-import { POWERS } from '../game/powers';
 import { Loadout } from '../game/loadout';
 import { RunState } from '../game/runState';
 import { RELIC_RARITIES, RELICS, rarityOf } from '../game/relics';
@@ -9,7 +8,7 @@ import type { PlayerRelics } from '../player/relics';
 const OBJECTIVE_TEXT: Record<RunState['phase'], string> = {
   menu: '',
   reliquary: 'Cross the breach',
-  explore: 'Reach the Obelisk',
+  explore: 'Extract with the Relic',
   holdout: 'Kill inside the ring',
   relic_dropped: 'Take the Relic',
   extract: 'Reach the exit breach',
@@ -22,8 +21,19 @@ export interface PlayerHudFrame {
   /** Bloodied Grail's shield, on top of HP. */
   shield: number;
   maxHp: number;
+  /** XP towards `xpToNext`. With a stat machine it can hold more than that. */
+  xp: number;
   /** 0 when XP has nothing left to buy. */
   xpToNext: number;
+  /** Within reach of a stat machine: XP still missing for a pull, percent chance of a power, and which levers have anything left. */
+  atMachine: boolean;
+  pullMissing: number;
+  pullChance: number;
+  attackOpen: boolean;
+  survivalOpen: boolean;
+  /** The way to the closest stat machine, in eighths clockwise from ahead. -1 meters: there is none. */
+  machineMeters: number;
+  machineDir: number;
   /** The exit is open and XP raises the relic's rarity. */
   feeding: boolean;
   /** POI ring in progress, or null. */
@@ -66,6 +76,10 @@ export class PlayerHud {
         <div data-el="gas" id="ph-gas"></div>
       </div>
       <div data-el="prompt" id="ph-prompt"><span class="kbd">E</span><span data-el="promptText"></span></div>
+      <div data-el="levers" id="ph-levers">
+        <div><span data-el="leverQ"><span class="kbd">Q</span> Attack</span><span data-el="leverE"><span class="kbd">E</span> Survival</span></div>
+        <small data-el="leverNote"></small>
+      </div>
       <div data-el="hint" id="ph-hint"><span class="kbd" data-el="hintKey"></span><span data-el="hintText"></span></div>
       <div id="ph-vitals">
         <div class="ph-line"><span>HP</span><span data-el="hp"></span></div>
@@ -75,7 +89,6 @@ export class PlayerHud {
       </div>
       <div id="ph-weapon">
         <div data-el="relic" id="ph-relic"></div>
-        <div data-el="powers" id="ph-powers"></div>
         <div data-el="weaponName" id="ph-weapon-name"></div>
         <div data-el="ammo" id="ph-ammo"><span data-el="ammoNow"></span><span data-el="ammoMax"></span></div>
       </div>`;
@@ -169,7 +182,6 @@ export class PlayerHud {
       const { def, rarity } = gun.weapon;
       e.weaponName.textContent = `${rarity.name} ${def.name}`;
       e.weaponName.style.color = rarity.color;
-      e.powers.textContent = POWERS.filter((p) => gun.powers[p.id]).map((p) => (gun.hasEvolved(p.id) ? `${p.name} +` : p.name)).join('\n');
       e.ammoMax.textContent = `/ ${gun.stats.magazine}`;
     }
     const reloading = gun.reloadLeft > 0;
@@ -228,6 +240,15 @@ export class PlayerHud {
       }
     }
 
+    if (this.changed('atMachine', f.atMachine)) e.levers.classList.toggle('on', f.atMachine);
+    if (f.atMachine) {
+      const poor = f.pullMissing > 0;
+      if (this.changed('leverQ', !poor && f.attackOpen)) e.leverQ.classList.toggle('off', poor || !f.attackOpen);
+      if (this.changed('leverE', !poor && f.survivalOpen)) e.leverE.classList.toggle('off', poor || !f.survivalOpen);
+      if (this.changed('leverNote', poor ? -f.pullMissing : f.xpToNext * 101 + f.pullChance)) {
+        e.leverNote.textContent = poor ? `${f.pullMissing} more XP needed` : `${f.xpToNext} XP${f.pullChance > 0 ? ` · ${f.pullChance}% chance of a power` : ''}`;
+      }
+    }
     if (this.changed('prompt', f.prompt ?? '')) {
       e.prompt.classList.toggle('on', f.prompt !== null);
       if (f.prompt) e.promptText.textContent = f.prompt;
@@ -244,15 +265,21 @@ export class PlayerHud {
       e.hpFill.classList.toggle('low', hp <= f.maxHp * 0.3);
     }
     if (this.changed('level', run.level)) e.level.textContent = `Level ${run.level}`;
-    const xpChanged = this.changed('xp', run.xp);
+    const xpChanged = this.changed('xp', f.xp);
+    // Enough for a pull: say where
+    const ready = f.machineMeters >= 0 && !f.feeding && f.xpToNext > 0 && f.xp >= f.xpToNext;
+    const way = ready ? Math.round(f.machineMeters / 5) * 8 + f.machineDir : -1;
+    const wayChanged = this.changed('machineWay', way);
+    if (this.changed('machineReady', ready)) e.xp.classList.toggle('ready', ready);
     const tierChanged = this.changed('relicTier', f.feeding ? run.relicTier : -1);
     if (tierChanged) e.xpFill.style.background = f.feeding ? RELIC_RARITIES[Math.min(RELIC_RARITIES.length - 1, run.relicTier + 1)].color : '';
-    if (this.changed('xpNext', f.xpToNext) || xpChanged || tierChanged) {
+    if (this.changed('xpNext', f.xpToNext) || xpChanged || tierChanged || wayChanged) {
       const max = f.xpToNext <= 0;
       if (max) e.xp.textContent = f.feeding ? 'Relic is Legendary. Leave!' : 'Max level';
-      else if (f.feeding) e.xp.textContent = `${RELIC_RARITIES[run.relicTier + 1].name} relic: ${run.xp} / ${f.xpToNext} XP`;
-      else e.xp.textContent = `${run.xp} / ${f.xpToNext} XP`;
-      e.xpFill.style.transform = `scaleX(${max ? 1 : Math.min(1, run.xp / f.xpToNext)})`;
+      else if (f.feeding) e.xp.textContent = `${RELIC_RARITIES[run.relicTier + 1].name} relic: ${f.xp} / ${f.xpToNext} XP`;
+      else if (ready) e.xp.textContent = `${f.xp} XP to spend ${COMPASS_ARROWS[f.machineDir]} ${Math.round(f.machineMeters / 5) * 5} m`;
+      else e.xp.textContent = `${f.xp} / ${f.xpToNext} XP`;
+      e.xpFill.style.transform = `scaleX(${max ? 1 : Math.min(1, f.xp / f.xpToNext)})`;
     }
   }
 }

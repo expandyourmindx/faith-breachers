@@ -38,6 +38,8 @@ export class Loadout {
   /** Which powers a crate has evolved. Only counts together with the power itself: use `hasEvolved`. */
   public readonly evolved: OwnedPowers = noPowers();
   public stats!: WeaponStats;
+  /** Damage per second, as a multiple of what the run started with: the gun and every upgrade together. */
+  public firepower = 1;
   public ammo = 0;
   /** Seconds left on the current reload, 0 when not reloading. */
   public reloadLeft = 0;
@@ -77,6 +79,7 @@ export class Loadout {
   /** Recomputes the derived stats. Call after editing the config live. */
   public recompute(): void {
     this.stats = computeWeaponStats(this.cfg, this.weapon, this.stacks);
+    this.firepower = this.stats.sustainedDps / computeWeaponStats(this.cfg, starterWeapon(this.cfg), emptyStacks()).sustainedDps;
     this.ammo = Math.min(this.ammo, this.maxAmmo);
     this.version++;
   }
@@ -92,8 +95,9 @@ export class Loadout {
     this.partRound = 0;
   }
 
-  public addUpgrade(id: UpgradeId): void {
-    this.stacks[id]++;
+  /** `amount` picks' worth: the stat machine also pays parts of one. */
+  public addUpgrade(id: UpgradeId, amount = 1): void {
+    this.stacks[id] += amount;
     this.recompute();
   }
 
@@ -189,10 +193,14 @@ export class Loadout {
   }
 
   public get bonusMaxHp(): number {
-    return this.stacks.maxHp * this.cfg.upMaxHp;
+    return Math.round(this.stacks.maxHp * this.cfg.upMaxHp);
   }
   public get damageTakenMult(): number {
     return Math.max(0, 1 - this.stacks.armor * this.cfg.upArmor);
+  }
+  /** How much damage it takes to kill the player, as a multiple of what it took at the start. */
+  public get toughness(): number {
+    return (1 + this.bonusMaxHp / this.cfg.playerMaxHp) / Math.max(0.05, this.damageTakenMult);
   }
   public get speedMult(): number {
     return 1 + this.stacks.speed * this.cfg.upSpeed;
@@ -204,6 +212,6 @@ export class Loadout {
     return this.cfg.shardPickupRadius * (1 + this.stacks.pickup * this.cfg.upPickup);
   }
   public get bonusDashes(): number {
-    return this.stacks.dash;
+    return Math.floor(this.stacks.dash);
   }
 }
