@@ -4,7 +4,9 @@ import { contactDamage, HOST_TYPES, HostTypeId, hostTypeIndex } from '../game/en
 import { GameplayConfig } from '../game/gameConfig';
 import { WorldSampler } from '../world/biomes';
 import { CollisionWorld } from '../world/collision';
+import { GROUND } from '../world/front';
 import { WorldParams } from '../world/types';
+import { Gate, Gates } from './gates';
 import { HOST_HEIGHT, HostMesh, LYING_LENGTH } from './hostModel';
 import { ShotTargets } from './shotTargets';
 
@@ -43,6 +45,22 @@ const MAZE_SPAWN_TRIES = 28;
 const MAX_DETOUR = 1.9;
 /** Radians to either side of a front that its groups may appear in. */
 const FRONT_SPREAD = 0.3;
+/** Degrees off a direction at which a gate still serves it. */
+const GATE_ARC = 50 * (Math.PI / 180);
+/** Radians a direction may be off the middle of the view when it is rolled to lie ahead. */
+const AHEAD_JITTER = 0.3;
+/** Running faster than this, in m/s, nobody new comes from behind: they would only be outrun. */
+const RUNNING = 6;
+/** Room around a gate's middle, the most its ground may rise from one end to the other, and the lowest roof over it. */
+const GATE_CLEAR = 2.5;
+const GATE_SLOPE = 3;
+const GATE_ROOF = 5;
+/** They start this far behind the gate, spread over so much, and walk straight until this far in front of it. */
+const GATE_BEHIND = 1.2;
+const GATE_RAGGED = 0.8;
+const GATE_OUT = 2.5;
+/** Nothing opens hidden right behind the Obelisk: this far to either side of the line through it. */
+const OBELISK_HIDES = 18;
 /** Cosine of half the view, a little wider than the screen. */
 const VIEW_COS = 0.5;
 /** Seconds until another try after the view offered no open ground. */
@@ -144,6 +162,12 @@ interface Host {
   fireJumps: number;
   /** Seconds until fire can hurt it again. */
   fireWait: number;
+  /** Meters still to go straight out of its gate, and which way. */
+  emerge: number;
+  outX: number;
+  outZ: number;
+  /** Left behind, and now in line at a gate: no longer in the field. */
+  out: boolean;
 }
 
 /** Burning ground. */
@@ -169,6 +193,11 @@ export class HostSystem implements ShotTargets {
   public toughShare = 0;
   /** Whether the run is far enough along for big packs. */
   public bigPacks = false;
+  /** Where they step out, while `hostGates` is on. */
+  public readonly gates: Gates<Host>;
+  /** The stat machines that run and the way their fronts face, and the Obelisk. Nobody appears right at them. */
+  public machines: ReadonlyArray<{ readonly x: number; readonly z: number; readonly frontX: number; readonly frontZ: number }> = [];
+  public obelisk: { readonly x: number; readonly z: number } | null = null;
   /** Where each player looks, flat and unit length, for where the horde may rise. */
   public readonly facings: Array<{ readonly x: number; readonly z: number }> = [];
   public onKilled?: (x: number, y: number, z: number, type: HostTypeId) => void;
@@ -198,6 +227,13 @@ export class HostSystem implements ShotTargets {
   /** The directions groups come from right now, as angles around the player. */
   private readonly fronts: number[] = [];
   private frontTimer = 0;
+  /** The two directions they come from while a player stands at the stat machine. */
+  private readonly sides = [0, 0];
+  private atMachine = false;
+  private returnWait = 0;
+  /** Seconds until a gate may be heard at full volume again. */
+  private tearWait = 0;
+  private collisions: CollisionWorld | null = null;
   /** Of a wave that found no room in view: they rise as soon as there is some. */
   private owed = 0;
   private viewRetry = 0;
@@ -205,6 +241,10 @@ export class HostSystem implements ShotTargets {
   private viewBlocked = 0;
 
   public traced: Host | null = null;
+  /** Where the last one hit by `hitNearest` stood. */
+  public readonly struckAt = { x: 0, y: 0, z: 0 };
+  private readonly rayFrom = new THREE.Vector3();
+  private readonly rayDir = new THREE.Vector3();
   /** Everyone who fights for a player, collected every frame. */
   private readonly converts: Host[] = [];
   private burning = false;
@@ -225,6 +265,7 @@ export class HostSystem implements ShotTargets {
 
   constructor(scene: THREE.Scene, cfg: GameplayConfig) {
     this.cfg = cfg;
+    this.gates = new Gates(cfg);
     scene.add(this.model.mesh);
     this.rollGroup();
   }
@@ -250,8 +291,13 @@ export class HostSystem implements ShotTargets {
 
   public clear(): void {
     for (const h of this.hosts) this.spare.push(h);
+    this.dropWaiting();
     this.hosts.length = 0;
     this.converts.length = 0;
+    this.gates.clear();
+    this.returnWait = 0;
+    this.tearWait = 0;
+    this.atMachine = false;
     this.alive = 0;
     this.cloth = 0;
     this.spawnBudget = 0;
@@ -268,7 +314,20 @@ export class HostSystem implements ShotTargets {
     this.model.commit(0, 0);
   }
 
+  /** Whoever is still in line is gone. */
+  private dropWaiting(): void {
+    for (const g of this.gates.list) {
+      for (const h of g.queue) this.spare.push(h);
+      this.alive -= g.queue.length;
+      g.queue.length = 0;
+    }
+    for (const h of this.gates.stranded) this.spare.push(h);
+    this.alive -= this.gates.stranded.length;
+    this.gates.stranded.length = 0;
+  }
+
   public killAll(): void {
+    this.dropWaiting();
     for (const h of this.hosts) if (h.alive) this.kill(h);
   }
 
@@ -355,7 +414,21 @@ export class HostSystem implements ShotTargets {
   private spawnGroup(type: number, count: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams, big: boolean): boolean {
     if (this.frontTimer <= 0) this.rollFronts();
     const player = Math.floor(Math.random() * players.length);
-    const front = big ? this.frontAhead(player) : this.fronts[Math.floor(Math.random() * this.fronts.length)];
+    const front = this.rollDirection(player, big);
+    if (this.cfg.hostGates) {
+      const gate = this.gateFor(player, front, players[player], sampler, params);
+      if (!gate) {
+        this.blockView();
+        return false;
+      }
+      const before = gate.queue.length;
+      for (let i = 0; i < count && this.alive < MAX_HOSTS; i++) {
+        gate.queue.push(this.make(type));
+        this.alive++;
+      }
+      this.gates.joined(gate, gate.queue.length - before);
+      return true;
+    }
     const spot = this.pickSpot(players[player], player, front, FRONT_SPREAD, sampler, params);
     if (!spot) {
       this.blockView();
@@ -369,6 +442,168 @@ export class HostSystem implements ShotTargets {
       this.add(type, x + Math.cos(a) * d, z + Math.sin(a) * d, sampler, params);
     }
     return true;
+  }
+
+  /** Which way from the player the next group comes. */
+  private rollDirection(player: number, big: boolean): number {
+    // At the machine: from the left and the right, never behind the player's back or behind the machine
+    if (this.atMachine) return this.sides[Math.random() < 0.5 ? 0 : 1];
+    if (big) return this.frontAhead(player);
+    const vx = this.headX[player] ?? 0;
+    const vz = this.headZ[player] ?? 0;
+    const speed = Math.hypot(vx, vz);
+    let pick = this.fronts[0];
+    let n = 0;
+    for (const a of this.fronts) {
+      if (speed > RUNNING && Math.cos(a) * vx + Math.sin(a) * vz < -0.3 * speed) continue;
+      if (Math.random() * ++n < 1) pick = a;
+    }
+    return pick;
+  }
+
+  /** The gate that serves this direction: one already open, else a new one. Null if there is neither right now. */
+  private gateFor(player: number, angle: number, p: THREE.Vector3, sampler: WorldSampler, params: WorldParams): Gate<Host> | null {
+    const view = this.cfg.hostSpawnInView ? this.facings[player] : undefined;
+    const middle = view ? Math.atan2(view.z, view.x) : angle;
+    const arc = view ? this.cfg.hostViewDeg * (Math.PI / 180) : GATE_ARC;
+    const open = this.gates.find(p, middle, arc);
+    if (open) return open;
+    // Too many open already: any will do, except where the direction is a promise
+    if (this.gates.full) return view || this.atMachine ? null : this.gates.find(p, middle, Math.PI);
+    const spot = this.pickSpot(p, player, angle, FRONT_SPREAD, sampler, params);
+    if (!spot) return null;
+    const { x, z } = spot;
+    const y = Math.max(sampler.groundHeight(x, z, params), params.waterLevel);
+    const room = sampler.walls ? 2 * (sampler.walls.distance(x, z) - 1) : Infinity;
+    return this.gates.tear(x, y - 0.4, z, p, room, sampler.roofHeight(x, z, params) - y);
+  }
+
+  /** Whether a gate can stand at (x, z): level open ground, clear of the stat machine and the Obelisk. */
+  private gateFits(x: number, z: number, p: THREE.Vector3, sampler: WorldSampler, params: WorldParams): boolean {
+    const { machines, obelisk, cfg } = this;
+    for (const m of machines) if (Math.hypot(x - m.x, z - m.z) < cfg.gateMachineRadius) return false;
+    if (obelisk) {
+      if (Math.hypot(x - obelisk.x, z - obelisk.z) < cfg.gateObeliskRadius) return false;
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const along = ((obelisk.x - p.x) * dx + (obelisk.z - p.z) * dz) / len;
+      const aside = Math.abs((obelisk.x - p.x) * dz - (obelisk.z - p.z) * dx) / len;
+      if (along > OBELISK_HIDES && along < len && aside < OBELISK_HIDES) return false;
+    }
+    if (sampler.land?.footing && sampler.land.footing(x, z) !== GROUND) return false;
+    if (this.collisions && !this.collisions.isAreaClear(x, z, GATE_CLEAR)) return false;
+    const y = sampler.groundHeight(x, z, params);
+    if (sampler.roofHeight(x, z, params) - Math.max(y, params.waterLevel) < GATE_ROOF) return false;
+    const d = Math.hypot(p.x - x, p.z - z) || 1;
+    const ax = ((p.z - z) / d) * cfg.gateWidthMin * 0.5;
+    const az = (-(p.x - x) / d) * cfg.gateWidthMin * 0.5;
+    return Math.abs(sampler.groundHeight(x + ax, z + az, params) - sampler.groundHeight(x - ax, z - az, params)) < GATE_SLOPE;
+  }
+
+  /** Opens and closes the gates and lets everyone in line step out. */
+  private runGates(dt: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
+    this.watchMachine(players);
+    this.gates.update(dt, players);
+    this.bringBack(dt, players, sampler, params);
+    for (const g of this.gates.list) {
+      if (!g.live || g.closing || g.open < 1 || g.queue.length === 0) continue;
+      g.rowWait -= dt;
+      if (g.rowWait <= 0) this.stepOut(g, sampler, params);
+    }
+    this.soundGates(dt, players);
+  }
+
+  /** Whoever walks up to the stat machine has the horde come from both sides from then on. */
+  private watchMachine(players: readonly THREE.Vector3[]): void {
+    const { machines, cfg } = this;
+    let by: THREE.Vector3 | null = null;
+    let look = 0;
+    if (!cfg.hostSpawnInView) {
+      for (const m of machines) {
+        for (const p of players) {
+          if (Math.hypot(p.x - m.x, p.z - m.z) >= cfg.gateMachineNear) continue;
+          by = p;
+          look = Math.atan2(-m.frontZ, -m.frontX);
+        }
+      }
+    }
+    if (by && !this.atMachine) {
+      const side = cfg.gateMachineSideDeg * (Math.PI / 180);
+      this.sides[0] = look - side;
+      this.sides[1] = look + side;
+      this.gates.keepOnly(by, this.sides, GATE_ARC, true);
+    }
+    this.atMachine = by !== null;
+  }
+
+  /** Those left behind, and those whose gate had to close, get in line at another, a group at a time. */
+  private bringBack(dt: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
+    const { stranded } = this.gates;
+    this.returnWait -= dt;
+    if (stranded.length === 0 || this.returnWait > 0) return;
+    if (this.fronts.length === 0) this.rollFronts();
+    const player = Math.floor(Math.random() * players.length);
+    const ahead = Math.hypot(this.headX[player], this.headZ[player]) > 2 && !this.atMachine;
+    const angle = ahead ? Math.atan2(this.headZ[player], this.headX[player]) : this.rollDirection(player, false);
+    const gate = this.gateFor(player, angle, players[player], sampler, params);
+    if (!gate) {
+      this.blockView();
+      this.returnWait = VIEW_RETRY_SEC;
+      return;
+    }
+    // Many at once share the gates rather than wait for each other
+    const n = Math.min(stranded.length, Math.max(this.rollSize(), Math.ceil(stranded.length / 3)));
+    for (let i = 0; i < n; i++) gate.queue.push(stranded.pop()!);
+    this.gates.joined(gate, n);
+  }
+
+  /** The next row walks out, as many side by side as fit. */
+  private stepOut(g: Gate<Host>, sampler: WorldSampler, params: WorldParams): void {
+    const def = HOST_TYPES[g.queue[0].type];
+    const gap = def.radius * 2 * this.cfg.hostSpacing;
+    const row = Math.min(g.queue.length, 1 + Math.floor(Math.max(0, g.width - def.radius * 2) / gap));
+    for (let i = 0; i < row && this.hosts.length < CAPACITY; i++) {
+      const h = g.queue.shift()!;
+      const side = (i - (row - 1) / 2) * gap;
+      const back = GATE_BEHIND + Math.random() * GATE_RAGGED;
+      this.stand(h, g.x + g.nz * side - g.nx * back, g.z - g.nx * side - g.nz * back, sampler, params);
+      h.fall = 0;
+      h.emerge = back + GATE_OUT;
+      h.outX = g.nx;
+      h.outZ = g.nz;
+      h.yaw = Math.atan2(g.nx, g.nz);
+    }
+    g.rowWait = gap / this.cfg[def.speed];
+  }
+
+  /**
+   * One gate at a time is heard at full volume, the others that open meanwhile more quietly, but none is silent. Those
+   * behind the player go first: they cannot be seen.
+   */
+  private soundGates(dt: number, players: readonly THREE.Vector3[]): void {
+    this.tearWait -= dt;
+    let loud: Gate<Host> | null = null;
+    let least = Infinity;
+    if (this.tearWait <= 0) {
+      for (const g of this.gates.list) {
+        if (!g.news) continue;
+        const f = this.facings[0];
+        const dx = g.x - players[0].x;
+        const dz = g.z - players[0].z;
+        const d = Math.hypot(dx, dz) || 1;
+        const rank = d + (f && (dx * f.x + dz * f.z) / d > VIEW_COS ? 1000 : 0);
+        if (rank >= least) continue;
+        least = rank;
+        loud = g;
+      }
+      if (loud) this.tearWait = this.cfg.gateTearGap;
+    }
+    for (const g of this.gates.list) {
+      if (!g.news) continue;
+      g.news = false;
+      audioBus.emit(g === loud ? 'gate:tear' : 'gate:tear_quiet', { position: { x: g.x, y: g.y + 4, z: g.z } });
+    }
   }
 
   private blockView(): void {
@@ -396,10 +631,18 @@ export class HostSystem implements ShotTargets {
     const { hostFronts, hostFrontGapDeg, hostFrontSec } = this.cfg;
     const n = Math.max(1, Math.round(hostFronts));
     const arc = Math.PI * 2 - Math.max(0, Math.min(300, hostFrontGapDeg)) * (Math.PI / 180);
-    const start = Math.random() * Math.PI * 2;
+    // The middle one lies about where the player looks, which leaves the open side behind them
+    const f = this.facings[0];
+    const ahead = f ? Math.atan2(f.z, f.x) + (Math.random() * 2 - 1) * AHEAD_JITTER : Math.random() * Math.PI * 2;
+    const start = n === 1 ? ahead : ahead - (arc * Math.floor(n / 2)) / (n - 1);
     this.fronts.length = 0;
     for (let i = 0; i < n; i++) this.fronts.push(start + (n === 1 ? 0 : (arc * i) / (n - 1)));
     this.frontTimer = hostFrontSec * (0.75 + Math.random() * 0.5);
+    if (this.lastX.length > 0 && !this.atMachine) {
+      this.spot.x = this.lastX[0];
+      this.spot.z = this.lastZ[0];
+      this.gates.keepOnly(this.spot, this.fronts, GATE_ARC, false);
+    }
   }
 
   /** True if the player could see something rise at (x, z): in view, with no rock or hill in between. */
@@ -421,7 +664,8 @@ export class HostSystem implements ShotTargets {
   /**
    * Open ground on the spawn ring, out of sight or far away. With `hostSpawnInView` always ahead of where the player
    * looks, or null if nothing is open there. Someone who keeps staring at a wall gets them from further and further
-   * around it, or that would stop the horde. Otherwise within `spread` radians of `angle`. The returned object is reused.
+   * around it, or that would stop the horde. Otherwise within `spread` radians of `angle`, or more if nothing is open there,
+   * and null if nothing is at all. The returned object is reused.
    */
   private pickSpot(p: THREE.Vector3, player: number, angle: number, spread: number, sampler: WorldSampler, params: WorldParams): { x: number; z: number } | null {
     const { hostSpawnMin, hostSpawnMax, hostSpawnSeen, hostViewDeg, hostViewDepth } = this.cfg;
@@ -432,7 +676,7 @@ export class HostSystem implements ShotTargets {
     const tries = sampler.routes ? MAZE_SPAWN_TRIES : SPAWN_TRIES;
     for (let i = 0; i < tries; i++) {
       // Without a view to keep to it widens with every failed try, or a wall straight ahead would leave no choice
-      const a = middle + (Math.random() * 2 - 1) * (view ? half : Math.min(Math.PI, spread * (1 + i * 0.35)));
+      const a = middle + (Math.random() * 2 - 1) * (view ? half : Math.min(Math.PI, spread * (1 + i * 0.35) + this.viewBlocked * VIEW_OPENS));
       let d = hostSpawnMin + Math.random() * (hostSpawnMax - hostSpawnMin);
       this.spot.x = p.x + Math.cos(a) * d;
       this.spot.z = p.z + Math.sin(a) * d;
@@ -441,25 +685,49 @@ export class HostSystem implements ShotTargets {
         this.spot.x = p.x + Math.cos(a) * d;
         this.spot.z = p.z + Math.sin(a) * d;
       }
+      if (this.cfg.hostGates && !this.gateFits(this.spot.x, this.spot.z, p, sampler, params)) continue;
       if (!sampler.walls) return this.spot;
       if (sampler.walls.distance(this.spot.x, this.spot.z) <= WALL_GAP * 2) continue;
       // In a maze, next door can be a long way round
       if (!sampler.routes || sampler.routes.length(player, p.x, p.z, this.spot.x, this.spot.z) < hostSpawnMax * MAX_DETOUR) {
-        if (Math.abs(a - middle) <= inView) this.viewBlocked = 0;
+        if (!view || Math.abs(a - middle) <= inView) this.viewBlocked = 0;
         return this.spot;
       }
     }
-    return view ? null : this.spot;
+    return null;
   }
 
   private add(type: number, x: number, z: number, sampler: WorldSampler, params: WorldParams): void {
     if (this.alive >= MAX_HOSTS || this.hosts.length >= CAPACITY) return;
     if (sampler.walls && sampler.walls.distance(x, z) < WALL_GAP) return;
+    this.stand(this.make(type), x, z, sampler, params);
+    this.alive++;
+  }
+
+  /** Puts one into the field, at rest. */
+  private stand(h: Host, x: number, z: number, sampler: WorldSampler, params: WorldParams): void {
+    h.x = h.markX = x;
+    h.z = h.markZ = z;
+    h.y = Math.max(sampler.groundHeight(x, z, params), params.waterLevel);
+    h.out = false;
+    h.lie = 0;
+    h.lieSlope = 0;
+    h.shockIn = 0;
+    h.down = 0;
+    h.slideX = 0;
+    h.slideZ = 0;
+    h.drift = 0;
+    h.wall = -1;
+    h.lastWall = -1;
+    h.sideTime = 0;
+    h.bumps = 0;
+    this.hosts.push(h);
+  }
+
+  /** A new one, not in the field yet. */
+  private make(type: number): Host {
     const h = this.spare.pop() ?? ({} as Host);
     h.type = type;
-    h.x = x;
-    h.z = z;
-    h.y = Math.max(sampler.groundHeight(x, z, params), params.waterLevel);
     h.yaw = Math.random() * Math.PI * 2;
     h.phase = Math.random() * 100;
     h.pace = 0.88 + Math.random() * 0.24;
@@ -484,8 +752,6 @@ export class HostSystem implements ShotTargets {
     h.sideSign = 1;
     h.bumps = 0;
     h.bumpAge = 0;
-    h.markX = x;
-    h.markZ = z;
     h.markTime = Math.random() * STUCK_SEC;
     h.drift = 0;
     h.wade = 0;
@@ -501,8 +767,9 @@ export class HostSystem implements ShotTargets {
     h.prey = null;
     h.fire = 0;
     h.fireWait = 0;
-    this.hosts.push(h);
-    this.alive++;
+    h.emerge = 0;
+    h.out = false;
+    return h;
   }
 
   // --- Being shot ---
@@ -556,6 +823,43 @@ export class HostSystem implements ShotTargets {
     return -h.hp;
   }
 
+  /** Health one of this type has when it appears now. */
+  public healthOf(type: number): number {
+    return this.cfg[HOST_TYPES[type].health] * this.healthMult;
+  }
+
+  /**
+   * Damages the closest one within `radius` that is not marked with `shot` yet, never one standing exactly at (x, z)
+   * and never one that changed sides. `inSight`: nothing solid may be in between. Leaves its place in `struckAt`.
+   * Returns 1 if that killed it, 0 if not, and -1 if there was nobody.
+   */
+  public hitNearest(x: number, y: number, z: number, radius: number, damage: number, shot: number, inSight: boolean): number {
+    let best: Host | null = null;
+    let bestSq = radius * radius;
+    for (const h of this.hosts) {
+      if (!h.alive || h.shot === shot || h.faith >= 0) continue;
+      const dSq = (h.x - x) ** 2 + (h.z - z) ** 2;
+      if (dSq >= bestSq || dSq === 0 || (inSight && this.blocked(x, y, z, h))) continue;
+      best = h;
+      bestSq = dSq;
+    }
+    if (!best) return -1;
+    this.struckAt.x = best.x;
+    this.struckAt.y = best.y;
+    this.struckAt.z = best.z;
+    this.traced = best;
+    return this.strike(damage, shot) >= 0 ? 1 : 0;
+  }
+
+  /** Something solid stands between a body at (x, y, z) and this Host. */
+  private blocked(x: number, y: number, z: number, h: Host): boolean {
+    if (!this.collisions) return false;
+    this.rayFrom.set(x, y + 1.3, z);
+    this.rayDir.set(h.x - x, h.y - y, h.z - z);
+    const d = this.rayDir.length();
+    return this.collisions.raycast(this.rayFrom, this.rayDir.divideScalar(d), d) !== null;
+  }
+
   /** Damages everyone within `radius`. Returns the kills. */
   public hitArea(x: number, z: number, radius: number, damage: number): number {
     let kills = 0;
@@ -587,6 +891,15 @@ export class HostSystem implements ShotTargets {
       count++;
     }
     return count;
+  }
+
+  /** Whether at least `count` Hosts stand within `radius` of (x, z). */
+  public crowdAt(x: number, z: number, radius: number, count: number): boolean {
+    let left = count;
+    for (const h of this.hosts) {
+      if (h.alive && h.faith < 0 && (h.x - x) ** 2 + (h.z - z) ** 2 < radius * radius && --left <= 0) return true;
+    }
+    return false;
   }
 
   /**
@@ -807,7 +1120,9 @@ export class HostSystem implements ShotTargets {
   public update(dt: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld): void {
     const t0 = performance.now();
     this.frame++;
+    this.collisions = collisions;
     this.trackPlayers(dt, players);
+    this.runGates(dt, players, sampler, params);
     this.buildGrid();
     this.returnSpot.age += dt;
     const touching = this.walk(dt, players, sampler, params, collisions);
@@ -872,6 +1187,13 @@ export class HostSystem implements ShotTargets {
 
   /** Too far behind to matter: comes back ahead of the player, a group at a time. */
   private recycle(h: Host, player: number, p: THREE.Vector3, sampler: WorldSampler, params: WorldParams): void {
+    if (this.cfg.hostGates) {
+      // `draw` takes it out of the field. Fire has to burn out first
+      if (h.fire > 0) return;
+      h.out = true;
+      this.gates.stranded.push(h);
+      return;
+    }
     const r = this.returnSpot;
     if (r.uses <= 0 || r.age > 2) {
       const moving = Math.hypot(this.headX[player], this.headZ[player]) > 2;
@@ -970,11 +1292,24 @@ export class HostSystem implements ShotTargets {
       let dz = p.z - h.z;
       if (h.faith < 0 && dx * dx + dz * dz > leashSq) {
         this.recycle(h, pi, p, sampler, params);
+        if (h.out) continue;
         dx = p.x - h.x;
         dz = p.z - h.z;
       }
       const dist = Math.hypot(dx, dz) || 1e-3;
       h.distSq = dist * dist;
+      if (h.emerge > 0) {
+        // Straight out of the gate, whatever is around
+        if (!down) {
+          const step = cfg[def.speed] * h.pace * dt;
+          h.x += h.outX * step;
+          h.z += h.outZ * step;
+          h.y = Math.max(sampler.groundHeight(h.x, h.z, params), params.waterLevel - cfg.hostWadeDepth);
+          h.emerge -= step;
+          continue;
+        }
+        h.emerge = 0;
+      }
       let dirX = dx / dist;
       let dirZ = dz / dist;
 
@@ -1201,6 +1536,7 @@ export class HostSystem implements ShotTargets {
     let n = 0;
     for (let i = 0; i < hosts.length; i++) {
       const h = hosts[i];
+      if (h.out) continue;
       // Old cloth sinks into the mud
       if (!h.alive && h.clothTime > CLOTH_SEC + SINK_SEC) {
         this.cloth--;

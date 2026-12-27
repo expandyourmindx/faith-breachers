@@ -8,7 +8,7 @@ const SAMPLE_SEC = 30;
 const SLOW_FRAME_SEC = 0.025;
 /** Bump when the meaning of a field changes. */
 /** 2: `level` counts pulls at stat machines, and `upgrades` can hold parts of a pick. */
-const FORMAT = 2;
+const FORMAT = 3;
 
 /** What took health: a crowd's touch, a wheel, the gas, or the player's own fuel. */
 export type HurtBy = 'touch' | 'wheel' | 'gas' | 'fire';
@@ -30,6 +30,8 @@ export interface RunFacts {
   depth: number;
   boons: string[];
   upgrades: Record<string, number>;
+  /** Rank per wild roll. */
+  wilds: Record<string, number>;
   powers: string[];
   evolved: string[];
   gun: string;

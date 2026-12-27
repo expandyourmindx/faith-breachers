@@ -16,6 +16,10 @@ const MELEE_CONE = 0.35;
 /** Follow Me: how far beside the fuel a round still lights it, and from the eyes to the feet. Meters. */
 const LIGHT_REACH = 0.4;
 const EYE_TO_FEET = 2;
+/** Shown off as it is picked up: how far a slam falls and Follow Me's fire reaches, and where that starts, clear of the player. Meters. */
+const SHOW_FALL = 5;
+const SHOW_FIRE = 14;
+const SHOW_FIRE_FROM = 3;
 
 /** Melee and the powers of one player. Fall in Line and You're Worth More as Ammo only change the gun, so `Loadout` has those. */
 export class PlayerPowers {
@@ -25,6 +29,8 @@ export class PlayerPowers {
   public onImpact?: (strength: number) => void;
   /** Make Way for Royalty, evolved: one dash back. */
   public onDashRefund?: () => void;
+  /** Make Way for Royalty, as it is picked up: a dash that costs nothing. */
+  public onFreeDash?: () => void;
   /** Taste My Boot, evolved: up into the air, in meters. */
   public onLaunch?: (height: number) => void;
 
@@ -59,6 +65,46 @@ export class PlayerPowers {
     this.dashPaid = false;
     this.lastSlide = -1;
     this.trail.clear();
+  }
+
+  /** Uses a power once as it is picked up, so it explains itself. `facing` is flat and unit length. */
+  public showOff(id: PowerId, pos: THREE.Vector3, facing: { x: number; z: number }, sampler: WorldSampler, params: WorldParams): void {
+    const { cfg, trail } = this;
+    switch (id) {
+      case 'emptyHand':
+        this.reloadedEmpty(pos);
+        break;
+      case 'batteringRam':
+        this.onFreeDash?.();
+        break;
+      case 'hammerfall':
+        this.slammed(pos, SHOW_FALL, sampler, params);
+        break;
+      case 'lastRites':
+        this.loadout.fill(true);
+        break;
+      case 'harvest':
+        this.loadout.fill(this.loadout.hasEvolved('harvest'));
+        break;
+      case 'youDieFirst':
+        this.wheels.callNext();
+        this.sentFirstWheel = true;
+        break;
+      case 'haveFaith':
+        // Everyone around, not only those in front
+        this.hosts.recruit(this.owner, pos.x, pos.z, facing.x, facing.z, -1, cfg.meleeRange * 3);
+        break;
+      case 'followMe': {
+        trail.start();
+        for (const d of [SHOW_FIRE_FROM, SHOW_FIRE]) {
+          const x = pos.x + facing.x * d;
+          const z = pos.z + facing.z * d;
+          trail.pour(x, sampler.groundHeight(x, z, params), z, sampler, params);
+        }
+        if (trail.light()) this.burnWait.fill(0);
+        audioBus.emit('power:fuel_lit', { position: pos });
+      }
+    }
   }
 
   /** `facing` is flat and unit length. False while the last swing is not over yet. */

@@ -464,10 +464,19 @@ export class ExplorerControls {
     return this.wishDir;
   }
 
-  /** Gives one dash back. */
-  public refundDash(): void {
+  /** Gives one dash back. False if none was missing. */
+  public refundDash(): boolean {
+    const missing = this.dashCharges < this.maxDashes;
     this.dashCharges = Math.min(this.maxDashes, this.dashCharges + 1);
     if (this.dashCharges === this.maxDashes) this.dashRechargeTimer = 0;
+    return missing;
+  }
+
+  /** Dashes at once, for free. */
+  public freeDash(): void {
+    this.dashTimer = 0;
+    this.dashCharges++;
+    this.tryDash();
   }
 
   /** From `onSlam`: straight back up, `height` meters. */

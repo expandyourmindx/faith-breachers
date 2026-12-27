@@ -21,6 +21,7 @@ const KINDS = {
   fireball: { from: new THREE.Color(0.72, 0.24, 0.045), to: new THREE.Color(0.1, 0.03, 0.02), life: 0.55, drag: 5, rise: 5, stretch: 1, grow: 0.3 },
   smoke: { from: new THREE.Color(0.045, 0.034, 0.03), to: new THREE.Color(0.09, 0.065, 0.055), life: 1.5, drag: 2.6, rise: 3, stretch: 0.9, grow: 0.25 },
   flame: { from: new THREE.Color(0.72, 0.3, 0.05), to: new THREE.Color(0.2, 0.04, 0.015), life: 0.45, drag: 2, rise: 4, stretch: 3.4, grow: 0.2 },
+  gore: { from: new THREE.Color(0.2, 0.012, 0.01), to: new THREE.Color(0.06, 0.008, 0.008), life: 0.4, drag: 3, rise: -9, stretch: 0.8, grow: 0.15 },
   dust: { from: new THREE.Color(0.15, 0.1, 0.065), to: new THREE.Color(0.08, 0.05, 0.035), life: 0.7, drag: 1.2, rise: 1, stretch: 0.7, grow: 0.35 },
 } satisfies Record<string, PuffKind>;
 
@@ -97,17 +98,31 @@ export class Puffs {
 
   /** An explosion at (x, y, z). The dust runs along the ground at `groundY`, out to `radius`: what it reaches was hit. */
   public blast(x: number, y: number, z: number, groundY: number, radius: number): void {
-    for (let i = 0; i < 56; i++) {
-      const a = (i / 56) * Math.PI * 2 + Math.random() * 0.1;
-      const v = radius * (1.7 + Math.random() * 0.5);
-      this.emit('dust', x + Math.cos(a), groundY + 0.4, z + Math.sin(a), Math.cos(a) * v, 1.5, Math.sin(a) * v, 0.45 + Math.random() * 0.6);
-    }
+    this.ring(x, groundY, z, radius);
     for (let i = 0; i < 54; i++) {
       const a = Math.random() * Math.PI * 2;
       const up = Math.random();
       const v = radius * (0.5 + Math.random() * 1.3);
       const fire = i < 32;
       this.emit(fire ? 'fireball' : 'smoke', x, y, z, Math.cos(a) * v, up * v * 0.7, Math.sin(a) * v, 0.5 + Math.random() * 1.1);
+    }
+  }
+
+  /** Dust running out along the ground to `radius`. */
+  public ring(x: number, groundY: number, z: number, radius: number): void {
+    for (let i = 0; i < 56; i++) {
+      const a = (i / 56) * Math.PI * 2 + Math.random() * 0.1;
+      const v = radius * (1.7 + Math.random() * 0.5);
+      this.emit('dust', x + Math.cos(a), groundY + 0.4, z + Math.sin(a), Math.cos(a) * v, 1.5, Math.sin(a) * v, 0.45 + Math.random() * 0.6);
+    }
+  }
+
+  /** A body bursting. Few pieces, because dozens can burst within a second. */
+  public burst(x: number, y: number, z: number): void {
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + Math.random() * 0.6;
+      const v = 5 + Math.random() * 6;
+      this.emit('gore', x, y, z, Math.cos(a) * v, 1 + Math.random() * 4, Math.sin(a) * v, 0.1 + Math.random() * 0.16);
     }
   }
 

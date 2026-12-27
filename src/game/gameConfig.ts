@@ -46,8 +46,21 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   hostFrontGapDeg: 110, // the open side
   hostFrontSec: 28, // seconds before the directions change
   hostSpawnSeen: 90, // meters: spawns in plain sight are at least this far away
-  // Everyone rises ahead of where the player looks, so nobody appears behind them. Off: from the directions above
-  hostSpawnInView: true,
+  // On: only from where the player looks, which drags them behind whatever is looked at. Off: from the directions above
+  hostSpawnInView: false,
+  // They step out of gates torn into the world. Off: they rise from the ground, as they used to
+  hostGates: true,
+  gateMax: 3, // open at once. One more may still be closing
+  gateOpenSec: 0.8,
+  gateHoldSec: 4, // seconds it stays open with nobody coming through
+  gateWidthMin: 3.5, // meters. It grows with whoever is in line
+  gateWidthMax: 8,
+  gateNear: 30, // meters: a player this close makes it close
+  gateMachineRadius: 30, // meters around the stat machine without gates
+  gateMachineNear: 14, // meters: a player this close to it has them come from the left and right only
+  gateMachineSideDeg: 75, // how far to the side of the machine, seen from its front
+  gateObeliskRadius: 45, // meters around the Obelisk without gates
+  gateTearGap: 2.5, // seconds between two gates heard at full volume. Others are heard more quietly
   hostViewDeg: 38, // to either side of the middle of the screen
   hostViewWait: 3, // seconds without open ground in view before they come from beside it
   hostViewDepth: 11, // meters behind `hostSpawnSeen` they spread over. Together they must stay below `hostRecycleDistance`
@@ -67,7 +80,8 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   wakeShake: 0.85, // camera shake when it wakes, fading over `wakeShakeSec`
   wakeShakeSec: 3.5,
   // Kills made inside the ring fill the bar. The same at any time, so lighting it early is not cheaper. It never drains.
-  captureKills: 150,
+  captureKills: 150, // at least
+  captureField: 1, // or this many times the horde's limit at the minute the altar is lit, if that is more
   // Lighting it wakes Heaven: the horde's clock jumps to this minute if it is not there yet, then runs faster until the
   // run ends. It has to start here: kills only count inside the ring, so the player cannot outrun what comes
   altarClockMinute: 8,
@@ -85,6 +99,10 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   exitBreachMaxDist: 200,
   exitBreachRadius: 4.5, // channel zone
   exitOpenSec: 60, // sealed for this long after the relic is taken
+  exitBlastRadius: 26, // it throws down everyone this close as it opens. Covers the gas circle around it, where the player has to be
+  exitBlastPush: 14, // m/s at the center
+  exitBlastDown: 3, // seconds on the ground, before they start getting up. As long as the channel
+  exitBlastShake: 0.9,
   exitBreachClearance: 6, // required prop-free radius around the breach
   extractionChannelDuration: 3.0,
   extractionDecayMultiplier: 2.0,
@@ -109,7 +127,7 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   // The stat machine: XP is money, spent at its levers. Off: a hand of cards at every level, as before
   statMachines: true,
   slotCostBase: 14, // XP for the first pull
-  slotCostStep: 4, // and more for each one after it
+  slotCostStep: 6.5, // and more for each one after it
   slotSpinSec: 0.6, // and until a held lever pulls again
   slotRadius: 5, // meters. The crate at the graves is 10 m off and has 5 of its own
   // Odds are weights. Heat is the number of pulls since the last jackpot
@@ -119,12 +137,50 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   slotMedium: 30,
   slotLarge: 10,
   slotLargeHeat: 3, // more per heat
-  slotJackpotHeat: 4, // weight per heat, once past slotJackpotAfter
+  slotJackpotHeat: 6, // a wild roll: weight per heat, once past slotJackpotAfter
   slotJackpotAfter: 1,
-  slotSureAfter: 11, // a jackpot for certain after this many pulls without one
-  slotPaySmall: 0.5, // shares of what a level-up card gives. A medium prize is one card
-  slotPayLarge: 2,
-  slotMaxPowers: 4, // jackpots stop once the player owns this many
+  slotSureAfter: 8, // a jackpot for certain after this many pulls without one
+  slotPaySmall: 1, // times what a level-up card gives
+  slotPayMedium: 1.5,
+  slotPayLarge: 3,
+  slotMaxWilds: 4, // different wild rolls in a run. After that, jackpots only raise their ranks
+  // Wild rolls. `Rank` is what each rank after the first adds
+  wildMaxRank: 3,
+  wildHeal: 0.25, // share of the HP per kill for what they kill. In full, a crowd would heal faster than it hurts
+  popTargets: 2, // Hosts hit by each body that bursts. Bursts never cause more bursts
+  popTargetsRank: 1,
+  popRadius: 4, // meters
+  popDamage: 1, // times the health the dead one had
+  popDelay: 0.09, // seconds
+  ricochetBounces: 1, // per shot, not per pellet
+  ricochetBouncesRank: 1,
+  ricochetRange: 14, // meters
+  ricochetDamage: 1, // times the gun's damage
+  slideReloadShare: 0.5, // of the magazine
+  slideReloadShareRank: 0.25,
+  slideReloadWait: 3, // seconds. Slides have no real cooldown of their own
+  retaliateRadius: 4.5, // meters
+  retaliateRadiusRank: 1,
+  retaliateDamage: 1.5, // times the health of a Host at that minute. Toughs live
+  retaliateShock: 1.5, // times the radius: everyone in here is thrown down
+  retaliatePush: 14,
+  retaliateDown: 1.2,
+  retaliateWait: 8, // seconds
+  retaliateWaitRank: 1.5, // less
+  splitRounds: 1, // extra bullets per shot
+  splitRoundsRank: 1,
+  splitAngle: 2.5, // degrees between them, to the left and right in turn
+  splitPellets: 0.25, // a shotgun gets this share of its pellets for each
+  momentumKills: 12, // for one dash back
+  momentumKillsRank: 3, // fewer
+  momentumWait: 0.8, // seconds between two of them at least
+  adrenalineNear: 5, // Hosts this close by
+  adrenalineRadius: 9, // meters
+  adrenalineSpeed: 0.2, // faster
+  adrenalineSpeedRank: 0.08,
+  adrenalineReload: 0.5, // faster
+  adrenalineReloadRank: 0.25,
+  adrenalineStay: 1.5, // seconds it lasts once they are gone
   killHeal: 0.1, // HP per kill for everyone; Vampire Survivor adds to it
 
   // Weapons
@@ -162,13 +218,13 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   upDamage: 0.3, // what a kill does not use carries on into the next enemy in line
   upDamageMax: 6,
   upFireRate: 0.15,
-  upFireRateMax: 4,
+  upFireRateMax: 6,
   upReload: 0.3,
-  upReloadMax: 3,
+  upReloadMax: 4,
   upMagazine: 0.4,
   upMagazineMax: 4,
   upMaxHp: 25,
-  upMaxHpMax: 5,
+  upMaxHpMax: 6,
   upArmor: 0.12,
   upArmorMax: 4,
   upSpeed: 0.07,
@@ -177,7 +233,7 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   upLeechMax: 4,
   upDashMax: 3,
   upPickup: 1,
-  upPickupMax: 4,
+  upPickupMax: 2,
   // Powers: the levels that offer one, then each in turn
   powerLevel1: 5,
   powerLevel2: 12,
@@ -328,6 +384,14 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   obeliskFillGlow: 1.2, // how much brighter its doorway and beam are when full
   obeliskSoulShake: 0.14, // shake as a soul goes in, when full
   crateInteractRadius: 5,
+  // The two powers over each POI: up high until its crate opens, then down at both sides of it to run through
+  powerMax: 2, // powers in a run, Old Soldier's not counted. After that the POIs offer to evolve them
+  powerIconSize: 2.4, // meters
+  powerIconHigh: 11, // meters up while the crate is closed
+  powerIconHighScale: 2.2,
+  powerIconAside: 5.5, // meters from the crate
+  powerIconDropSec: 0.7,
+  powerIconReach: 1.7, // meters
   // The crate in the Roadside Graves: the first gun, right on the way. It does not count towards waking the Obelisk
   roadCrateKills: 10,
   roadCrateRing: 20,
@@ -461,6 +525,19 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['hostRecycleDistance', 'Recycle distance', 80, 300, 5],
     ['wheelShare', 'Wheel share', 0, 1, 0.01],
   ]),
+  ...folder('Gates', [
+    ['gateMax', 'Open at once', 1, 6, 1],
+    ['gateOpenSec', 'Tearing open (s)', 0.1, 3, 0.05],
+    ['gateHoldSec', 'Stays open (s)', 0, 30, 0.5],
+    ['gateWidthMin', 'Narrowest (m)', 1.5, 10, 0.5],
+    ['gateWidthMax', 'Widest (m)', 2, 16, 0.5],
+    ['gateNear', 'Closes, player nearer than (m)', 5, 55, 1],
+    ['gateMachineRadius', 'Clear of machine (m)', 0, 60, 1],
+    ['gateMachineNear', 'At the machine, within (m)', 0, 40, 1],
+    ['gateMachineSideDeg', 'At the machine, to the side (degrees)', 20, 160, 5],
+    ['gateObeliskRadius', 'Clear of Obelisk (m)', 0, 100, 1],
+    ['gateTearGap', 'Loud tear every (s)', 0, 10, 0.25],
+  ]),
   ...folder('Wheel Death', [
     ['wheelBlastRadius', 'Knockdown range', 0, 40, 0.5],
     ['wheelBlastPush', 'Push (m/s)', 0, 50, 1],
@@ -488,9 +565,48 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['slotJackpotHeat', 'Jackpot: more per heat', 0, 50, 0.5],
     ['slotJackpotAfter', 'Jackpot: heat it starts at', 0, 20, 1],
     ['slotSureAfter', 'Jackpot: sure after', 1, 40, 1],
-    ['slotPaySmall', 'Small pays (cards)', 0.1, 1, 0.05],
+    ['slotPaySmall', 'Small pays (cards)', 0.1, 3, 0.05],
+    ['slotPayMedium', 'Medium pays (cards)', 0.5, 4, 0.25],
     ['slotPayLarge', 'Large pays (cards)', 1, 5, 0.25],
-    ['slotMaxPowers', 'Most powers', 0, 8, 1],
+    ['slotMaxWilds', 'Most wild rolls', 0, 7, 1],
+  ]),
+  ...folder('Wild Rolls', [
+    ['wildMaxRank', 'Highest rank', 1, 6, 1],
+    ['wildHeal', 'Share of HP per kill', 0, 1, 0.05],
+    ['popTargets', 'Corpse Pop: Hosts hit', 1, 10, 1],
+    ['popTargetsRank', 'Corpse Pop: more per rank', 0, 5, 1],
+    ['popRadius', 'Corpse Pop: range (m)', 1, 12, 0.5],
+    ['popDamage', "Corpse Pop: × dead one's health", 0.1, 5, 0.1],
+    ['popDelay', 'Corpse Pop: delay (s)', 0, 0.5, 0.01],
+    ['ricochetBounces', 'Ricochet: bounces', 1, 10, 1],
+    ['ricochetBouncesRank', 'Ricochet: more per rank', 0, 5, 1],
+    ['ricochetRange', 'Ricochet: range (m)', 2, 40, 1],
+    ['ricochetDamage', 'Ricochet: × gun damage', 0.1, 3, 0.1],
+    ['slideReloadShare', 'Slide-Reload: magazine share', 0.1, 1, 0.05],
+    ['slideReloadShareRank', 'Slide-Reload: more per rank', 0, 0.5, 0.05],
+    ['slideReloadWait', 'Slide-Reload: wait (s)', 0, 15, 0.5],
+    ['retaliateRadius', 'Retaliation: range (m)', 1, 15, 0.5],
+    ['retaliateRadiusRank', 'Retaliation: more per rank (m)', 0, 5, 0.25],
+    ['retaliateDamage', 'Retaliation: × health of a Host', 0, 20, 0.5],
+    ['retaliateShock', 'Retaliation: knockdown (× range)', 0, 4, 0.1],
+    ['retaliatePush', 'Retaliation: push (m/s)', 0, 40, 1],
+    ['retaliateDown', 'Retaliation: time down (s)', 0, 5, 0.1],
+    ['retaliateWait', 'Retaliation: wait (s)', 0.5, 30, 0.5],
+    ['retaliateWaitRank', 'Retaliation: less per rank (s)', 0, 5, 0.25],
+    ['splitRounds', 'Split Shot: extra bullets', 1, 8, 1],
+    ['splitRoundsRank', 'Split Shot: more per rank', 0, 4, 1],
+    ['splitAngle', 'Split Shot: angle (°)', 0, 15, 0.25],
+    ['splitPellets', 'Split Shot: share of pellets', 0, 1, 0.05],
+    ['momentumKills', 'Momentum: kills per dash', 1, 60, 1],
+    ['momentumKillsRank', 'Momentum: fewer per rank', 0, 20, 1],
+    ['momentumWait', 'Momentum: wait (s)', 0, 5, 0.1],
+    ['adrenalineNear', 'Adrenaline: Hosts close by', 1, 30, 1],
+    ['adrenalineRadius', 'Adrenaline: range (m)', 2, 30, 1],
+    ['adrenalineSpeed', 'Adrenaline: speed', 0, 1, 0.01],
+    ['adrenalineSpeedRank', 'Adrenaline: speed per rank', 0, 0.5, 0.01],
+    ['adrenalineReload', 'Adrenaline: reload speed', 0, 3, 0.05],
+    ['adrenalineReloadRank', 'Adrenaline: reload per rank', 0, 1, 0.05],
+    ['adrenalineStay', 'Adrenaline: stays (s)', 0, 10, 0.5],
   ]),
   ...folder('XP Shards', [
     ['hostXp', 'Host value', 0, 50, 1],
@@ -613,7 +729,8 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['enemyLeashDistance', 'Leash distance', 85, 400, 5],
   ]),
   ...folder('Obelisk Holdout', [
-    ['captureKills', 'Kills', 1, 800, 5],
+    ['captureKills', 'Kills, at least', 1, 800, 5],
+    ['captureField', 'Kills: × horde limit when lit', 0, 4, 0.1],
     ['captureIdleSec', 'No kills (s)', 5, 600, 5],
     ['captureRing', 'Ring radius', 4, 50, 0.5],
     ['altarInteractRadius', 'Altar [E] radius', 2.5, 12, 0.25],
@@ -643,6 +760,13 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['obeliskFillGlow', 'Obelisk glow', 0, 3, 0.05],
     ['obeliskSoulShake', 'Obelisk soul shake', 0, 1, 0.01],
     ['crateInteractRadius', '[E] radius', 2.5, 12, 0.25],
+    ['powerMax', 'Most powers', 1, 8, 1],
+    ['powerIconSize', 'Power icon: size (m)', 0.5, 6, 0.1],
+    ['powerIconHigh', 'Power icon: height, closed (m)', 2, 30, 0.5],
+    ['powerIconHighScale', 'Power icon: size, closed (×)', 1, 5, 0.1],
+    ['powerIconAside', 'Power icon: from the crate (m)', 3, 12, 0.5],
+    ['powerIconDropSec', 'Power icon: comes down in (s)', 0.1, 3, 0.1],
+    ['powerIconReach', 'Power icon: reach (m)', 0.5, 5, 0.1],
     ['roadCrateKills', 'Road crate: kills', 1, 100, 1],
     ['roadCrateRing', 'Road crate: ring', 4, 40, 0.5],
     ['roadCrateWave', 'Road crate: wave', 0, 60, 1],
@@ -720,6 +844,10 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
   ]),
   ...folder('Exit Breach', [
     ['exitOpenSec', 'Opens after (s)', 0, 180, 5],
+    ['exitBlastRadius', 'Blast range', 0, 60, 1],
+    ['exitBlastPush', 'Blast push (m/s)', 0, 50, 1],
+    ['exitBlastDown', 'Blast time down (s)', 0, 10, 0.1],
+    ['exitBlastShake', 'Blast shake', 0, 2, 0.05],
     ['exitBreachMinDist', 'Min distance', 40, 400, 5],
     ['exitBreachMaxDist', 'Max distance', 40, 400, 5],
     ['exitBreachRadius', 'Channel radius', 2, 12, 0.25],

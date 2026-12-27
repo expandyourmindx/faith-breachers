@@ -355,6 +355,21 @@ export class BallisticsSystem {
     return result;
   }
 
+  /** A streak from one point to another, `length` meters long. */
+  public tracer(from: THREE.Vector3, to: THREE.Vector3, speed: number, length: number): void {
+    const t = this.tracers[this.tracerCursor];
+    this.tracerCursor = (this.tracerCursor + 1) % this.tracers.length;
+    t.start.copy(from);
+    t.dir.copy(to).sub(from);
+    t.totalDist = Math.max(0.5, t.dir.length());
+    t.dir.divideScalar(t.totalDist);
+    t.traveled = 0;
+    t.speed = speed;
+    t.length = length;
+    t.active = true;
+    t.line.visible = true;
+  }
+
   /**
    * Pure visual playback driven strictly by HitResult — reusable for remote/enemy shots.
    */
@@ -365,17 +380,7 @@ export class BallisticsSystem {
     this.muzzleLightTimer = 0.055;
 
     // 2. Spawn short traveling tracer streak from barrel tip to hit point
-    const t = this.tracers[this.tracerCursor];
-    this.tracerCursor = (this.tracerCursor + 1) % this.tracers.length;
-    t.start.copy(muzzleWorldPos);
-    t.dir.copy(result.point).sub(muzzleWorldPos);
-    t.totalDist = Math.max(0.5, t.dir.length());
-    t.dir.divideScalar(t.totalDist);
-    t.traveled = 0;
-    t.speed = 380;
-    t.length = 12;
-    t.active = true;
-    t.line.visible = true;
+    this.tracer(muzzleWorldPos, result.point, 380, 12);
 
     if (!result.hit) return;
 

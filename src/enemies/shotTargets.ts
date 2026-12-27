@@ -17,6 +17,11 @@ export interface ShotTargets {
 
 let shotId = 0;
 
+/** A mark for bodies hit by the same thing, so none is hit twice. */
+export function newShot(): number {
+  return ++shotId;
+}
+
 /**
  * Sends one bullet through everything in its way, nearest first. What a kill does not use carries on into
  * the next body. With `tearsThrough`, everyone in line takes the full damage. Returns the kills.
@@ -34,7 +39,7 @@ export function shootThrough(
   params: WorldParams,
   onStruck?: (x: number, y: number, z: number) => void
 ): number {
-  const shot = ++shotId;
+  const shot = newShot();
   let kills = 0;
   while (damage > 0) {
     let best: ShotTargets | null = null;

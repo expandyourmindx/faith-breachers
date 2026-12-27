@@ -127,6 +127,7 @@ function horde(sampler: WorldSampler, params: WorldParams, collisions: Collision
     const player = new THREE.Vector3(x, sampler.groundHeight(x, z, params) + 2.15, z);
     const look = x + z; // any direction. Not `rand`, or every other check would run on other spots
     hosts.facings.push({ x: Math.cos(look), z: Math.sin(look) });
+    hosts.obelisk = sampler.layout!.obeliskPos;
     hosts.spawnWave(HORDE_SIZE, [player], sampler, params);
     const list = (hosts as unknown as { hosts: Array<{ x: number; z: number; near?: boolean }> }).hosts;
     for (let i = 0; i < HORDE_SEC * 30; i++) {
@@ -134,7 +135,7 @@ function horde(sampler: WorldSampler, params: WorldParams, collisions: Collision
       hosts.update(1 / 30, [player], sampler, params, collisions);
     }
     // Those who never found a place to rise count as missing
-    const missing = (hosts as unknown as { owed: number }).owed;
+    const missing = (hosts as unknown as { owed: number }).owed + hosts.gates.waiting;
     if (list.length + missing > 0) out.push(list.filter((h) => Math.hypot(h.x - x, h.z - z) < 14).length / (list.length + missing));
   }
   return out;

@@ -54,8 +54,6 @@ export class PoiCrate {
   private readonly glowMat = createColumnMaterial(IDLE_COLOR, 0, { bottomFade: 0, topFade: 1.5, edgePow: 0 });
   private readonly ring: THREE.Mesh;
   private open = false;
-  /** Emptied for good: lid shut, lights out. */
-  private spent = false;
 
   constructor() {
     this.group.name = 'PoiCrate';
@@ -122,14 +120,8 @@ export class PoiCrate {
     this.jolt = 1;
   }
 
-  public spend(): void {
-    this.open = false;
-    this.spent = true;
-  }
-
   public close(): void {
     this.open = false;
-    this.spent = false;
     this.jolt = 0;
     this.shown = 0;
     this.lid.rotation.x = 0;
@@ -153,13 +145,13 @@ export class PoiCrate {
     r.uRadius.value = ringRadius;
     r.uProgress.value = progress;
     r.uTime.value = elapsed;
-    r.uIntensity.value += ((this.open || this.spent ? 0 : inside ? 1.2 : 0.55) - r.uIntensity.value) * ease;
+    r.uIntensity.value += ((this.open ? 0 : inside ? 1.2 : 0.55) - r.uIntensity.value) * ease;
     const b = this.beaconMat.uniforms;
     b.uTime.value = elapsed;
-    b.uOpacity.value += ((this.spent ? 0 : this.open ? OPEN_BEACON : IDLE_BEACON) - b.uOpacity.value) * ease;
+    b.uOpacity.value += ((this.open ? OPEN_BEACON : IDLE_BEACON) - b.uOpacity.value) * ease;
     const g = this.glowMat.uniforms;
     g.uTime.value = elapsed;
-    const filling = !this.open && !this.spent;
+    const filling = !this.open;
     this.shown += ((filling ? progress : 0) - this.shown) * Math.min(1, dt * 2.5);
     this.jolt *= Math.exp(-JOLT_DECAY * dt);
     // Each soul makes it flare up and jump, and the fuller it is the less it calms down in between

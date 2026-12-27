@@ -25,7 +25,7 @@ export interface PlayerHudFrame {
   xp: number;
   /** 0 when XP has nothing left to buy. */
   xpToNext: number;
-  /** Within reach of a stat machine: XP still missing for a pull, percent chance of a power, and which levers have anything left. */
+  /** Within reach of a stat machine: XP still missing for a pull, percent chance of a wild roll, and which levers have anything left. */
   atMachine: boolean;
   pullMissing: number;
   pullChance: number;
@@ -245,8 +245,9 @@ export class PlayerHud {
       const poor = f.pullMissing > 0;
       if (this.changed('leverQ', !poor && f.attackOpen)) e.leverQ.classList.toggle('off', poor || !f.attackOpen);
       if (this.changed('leverE', !poor && f.survivalOpen)) e.leverE.classList.toggle('off', poor || !f.survivalOpen);
-      if (this.changed('leverNote', poor ? -f.pullMissing : f.xpToNext * 101 + f.pullChance)) {
-        e.leverNote.textContent = poor ? `${f.pullMissing} more XP needed` : `${f.xpToNext} XP${f.pullChance > 0 ? ` · ${f.pullChance}% chance of a power` : ''}`;
+      const done = !f.attackOpen && !f.survivalOpen;
+      if (this.changed('leverNote', done ? 'done' : poor ? -f.pullMissing : f.xpToNext * 101 + f.pullChance)) {
+        e.leverNote.textContent = done ? 'Empty. Try another machine' : poor ? `${f.pullMissing} more XP needed` : `${f.xpToNext} XP${f.pullChance > 0 ? ` · ${f.pullChance}% chance of a wild roll` : ''}`;
       }
     }
     if (this.changed('prompt', f.prompt ?? '')) {

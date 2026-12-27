@@ -1,11 +1,15 @@
 import type { SlotPrize, SlotSize } from '../game/slots';
 import type { GameplayConfig } from '../game/gameConfig';
 import type { BuildHud } from './buildHud';
+import type { PowerDef } from '../game/powers';
+import type { WildRanks } from '../game/wilds';
 import { buildIcon } from './buildIcons';
 
 const MAX_LINES = 3;
+const RANKS = ['', '', ' II', ' III', ' IV', ' V', ' VI'];
 /** Seconds a line stays. */
-const STAY_SEC: Record<SlotSize, number> = { small: 1.4, medium: 1.7, large: 2.4, jackpot: 5 };
+const STAY_SEC: Record<SlotSize, number> = { small: 1.4, medium: 1.7, large: 2.4, jackpot: 4 };
+const POWER_SEC = 5;
 const FLY_MS = 480;
 
 /**
@@ -21,19 +25,30 @@ export class PrizeFeed {
   }
 
   /** Call once the loadout has it and `BuildHud` was updated. */
-  public add({ size, upgrade, power, amount }: SlotPrize, cfg: GameplayConfig): void {
-    const id = power?.id ?? upgrade!.id;
+  public add({ size, upgrade, wild, amount }: SlotPrize, cfg: GameplayConfig, wilds: WildRanks): void {
+    let text = '';
+    if (upgrade) text = `<strong>${upgrade.gain(cfg, amount)}</strong><span>${upgrade.tag}</span>`;
+    if (wild) text = `<strong>${wild.cue}</strong><span>${wild.name}${RANKS[wilds[wild.id]] ?? ''} · ${wild.gain(cfg, wilds[wild.id])}</span>`;
+    this.show((wild ?? upgrade!).id, `pf-${size} pf-${(wild ?? upgrade!).kind}`, text, STAY_SEC[size]);
+  }
+
+  /** A power, new or evolved. The same rules. */
+  public addPower(power: PowerDef, evolved: boolean): void {
+    const key = power.key ? `<kbd>${power.key}</kbd>` : '';
+    this.show(power.id, 'pf-jackpot pf-power', `<strong>${evolved ? power.evolvedCue : power.cue}${evolved ? '' : key}</strong><span>${power.name}${evolved ? '\u00a0+' : ''}</span>`, POWER_SEC);
+  }
+
+  private show(id: Parameters<typeof buildIcon>[0], look: string, text: string, seconds: number): void {
     const line = document.createElement('div');
-    line.className = `pf-line pf-${size} pf-${power ? 'power' : upgrade!.kind}`;
-    const text = power ? `<strong>${power.cue}</strong><span>${power.name}</span>` : `<strong>${upgrade!.gain(cfg, amount)}</strong><span>${upgrade!.tag}</span>`;
+    line.className = `pf-line ${look}`;
     line.innerHTML = `${buildIcon(id)}<div>${text}</div>`;
     this.root.prepend(line);
-    // The oldest goes first, but a power stays until it could be read
+    // The oldest goes first, but a power or wild roll stays until it could be read
     while (this.root.children.length > MAX_LINES) {
       const old = [...this.root.children].slice(1).reverse();
-      (old.find((el) => !el.classList.contains('pf-jackpot')) ?? old[0]).remove();
+      (old.find((el) => !el.matches('.pf-jackpot')) ?? old[0]).remove();
     }
-    const ms = STAY_SEC[size] * 1000;
+    const ms = seconds * 1000;
     line.animate(
       [
         { opacity: 0, transform: 'scale(2)' },

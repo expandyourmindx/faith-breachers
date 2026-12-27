@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { SLOT_SIZES, SlotLever, SlotSize } from '../game/slots';
+import { MachineDef, MACHINES, MachineId, SLOT_SIZES, SlotLever, SlotSize } from '../game/slots';
+import { UPGRADES } from '../game/upgrades';
+import { iconImage } from '../ui/buildIcons';
 import type { CollisionWorld } from './collision';
 import { PoiKit, V } from './pois/poiKit';
 import { patchMaterialWithSharedFog } from './sharedFog';
@@ -14,12 +16,14 @@ const STONE = '#9a9088';
 const REEL = { radius: 0.31, width: 0.42, gap: 0.5, y: 1.72, z: 0.2 };
 const LEVER = { x: 1.3, y: 1.25, z: 0.1, length: 0.85, swing: 1.5 };
 const SIGN = { x: 0.44, y: 1.02, z: 0.47, w: 0.82, h: 0.27 };
+/** The board on the roof: what this machine pays. */
+const BOARD = { y: 3.3, z: 0.3, w: 2.5, h: 0.68 };
 const HEAT = { y: 2.2, z: 0.46, w: 1.5 };
 /** Jackpot chance at which the bar above the reels is full. */
 const HEAT_FULL = 0.4;
 
 /** What is on the eight faces of a reel, by `SLOT_SIZES`. */
-const FACES: readonly SlotSize[] = ['small', 'medium', 'small', 'large', 'small', 'medium', 'jackpot', 'medium'];
+const FACES: readonly SlotSize[] = ['small', 'medium', 'small', 'large', 'jackpot', 'medium', 'small', 'medium'];
 const FACE_ANGLE = (Math.PI * 2) / FACES.length;
 /** Bulbs around the front, and what flies out with a prize. */
 const BULB_Z = 0.5;
@@ -27,10 +31,13 @@ const COINS: Record<SlotSize, number> = { small: 5, medium: 12, large: 26, jackp
 const MAX_COINS = 48;
 const COIN_SEC = 1.3;
 /** Seconds the lights celebrate a prize. */
-const PARTY_SEC: Record<SlotSize, number> = { small: 0.35, medium: 0.6, large: 1.3, jackpot: 3.5 };
+const PARTY_SEC: Record<SlotSize, number> = { small: 0.35, medium: 0.6, large: 1.3, jackpot: 3 };
 /** How bright what is painted on it is: waiting for XP, ready for a pull, celebrating. */
-const PAINT_GLOW = { idle: 0.22, ready: 0.5, party: 0.95 };
+const PAINT_GLOW = { off: 0.03, idle: 0.22, ready: 0.5, party: 0.95 };
 const CELL = 128;
+/** Farther away than this only its cabinet is drawn. Meters. */
+const SHOWN_WITHIN = 130;
+const LEVER_COLORS: Record<SlotLever, string> = { offense: '#ff6a4a', survival: '#7fd77a' };
 /** Full turns of the first reel, and seconds as shares of the whole spin at which each one stops. */
 const TURNS = 2;
 const STOPS = [0.55, 0.78, 1];
@@ -64,15 +71,18 @@ export function buildMachineCabinet(kit: PoiKit): void {
 }
 
 /**
- * The moving parts of a stat machine: reels, levers, and what is painted on it. One object for every map, moved to
- * where the map has its cabinet, so its shaders are warm. It only shows a pull: `SlotLuck` decides what it pays.
+ * The moving parts of a stat machine: reels, levers, and what is painted on it. Made once and moved to where each map
+ * has its cabinet, so its shaders are warm. One at a POI stays dark until that is captured. It only shows a pull: `SlotLuck` decides what it pays.
  */
 export class StatMachine {
   public readonly group = new THREE.Group();
   public readonly position = new THREE.Vector3();
   /** Where its sounds come from. */
   public readonly mouth = new THREE.Vector3();
+  /** It stands on this map, and it runs. */
   public active = false;
+  public on = false;
+  public def: MachineDef = MACHINES[0];
 
   private readonly reels: THREE.Mesh[] = [];
   private readonly levers: Record<SlotLever, THREE.Group>;
@@ -94,21 +104,20 @@ export class StatMachine {
   private chase = 0;
   private party = 0;
   private partySize: SlotSize = 'small';
-  private readonly reelTex = canvasTexture(CELL * FACES.length, CELL);
-  private readonly signTex = canvasTexture(CELL * 6, CELL * 2);
+  private readonly boardMat: THREE.MeshStandardMaterial;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, private readonly paint: MachinePaint) {
     this.group.name = 'StatMachine';
     this.group.visible = false;
     const reelGeo = reelGeometry();
-    const reelMat = painted(this.reelTex);
+    const reelMat = painted(paint.reels);
     for (let i = 0; i < 3; i++) {
       const reel = new THREE.Mesh(reelGeo, reelMat);
       reel.position.set((i - 1) * REEL.gap, REEL.y, REEL.z);
       this.reels.push(reel);
       this.group.add(reel);
     }
-    const signMat = painted(this.signTex);
+    const signMat = painted(paint.signs);
     // As the player sees it: attack on the left, survival on the right
     for (const [i, s] of [-1, 1].entries()) {
       const g = new THREE.PlaneGeometry(SIGN.w, SIGN.h);
@@ -136,7 +145,13 @@ export class StatMachine {
     this.heat = new THREE.Mesh(new THREE.BoxGeometry(HEAT.w, 0.08, 0.04).translate(HEAT.w / 2, 0, 0), amber);
     this.heat.position.set(-HEAT.w / 2, HEAT.y, HEAT.z);
     this.group.add(this.heat);
-    this.lit.push(reelMat, signMat);
+    this.boardMat = painted(paint.boards.any);
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(BOARD.w, BOARD.h), this.boardMat);
+    board.position.set(0, BOARD.y, BOARD.z + 0.05);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(BOARD.w + 0.12, BOARD.h + 0.12, 0.08), iron);
+    back.position.set(0, BOARD.y, BOARD.z);
+    this.group.add(board, back);
+    this.lit.push(reelMat, signMat, this.boardMat);
 
     const spots = bulbSpots();
     const bulbMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
@@ -162,15 +177,10 @@ export class StatMachine {
     this.reset();
   }
 
-  /** Paints reels and signs. Call once the font is there. */
-  public paint(): void {
-    paintReel(this.reelTex.image as HTMLCanvasElement);
-    paintSigns(this.signTex.image as HTMLCanvasElement);
-    this.reelTex.needsUpdate = this.signTex.needsUpdate = true;
-  }
-
   /** Call after every terrain rebuild, which clears `collisions`. Null: this map has none. */
-  public place(at: { x: number; y: number; z: number; yaw: number } | null, collisions: CollisionWorld): void {
+  public place(at: MachineSpot | null, def: MachineDef, collisions: CollisionWorld): void {
+    this.def = def;
+    this.boardMat.map = this.boardMat.emissiveMap = this.paint.boards[def.id];
     this.active = this.group.visible = at !== null;
     if (!at) return;
     this.position.set(at.x, at.y, at.z);
@@ -180,7 +190,9 @@ export class StatMachine {
     collisions.addBox(at.x, at.z, 2.9, 1.2, at.yaw, at.y + 2.6);
   }
 
-  public reset(): void {
+  /** `on`: it runs from the start. */
+  public reset(on = false): void {
+    this.on = on;
     this.spinSec = 0;
     this.reels.forEach((r, i) => {
       this.from[i] = this.to[i] = r.rotation.x = i * 2 * FACE_ANGLE;
@@ -199,7 +211,7 @@ export class StatMachine {
 
   /** Close enough to pull, from any side and wherever the player looks. */
   public inReach(eye: THREE.Vector3, reach: number): boolean {
-    return this.active && Math.hypot(this.position.x - eye.x, this.position.z - eye.z) <= reach;
+    return this.active && this.on && Math.hypot(this.position.x - eye.x, this.position.z - eye.z) <= reach;
   }
 
   public get spinning(): boolean {
@@ -235,8 +247,10 @@ export class StatMachine {
   }
 
   /** Bulbs, glow and coins, every frame. `ready`: the player can pay for a pull, which makes it livelier. */
-  public shine(dt: number, ready: boolean): void {
+  public shine(dt: number, ready: boolean, eye: THREE.Vector3): void {
     if (!this.active) return;
+    this.group.visible = Math.hypot(this.position.x - eye.x, this.position.z - eye.z) < SHOWN_WITHIN;
+    if (!this.group.visible) return;
     this.party = Math.max(0, this.party - dt);
     const party = this.party > 0;
     this.chase += dt * (this.spinning ? 26 : party ? 12 : ready ? 7 : 2.5);
@@ -245,14 +259,15 @@ export class StatMachine {
     for (let i = 0; i < this.bulbs.count; i++) {
       const on = party ? (step + (jackpot ? i : 0)) % 2 === 0 : (i + step) % 3 === 0;
       COLOR.copy(on ? (jackpot ? JACKPOT[(i + step) % JACKPOT.length] : BULB_ON) : BULB_OFF);
-      if (!ready && !party && !this.spinning) COLOR.multiplyScalar(0.6);
+      if (!this.on) COLOR.copy(BULB_DEAD);
+      else if (!ready && !party && !this.spinning) COLOR.multiplyScalar(0.6);
       this.bulbs.setColorAt(i, COLOR);
     }
     this.bulbs.instanceColor!.needsUpdate = true;
-    const glow = party ? PAINT_GLOW.party : ready || this.spinning ? PAINT_GLOW.ready : PAINT_GLOW.idle;
+    const glow = !this.on ? PAINT_GLOW.off : party ? PAINT_GLOW.party : ready || this.spinning ? PAINT_GLOW.ready : PAINT_GLOW.idle;
     const ease = Math.min(1, dt * 12);
     for (const m of this.lit) m.emissiveIntensity += (glow - m.emissiveIntensity) * ease;
-    this.halo.opacity += ((jackpot ? 0.6 : party ? 0.42 : ready ? 0.24 : 0.12) - this.halo.opacity) * ease;
+    this.halo.opacity += ((!this.on ? 0 : jackpot ? 0.6 : party ? 0.42 : ready ? 0.24 : 0.12) - this.halo.opacity) * ease;
     if (this.coinsFor > 0) {
       this.coinsFor -= dt;
       this.moveCoins(dt);
@@ -308,6 +323,7 @@ const E = new THREE.Euler();
 const SCALE = new THREE.Vector3();
 const COLOR = new THREE.Color();
 const BULB_ON = new THREE.Color('#ffd98a');
+const BULB_DEAD = new THREE.Color('#1c1612');
 const BULB_OFF = new THREE.Color('#5a2c10');
 const JACKPOT = ['#fff2c0', '#ff5a36', '#ffc03a', '#7be08a'].map((c) => new THREE.Color(c));
 
@@ -334,6 +350,53 @@ function shineTexture(): THREE.CanvasTexture {
   c.fillStyle = g;
   c.fillRect(0, 0, 128, 128);
   return tex;
+}
+
+export interface MachineSpot {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+/** What is painted on the machines, shared by all of them. */
+export class MachinePaint {
+  public readonly reels = canvasTexture(CELL * FACES.length, CELL);
+  public readonly signs = canvasTexture(CELL * 6, CELL * 2);
+  public readonly boards = Object.fromEntries(MACHINES.map((m) => [m.id, canvasTexture(640, 174)])) as Record<MachineId, THREE.CanvasTexture>;
+
+  /** Call once the font is there. */
+  public async draw(): Promise<void> {
+    paintReel(this.reels.image as HTMLCanvasElement);
+    paintSigns(this.signs.image as HTMLCanvasElement);
+    await Promise.all(MACHINES.map((m) => paintBoard(this.boards[m.id].image as HTMLCanvasElement, m)));
+    for (const t of [this.reels, this.signs, ...Object.values(this.boards)]) t.needsUpdate = true;
+  }
+}
+
+/** The stats a machine pays as icons: attack on the left in red, survival on the right in green, like its levers. */
+async function paintBoard(canvas: HTMLCanvasElement, def: MachineDef): Promise<void> {
+  const c = canvas.getContext('2d')!;
+  const { width: w, height: h } = canvas;
+  c.fillStyle = '#17110e';
+  c.fillRect(0, 0, w, h);
+  c.fillStyle = '#5d4a30';
+  c.fillRect(w / 2 - 3, 24, 6, h - 48);
+  for (const [side, lever] of (['offense', 'survival'] as const).entries()) {
+    const pays = UPGRADES.filter((u) => u.kind === lever && def.upgrades.includes(u.id));
+    // Smaller where it pays everything
+    const size = pays.length > 3 ? 74 : 124;
+    const perRow = pays.length > 3 ? 3 : 2;
+    const icons = await Promise.all(pays.map((u) => iconImage(u.id, LEVER_COLORS[lever], size)));
+    icons.forEach((img, i) => {
+      const row = Math.floor(i / perRow);
+      const rows = Math.ceil(icons.length / perRow);
+      const inRow = Math.min(perRow, icons.length - row * perRow);
+      const x = w * (0.25 + 0.5 * side) + ((i % perRow) - (inRow - 1) / 2) * (size + 18);
+      const y = h / 2 + (row - (rows - 1) / 2) * (size + 6);
+      c.drawImage(img, x - size / 2, y - size / 2, size, size);
+    });
+  }
 }
 
 function canvasTexture(w: number, h: number): THREE.CanvasTexture {
@@ -376,25 +439,26 @@ function reelGeometry(): THREE.BufferGeometry {
 
 const STROKES: Record<Exclude<SlotSize, 'jackpot'>, number> = { small: 1, medium: 2, large: 3 };
 
-/** One, two or three strokes, and a red three-barred cross for the jackpot. */
+/** One, two or three strokes, and a burst for the jackpot. */
 function paintReel(canvas: HTMLCanvasElement): void {
   const c = canvas.getContext('2d')!;
   FACES.forEach((face, i) => {
     c.save();
     c.translate(i * CELL, 0);
-    c.fillStyle = face === 'jackpot' ? '#2a100c' : '#8a7d66';
+    c.fillStyle = face === 'jackpot' ? '#7a2415' : '#8a7d66';
     c.fillRect(0, 0, CELL, CELL);
     c.fillStyle = 'rgba(20,14,10,0.55)';
     c.fillRect(0, 0, CELL, 4);
     c.fillRect(0, CELL - 4, CELL, 4);
     if (face === 'jackpot') {
-      c.fillStyle = '#d8b25a';
-      c.fillRect(58, 12, 12, 104);
-      c.fillRect(30, 40, 68, 12);
-      c.fillRect(44, 20, 40, 9);
-      c.translate(64, 84);
-      c.rotate(0.45);
-      c.fillRect(-26, -5, 52, 10);
+      c.fillStyle = '#e6d3a6';
+      c.translate(64, 64);
+      c.beginPath();
+      for (let k = 0; k < 16; k++) {
+        const r = k % 2 ? 19 : k % 4 ? 38 : 50;
+        c.lineTo(Math.cos((k * Math.PI) / 8) * r, Math.sin((k * Math.PI) / 8) * r);
+      }
+      c.fill();
     } else {
       const n = STROKES[face];
       c.fillStyle = '#1d1512';

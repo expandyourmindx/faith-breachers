@@ -2,6 +2,7 @@ import type { GameplayConfig } from '../game/gameConfig';
 import type { Loadout } from '../game/loadout';
 import { POWERS } from '../game/powers';
 import { UPGRADES } from '../game/upgrades';
+import { WILDS, WildId } from '../game/wilds';
 import { buildIcon } from './buildIcons';
 
 /** Multipliers at which a number gets bigger and hotter. */
@@ -47,7 +48,13 @@ export class BuildHud {
     this.setTotal('offense', gun.firepower);
     this.setTotal('survival', gun.toughness);
     for (const u of UPGRADES) this.setTile(u.id, u.kind, gun.stacks[u.id], this.cfg[u.maxKey], '');
+    for (const w of WILDS) this.setTile(w.id, w.kind, gun.wilds[w.id], this.cfg.wildMaxRank, '', true);
     for (const p of POWERS) this.setTile(p.id, 'power', !gun.powers[p.id] ? 0 : gun.hasEvolved(p.id) ? 2 : 1, 0, p.key ?? '');
+  }
+
+  /** Dims a wild roll while it cannot work again yet. */
+  public setCharging(id: WildId, charging: boolean): void {
+    this.tiles.get(id)?.el.classList.toggle('charging', charging);
   }
 
   /** Where an icon sits on the screen, or null. */
@@ -65,7 +72,7 @@ export class BuildHud {
     if (better) t.el.animate([{ transform: 'scale(1.3)', color: '#ffffff' }, { transform: 'scale(1)' }], { duration: 600, easing: 'ease-out' });
   }
 
-  private setTile(id: Parameters<typeof buildIcon>[0], kind: 'offense' | 'survival' | 'power', have: number, max: number, key: string): void {
+  private setTile(id: Parameters<typeof buildIcon>[0], kind: 'offense' | 'survival' | 'power', have: number, max: number, key: string, wild = false): void {
     let tile = this.tiles.get(id);
     if (have <= 0) {
       tile?.el.remove();
@@ -75,7 +82,7 @@ export class BuildHud {
     if (tile && tile.have === have) return;
     if (!tile) {
       const el = document.createElement('div');
-      el.className = 'bh-tile';
+      el.className = wild ? 'bh-tile bh-wild' : 'bh-tile';
       el.innerHTML = buildIcon(id) + (key ? `<kbd>${key}</kbd>` : '') + (max > 0 ? '<i><u></u></i>' : '');
       this.rows[kind].append(el);
       tile = { el, fill: el.querySelector('u'), have: 0 };

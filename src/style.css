@@ -1320,6 +1320,15 @@ body.in-menu #hud {
 .bh-survival .bh-tile.max { background: var(--survival); }
 .bh-power .bh-tile.max { background: var(--power); }
 
+/* A wild roll: heavier than a stat, dark while it cannot work again yet */
+.bh-wild {
+  border-width: 3px;
+  height: 38px;
+  padding: 2px 2px 0;
+}
+
+.bh-tile.charging { opacity: 0.35; }
+
 .bh-power .bh-tile {
   width: 46px;
   height: 46px;
@@ -1395,6 +1404,15 @@ body.in-menu #hud {
 .pf-small { font-size: 21px; }
 .pf-large { font-size: 40px; }
 .pf-jackpot { font-size: 36px; }
+
+.pf-line kbd {
+  margin-left: 12px;
+  padding: 1px 10px;
+  font: 700 0.7em/1.3 inherit;
+  color: #f4efe8;
+  border: 2px solid #f4efe8;
+  border-radius: 5px;
+}
 
 .pf-jackpot > div {
   flex-direction: column;
@@ -1563,9 +1581,79 @@ body.mode-dev #card-tray {
   white-space: nowrap;
 }
 
+/* The way out: blue like its light, and larger once it is open */
+#poi-marker.pm-exit {
+  color: #7fe3ff;
+  font-size: 16px;
+}
+
+#poi-marker.pm-exit > svg {
+  fill: #7fe3ff;
+}
+
+#poi-marker.pm-exit.pm-open > svg {
+  width: 64px;
+  height: 64px;
+}
+
 #poi-marker[hidden],
 #card-tray[hidden] {
   display: none;
+}
+
+/* What the POI has: two powers in gold, then what its machine pays */
+#poi-marker div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 1px 0 3px;
+  color: #ffc247;
+}
+
+#poi-marker div:empty {
+  display: none;
+}
+
+#poi-marker div svg {
+  width: 38px;
+  height: 38px;
+  fill: none;
+  stroke: none;
+  filter: drop-shadow(0 1px 4px #000);
+}
+
+#poi-marker b {
+  position: relative;
+  display: flex;
+}
+
+#poi-marker .pm-evolve::after {
+  content: '+';
+  position: absolute;
+  top: -12px;
+  right: -5px;
+  font: 900 24px/1 inherit;
+  text-shadow: 0 0 4px #000;
+}
+
+#poi-marker .pm-offense,
+#poi-marker .pm-survival {
+  display: flex;
+  gap: 3px;
+  color: #ff6a4a;
+}
+
+#poi-marker .pm-survival {
+  color: #7fd77a;
+}
+
+#poi-marker .pm-offense {
+  margin-left: 8px;
+}
+
+#poi-marker div span svg {
+  width: 23px;
+  height: 23px;
 }
 
 #poi-marker strong {
@@ -2143,17 +2231,6 @@ body.mode-dev #ph-vitals {
 .draft-back:focus-visible {
   border-color: #cfc5bc;
   outline: none;
-}
-
-#weapon-card .wc-evolve {
-  margin-top: 6px;
-  color: #ffc247;
-}
-
-#weapon-card .wc-hint {
-  margin-top: 6px;
-  font-size: 12px;
-  color: #a79d95;
 }
 
 .draft-count {

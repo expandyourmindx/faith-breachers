@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import type { PowerId, PowerOffer } from '../game/powers';
+import type { MachineDef } from '../game/slots';
+import { UPGRADES } from '../game/upgrades';
+import { buildIcon } from './buildIcons';
 
 /** Where the arrow runs when its target is off screen, as shares of the screen from its center. Clear of the cards below. */
 const EDGE_X = 0.4;
@@ -7,17 +11,32 @@ const EDGE_DOWN = 0.2;
 /** Along the bottom it keeps this far from the middle, where the key hints are. */
 const BOTTOM_ASIDE = 0.17;
 /** On screen, the arrow floats this far above the crate. Meters. */
-const LIFT = 7;
+const LIFT = 17;
+/** The same above the exit: just over its arch. */
+const EXIT_LIFT = 8;
 
-/** Points at the closest crate still closed: floats over it while it is in view, and runs along the edge while it is not. */
+export interface MarkerTarget {
+  name: string;
+  /** The Roadside Graves have no powers, and their machine runs from the start. */
+  road: boolean;
+  crate: { position: THREE.Vector3 };
+  offer: PowerOffer;
+  machine: { def: MachineDef } | null;
+}
+
+/** Points at the closest crate still closed, or at the exit: floats over it while it is in view, and runs along the edge while it is not. */
 export class PoiMarker {
   private readonly root = document.createElement('div');
   private readonly arrow: HTMLElement;
+  private readonly loot: HTMLElement;
+  private shownLoot: string | null = null;
   private readonly name: HTMLElement;
   private readonly meters: HTMLElement;
   private readonly at = new THREE.Vector3();
   private shownName = '';
   private shownMeters = -1;
+  private shownWait = -1;
+  private isExit = false;
   /** Which side of the hints it is on: 1 right, -1 left. */
   private side = 1;
   private lastX = NaN;
@@ -28,28 +47,68 @@ export class PoiMarker {
   constructor() {
     this.root.id = 'poi-marker';
     this.root.hidden = true;
-    this.root.innerHTML = '<svg viewBox="-20 -20 40 40"><path d="M17 0 L-11 -14 L-4 0 L-11 14 Z"/></svg><strong></strong><span></span>';
+    this.root.innerHTML = '<svg viewBox="-20 -20 40 40"><path d="M17 0 L-11 -14 L-4 0 L-11 14 Z"/></svg><div></div><strong></strong><span></span>';
     this.arrow = this.root.querySelector('svg') as unknown as HTMLElement;
+    this.loot = this.root.querySelector('div')!;
     this.name = this.root.querySelector('strong')!;
     this.meters = this.root.querySelector('span')!;
     document.getElementById('player-hud')!.appendChild(this.root);
   }
 
-  public update(target: { name: string; crate: { position: THREE.Vector3 } } | null, camera: THREE.PerspectiveCamera, opacity: number): void {
-    if (this.root.hidden !== !target) this.root.hidden = !target;
-    if (!target) return;
+  /** The exit, over any crowd in front of it. `opensIn`: seconds it stays sealed, 0 once it is open. */
+  public updateExit(p: THREE.Vector3, opensIn: number, camera: THREE.PerspectiveCamera, opacity: number): void {
+    this.show(true, opacity);
+    const dist = Math.round(Math.hypot(p.x - camera.position.x, p.z - camera.position.z));
+    const wait = Math.ceil(opensIn);
+    if (this.shownName !== 'Exit') this.name.textContent = this.shownName = 'Exit';
+    if (this.shownLoot !== '') this.loot.innerHTML = this.shownLoot = '';
+    if (dist !== this.shownMeters || wait !== this.shownWait) {
+      this.shownMeters = dist;
+      this.shownWait = wait;
+      this.meters.textContent = `${wait > 0 ? `Opens in ${wait} s` : 'Open'} · ${dist} m`;
+      this.root.classList.toggle('pm-open', wait <= 0);
+    }
+    this.point(p, EXIT_LIFT, camera);
+  }
+
+  private show(on: boolean, opacity: number, exit = on): void {
+    if (this.root.hidden !== !on) this.root.hidden = !on;
+    if (exit !== this.isExit) {
+      this.isExit = exit;
+      this.root.classList.toggle('pm-exit', exit);
+      this.shownMeters = -1;
+    }
     const shown = opacity.toFixed(2);
     if (shown !== this.lastOpacity) this.root.style.opacity = this.lastOpacity = shown;
+  }
+
+  /** `owned`: a power the player has is there to evolve, and gets a +. */
+  public update(target: MarkerTarget | null, owned: Readonly<Record<PowerId, boolean>>, camera: THREE.PerspectiveCamera, opacity: number): void {
+    this.show(target !== null, opacity, false);
+    if (!target) return;
     const p = target.crate.position;
     const dist = Math.round(Math.hypot(p.x - camera.position.x, p.z - camera.position.z));
     if (target.name !== this.shownName) this.name.textContent = this.shownName = target.name;
+    const [a, b] = target.offer;
+    const kind = target.road ? undefined : target.machine?.def;
+    const loot = `${a ?? ''}${a && owned[a] ? '+' : ''} ${b ?? ''}${b && owned[b] ? '+' : ''} ${kind?.id ?? ''}`;
+    if (loot !== this.shownLoot) {
+      this.shownLoot = loot;
+      const pays = (lever: 'offense' | 'survival'): string => kind ? `<span class="pm-${lever}">${UPGRADES.filter((u) => u.kind === lever && kind.upgrades.includes(u.id)).map((u) => buildIcon(u.id)).join('')}</span>` : '';
+      const power = (id: PowerId | null): string => id ? `<b${owned[id] ? ' class="pm-evolve"' : ''}>${buildIcon(id)}</b>` : '';
+      this.loot.innerHTML = power(a) + power(b) + pays('offense') + pays('survival');
+    }
     if (dist !== this.shownMeters) {
       this.shownMeters = dist;
       this.meters.textContent = `Weapon crate · ${dist} m`;
     }
 
+    this.point(p, LIFT, camera);
+  }
+
+  private point(p: THREE.Vector3, lift: number, camera: THREE.PerspectiveCamera): void {
     // In the camera's space: x right, y up, -z ahead
-    const v = this.at.set(p.x, p.y + LIFT, p.z).applyMatrix4(camera.matrixWorldInverse);
+    const v = this.at.set(p.x, p.y + lift, p.z).applyMatrix4(camera.matrixWorldInverse);
     const behind = v.z > -0.1;
     // Half the height of the view at that depth
     const half = Math.max(0.1, -v.z) * Math.tan((camera.fov * Math.PI) / 360);

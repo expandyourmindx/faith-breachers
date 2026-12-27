@@ -1,9 +1,9 @@
 /**
  * Headless balance check: `npm run sim`. `-- builds`, `relic`, `stay` or `layers` prints only that table, so they can run at once.
- * `cards` after it plays with level-up cards instead of the stat machine.
+ * `set=popTargets:1,slotWild:8` tries other values, `12.health:3` a row of the timeline. `cards` after it plays with level-up cards instead of the stat machine.
  *
  * Plays whole runs with the real loadout, upgrade, XP and wave code. Only the player is a model:
- * a fixed accuracy, no powers, and Hosts that get to touch it once it cannot keep up. Use it to compare
+ * a fixed accuracy, no powers, wild rolls that find someone nearby as often as the crowd is thick, and Hosts that get to touch it once it cannot keep up. Use it to compare
  * builds with each other, not to predict exact survival. Wheels are too rare to be modelled.
  */
 import savedGameplay from '../src/game/savedGameplay.json';
@@ -11,14 +11,26 @@ import { DEFAULT_GAMEPLAY_CONFIG, GameplayConfig, scaleByTime } from '../src/gam
 import { contactDamage, HOST_TYPES, hostTypeIndex } from '../src/game/enemyTypes';
 import { Loadout } from '../src/game/loadout';
 import { RunState } from '../src/game/runState';
-import { isPowerLevel, noPowers } from '../src/game/powers';
-import { SlotLever, SlotLuck } from '../src/game/slots';
+import { isPowerLevel } from '../src/game/powers';
+import { MACHINES, POI_MACHINES, SlotLever, SlotLuck } from '../src/game/slots';
+import { popTargets, retaliateRadius, retaliateWait, ricochetBounces, slideShare, splitRounds } from '../src/game/wilds';
 import { rollDraft, UpgradeDef, UpgradeId } from '../src/game/upgrades';
 import { WaveDirector } from '../src/game/waveDirector';
 import { RARITIES, rollWeapon, WEAPONS, WeaponDrop } from '../src/game/weapons';
 
 const cfg: GameplayConfig = { ...DEFAULT_GAMEPLAY_CONFIG, ...savedGameplay };
 if (process.argv.includes('cards')) cfg.statMachines = false;
+for (const pair of (process.argv.find((a) => a.startsWith('set='))?.slice(4) ?? '').split(',').filter(Boolean)) {
+  const [key, value] = pair.split(':');
+  const [minute, column] = key.split('.');
+  const row = cfg.timeline.find((r) => r.minute === Number(minute));
+  if (row && column in row) {
+    cfg.timeline = cfg.timeline.map((r) => (r === row ? { ...r, [column]: Number(value) } : r));
+    continue;
+  }
+  if (!(key in cfg)) throw new Error(`No such value: ${key}`);
+  Object.assign(cfg, { [key]: Number(value) });
+}
 
 const ACCURACY = 0.7;
 const ENGAGE_DIST = 35; // meters at which the player starts shooting them
@@ -27,13 +39,15 @@ const TOUCH_SHARE = 0.002; // share of the time those past that get to touch
 const SHARD_SHARE = 0.65; // of the shards get collected, plus a bit for each pickup range upgrade
 const SHARD_SHARE_UP = 0.07;
 const SHARD_DELAY = 5;
+const SLIDE_EVERY_SEC = 6; // how often the player slides once it reloads the gun
+const BLAST_PER_M2 = 0.12; // Hosts per square meter around a player who gets touched
 const POI_TIMES = [60, 165, 270];
 // The stat machine: how often the player gets to one, and spends all they have. Not during the holdout or the escape
 const MACHINE_FIRST_SEC = 60;
 const MACHINE_EVERY_SEC = Number(process.argv.find((a) => a.startsWith('every='))?.slice(6)) || 90;
 const HOLDOUT_START = 540;
 const EXIT_WALK_SEC = 5; // from wherever the player waited to the exit, once it opens
-const RUSH_MINUTES = [1, 2, 4, 6, 8, 9, 10, 11]; // when the altar is lit, to see what taking the relic then costs
+const RUSH_MINUTES = [1, 2, 4, 6, 8, 9, 10, 11, 12.5]; // when the altar is lit, to see what taking the relic then costs
 const RUSH_RUNS = 60;
 const STAY_SECONDS = [0, 15, 30, 45, 60, 75]; // after the exit opens, feeding the relic. The gas closing in is not modelled
 const STAY_LIT_MINUTE = 9.5;
@@ -77,7 +91,7 @@ const BUILDS: Array<{ name: string; pick: Policy; crate: () => WeaponDrop | null
 BUILDS.forEach((b, i) => levers.set(b.pick, i === 0 ? null : i === 1 ? 'survival' : i === 2 ? 'both' : 'offense'));
 
 interface Result {
-  powers: number;
+  wilds: number; wildShare: number;
   poiSec: number; holdoutSec: number; endSec: number; kills: number; level: number; dps: number; killTimeRatio: number;
   escapeLost: number; escapeSwarmed: number; escapeLevel: number; escapeEnd: number; escapeDied: number; relicTier: number;
   capShare: number; overrunAt: number; damageTaken: number; healed: number; maxTime: number; level2: number; level10: number;
@@ -91,10 +105,10 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
   const gun = new Loadout(cfg);
   let cards = 0; // still to be picked
   const director = new WaveDirector(cfg);
-  const enemies: Array<{ hp: number; dmg: number; at: number; xp: number }> = [];
-  // Nobody rises in plain sight closer than `hostSpawnSeen`
-  const hostSpawnMin = cfg.hostSpawnInView ? cfg.hostSpawnSeen : cfg.hostSpawnMin;
-  const hostSpawnMax = cfg.hostSpawnInView ? cfg.hostSpawnSeen + cfg.hostViewDepth : cfg.hostSpawnMax;
+  const enemies: Array<{ hp: number; full: number; dmg: number; at: number; xp: number }> = [];
+  // Nobody appears in plain sight closer than `hostSpawnSeen`. One of the directions lies ahead of the player
+  const aheadShare = cfg.hostSpawnInView ? 1 : 1 / Math.max(1, cfg.hostFronts);
+  const seenDepth = cfg.hostSpawnInView ? cfg.hostViewDepth : 0;
   const shards: Array<{ at: number; xp: number }> = [];
   let healed = 0;
   let taken = 0;
@@ -130,21 +144,26 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
     cards++;
   });
   const luck = new SlotLuck();
-  const owned = noPowers();
+  // The one in the graves, and one at every POI taken. The player goes from one to the next
+  const machines = [MACHINES[0]];
+  const kinds = Math.floor(rng() * POI_MACHINES.length);
+  let visits = 0;
   let nextVisit = MACHINE_FIRST_SEC;
-  /** Powers are only counted, like with cards. */
   const visitMachine = (): void => {
     const lever = levers.get(pick) ?? null;
     if (lever === null || holdout || t < nextVisit || t > escapeAt) return;
     nextVisit = t + MACHINE_EVERY_SEC;
+    const machine = machines[visits++ % machines.length];
+    let turn = 0;
     for (;;) {
-      const side = lever === 'both' ? (run.level % 2 ? 'offense' : 'survival') : lever;
-      if (!luck.open(cfg, side, gun.stacks) || !run.payPull(cfg)) return;
+      let side: SlotLever = lever === 'both' ? (turn++ % 2 ? 'survival' : 'offense') : lever;
+      if (lever === 'both' && !luck.open(cfg, machine, side, gun.stacks, gun.wilds)) side = side === 'offense' ? 'survival' : 'offense';
+      if (!luck.open(cfg, machine, side, gun.stacks, gun.wilds) || !run.payPull(cfg)) return;
       healed += cfg.levelUpHeal;
       if (run.level === 2) level2 = t;
       if (run.level === 10) level10 = t;
-      const prize = luck.pull(cfg, side, gun.stacks, owned, rng)!;
-      if (prize.power) owned[prize.power.id] = true;
+      const prize = luck.pull(cfg, machine, side, gun.stacks, gun.wilds, rng)!;
+      if (prize.wild) gun.addWild(prize.wild.id);
       if (prize.upgrade) gun.addUpgrade(prize.upgrade.id, prize.amount);
     }
   };
@@ -165,13 +184,44 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
       const r = rng();
       // Tough groups are a quarter of the size
       const type = HOST_TYPES[hostTypeIndex(r < director.now.quick ? 'quick' : r < director.now.quick + director.now.tough / 4 ? 'tough' : 'host')];
-      const walk = (hostSpawnMin + rng() * (hostSpawnMax - hostSpawnMin) - ENGAGE_DIST) / cfg[type.speed];
-      enemies.push({ hp: cfg[type.health] * director.now.health, dmg: cfg[type.damage] * director.now.damage, at: t + walk, xp: cfg[type.xp] });
+      const from = rng() < aheadShare ? cfg.hostSpawnSeen + rng() * seenDepth : cfg.hostSpawnMin + rng() * (cfg.hostSpawnMax - cfg.hostSpawnMin);
+      const walk = (from - ENGAGE_DIST) / cfg[type.speed];
+      enemies.push({ hp: cfg[type.health] * director.now.health, full: cfg[type.health] * director.now.health, dmg: cfg[type.damage] * director.now.damage, at: t + walk, xp: cfg[type.xp] });
     }
   };
   let t = 0;
+  let wildKills = 0;
+  let slideAt = 0;
+  let blastAt = 0;
+  /** Something hits one of those close to the player: the first at or after `from`. Returns its place, or -1. */
+  const hitOne = (from: number): number => {
+    for (let i = from; i < enemies.length; i++) if (enemies[i].at <= t) return i;
+    return -1;
+  };
+  const bury = (i: number, heal: number): void => {
+    const { xp } = enemies.splice(i, 1)[0];
+    healed += gun.healPerKill * heal;
+    run.addKill();
+    // Picked up some seconds later, as the player gets round to it
+    if (rng() < Math.min(1, SHARD_SHARE + gun.stacks.pickup * SHARD_SHARE_UP)) shards.push({ at: t + SHARD_DELAY, xp });
+    charge(1);
+  };
+  /** Up to `count` hits by a wild roll. Each finds someone as often as the crowd is thick. Bodies it kills with `pops` burst. */
+  const wildHits = (count: number, damage: number, near: number, pops: number[] | null): void => {
+    for (let n = 0; n < count; n++) {
+      if (rng() > Math.min(0.9, near / 30)) return;
+      const i = hitOne(0);
+      if (i < 0) return;
+      const full = enemies[i].full;
+      enemies[i].hp -= damage;
+      if (enemies[i].hp > 0) continue;
+      wildKills++;
+      pops?.push(full);
+      bury(i, cfg.wildHeal);
+    }
+  };
   const charge = (kills: number): void => {
-    if (holdout) holdoutLeft -= kills / cfg.captureKills;
+    if (holdout) holdoutLeft -= kills / run.chargeKills;
     else if (roadLeft > 0) roadLeft -= kills / cfg.roadCrateKills;
     else if (poiLeft > 0) poiLeft -= kills / scaleByTime(cfg, run.hordeSec, cfg.poiKillsMin, cfg.poiKillsMax);
   };
@@ -212,7 +262,10 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
     const road = roadLeft <= 0 && roadLeft > -Infinity;
     if (road || (poi > captured && poiLeft <= 0)) {
       if (road) roadLeft = -Infinity;
-      else captured++;
+      else {
+        machines.push(POI_MACHINES[(kinds + captured) % POI_MACHINES.length]);
+        captured++;
+      }
       run.crateOpened('', road, { x: 0, y: 0, z: 0 }, cfg);
       const drop = crate();
       if (drop) {
@@ -238,6 +291,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
     if (!overrunAt && atCap >= OVERRUN_SEC) overrunAt = t;
 
     gun.tick(DT);
+    if (gun.wilds.slideReload > 0 && t >= slideAt && gun.loadShare(slideShare(cfg, gun.wilds.slideReload))) slideAt = t + Math.max(SLIDE_EVERY_SEC, cfg.slideReloadWait);
     let near = 0;
     for (const e of enemies) if (e.at <= t) near++;
     if (near > 0) {
@@ -249,6 +303,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
         const full = gun.stats.damage * (scatter ? 2 : 1);
         let dmg = full;
         let first = true;
+        const pops: number[] = [];
         for (let i = 0; i < enemies.length && dmg > 0; i++) {
           if (enemies[i].at > t) continue;
           // Later targets need the crowd to line up
@@ -257,14 +312,14 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
           enemies[i].hp -= dmg;
           dmg = crowd ? full : -enemies[i].hp;
           if (enemies[i].hp <= 0) {
-            const { xp } = enemies.splice(i--, 1)[0];
-            healed += gun.healPerKill;
-            run.addKill();
-            // Picked up some seconds later, as the player gets round to it
-            if (rng() < Math.min(1, SHARD_SHARE + gun.stacks.pickup * SHARD_SHARE_UP)) shards.push({ at: t + SHARD_DELAY, xp });
-            charge(1);
+            pops.push(enemies[i].full);
+            bury(i--, 1);
           }
         }
+        // Half of the extra bullets go wide
+        if (gun.wilds.splitShot > 0) wildHits(Math.round(splitRounds(cfg, gun.wilds.splitShot) * (scatter ? 2 : 1) * (0.5 + rng() * 0.5)), gun.stats.damage, near, pops);
+        if (gun.wilds.ricochet > 0) wildHits(ricochetBounces(cfg, gun.wilds.ricochet), gun.stats.damage * cfg.ricochetDamage, near, pops);
+        if (gun.wilds.corpsePop > 0) for (const health of pops) wildHits(popTargets(cfg, gun.wilds.corpsePop), health * cfg.popDamage, near, null);
       }
     }
     contactCd -= DT;
@@ -277,7 +332,13 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
         touching++;
         hardest = Math.max(hardest, e.dmg);
       }
-      if (touching > 0) taken += contactDamage(cfg, hardest, touching) * gun.damageTakenMult;
+      if (touching > 0) {
+        taken += contactDamage(cfg, hardest, touching) * gun.damageTakenMult;
+        if (gun.wilds.retaliation > 0 && t >= blastAt) {
+          blastAt = t + retaliateWait(cfg, gun.wilds.retaliation);
+          wildHits(Math.round(Math.PI * retaliateRadius(cfg, gun.wilds.retaliation) ** 2 * BLAST_PER_M2), cfg.retaliateDamage * cfg.hostHealth * director.now.health, near, null);
+        }
+      }
     }
     if (t > escapeAt) {
       hp = Math.min(cfg.playerMaxHp + gun.bonusMaxHp, hp + healed - healedBefore) - (taken - takenBefore);
@@ -286,7 +347,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
   }
   const base = new Loadout(cfg);
   return {
-    powers: Object.values(owned).filter(Boolean).length,
+    wilds: Object.values(gun.wilds).reduce((a, b) => a + b, 0), wildShare: wildKills / Math.max(1, run.kills),
     escapeLost: taken - escapeTaken, escapeSwarmed: (capTime - escapeCap) / Math.max(DT, t - escapeAt), escapeLevel, escapeEnd: run.hordeSec / 60, escapeDied, relicTier: run.relicTier,
     poiSec: poiSec / POI_TIMES.length, holdoutSec, endSec: t, kills: run.kills, level: run.level, dps: gun.stats.sustainedDps, killTimeRatio: gun.stats.sustainedDps / base.stats.sustainedDps,
     capShare: capTime / t, overrunAt: overrunAt || t, damageTaken: taken, healed: healed + gun.bonusMaxHp, maxTime: Math.min(maxTime, t), level2, level10,
@@ -304,7 +365,7 @@ if (!only || only === 'builds') {
       build: b.name,
       kills: Math.round(avg('kills')),
       level: Number(avg('level').toFixed(1)),
-      ...(cfg.statMachines ? { powers: Number(avg('powers').toFixed(1)) } : {}),
+      ...(cfg.statMachines ? { 'wild ranks': Number(avg('wilds').toFixed(1)), 'wild kills': `${Math.round(avg('wildShare') * 100)}%` } : {}),
       'level 2 at (s)': Math.round(avg('level2')),
       'level 10 at (s)': Math.round(avg('level10')),
       'max level at (s)': Math.round(avg('maxTime')),

@@ -1,5 +1,6 @@
 import { GameplayConfig, xpToNext } from './gameConfig';
 import { slotCost } from './slots';
+import { cloneTimeline, sampleTimeline } from './timeline';
 
 /**
  * Core run state machine. Systems subscribe instead of being wired through `main.ts`:
@@ -65,6 +66,8 @@ export class RunState {
   public timeSec = 0;
   /** The horde's clock: everything that gets harder with time reads this. Runs ahead once the altar is lit. */
   public hordeSec = 0;
+  /** Kills it takes to charge the relic, set when the altar is lit. */
+  public chargeKills = 1;
   public kills = 0;
   /** With stat machines: 1 and one more per pull, and the XP not spent yet. Else levels cost `xpToNext()` and come by themselves. */
   public level = 1;
@@ -219,7 +222,13 @@ export class RunState {
   /** Lighting the altar wakes Heaven: the horde's clock jumps ahead, and races from here on. */
   public lightAltar(cfg: GameplayConfig): boolean {
     if (!this.obeliskAwake(cfg)) return false;
-    if (this.phase === 'explore') this.hordeSec = Math.max(this.hordeSec, cfg.altarClockMinute * 60);
+    if (this.phase === 'explore') {
+      // The stronger the horde, the stronger the player who made it this far: the relic asks for more
+      const [now] = cloneTimeline(cfg.timeline.slice(0, 1));
+      const field = now ? sampleTimeline(cfg.timeline, this.hordeSec / 60, now).alive : 0;
+      this.chargeKills = Math.max(1, cfg.captureKills, Math.round(field * cfg.captureField));
+      this.hordeSec = Math.max(this.hordeSec, cfg.altarClockMinute * 60);
+    }
     return this.transition('holdout');
   }
 

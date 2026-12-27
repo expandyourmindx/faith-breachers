@@ -67,14 +67,17 @@ import { clashWith, isPowerLevel, POWERS, rollPowers } from './game/powers';
 import { PlayerPowers } from './player/powers';
 import { PlayerRelics } from './player/relics';
 import { noRelics, RelicDef, RelicId, RelicStash, relicDef, rollRelic } from './game/relics';
-import { slotCost, SlotLever, SlotLuck, SlotPrize } from './game/slots';
+import { MachineDef, MACHINES, slotCost, SlotLever, SlotLuck, SlotPrize } from './game/slots';
 import { WaveDirector } from './game/waveDirector';
 import { WEAPONS } from './game/weapons';
 import { CardOffer, CardTray } from './ui/cardTray';
 import { PoiMarker } from './ui/poiMarker';
 import { BuildHud } from './ui/buildHud';
 import { PrizeFeed } from './ui/prizeFeed';
-import { StatMachine } from './world/statMachine';
+import { PlayerWilds } from './player/wilds';
+import type { StatMachine } from './world/statMachine';
+import { StatMachines } from './world/statMachines';
+import { HeavenGates } from './world/heavenGates';
 import { DraftCard, UpgradeDraft } from './ui/upgradeDraft';
 import { WeaponCard } from './ui/weaponCard';
 import { RunPhase, RunState } from './game/runState';
@@ -489,11 +492,11 @@ const reliquary = new ReliquarySystem(scene, propAssets);
 reliquary.setSunlight(settings.values.interiorSun && settings.values.shadows !== 'off');
 chunkManager.setReliquaryExclusion((x, z) => reliquary.isInsideFootprint(x, z, 4, 10, 4));
 const objectives = new ObjectiveSystem(scene, propAssets, run, gameplay);
-const poiCaptures = new PoiCaptureSystem(scene, run, gameplay);
-const statMachine = new StatMachine(scene);
+const machines = new StatMachines(scene);
 const slotLuck = new SlotLuck();
 const titles = new WorldTitles(scene, gameplay);
 const loadout = new Loadout(gameplay);
+const poiCaptures = new PoiCaptureSystem(scene, run, gameplay, loadout, machines);
 const director = new WaveDirector(gameplay);
 const gasZone = new GasZone(gameplay, GAS_START_RADIUS);
 const RELIQUARY_FOG_COLOR = new THREE.Color('#08121f');
@@ -519,9 +522,11 @@ const ballistics = new BallisticsSystem(scene);
 const initialEnemyCfg: ThroneAngelConfig = loadMerged(DEFAULT_THRONE_ANGEL_CONFIG, savedEnemyRaw, ENEMY_STORAGE_KEY);
 const throneAngels = new ThroneAngelSystem(scene, initialEnemyCfg);
 const hosts = new HostSystem(scene, gameplay);
+const heavenGates = new HeavenGates(scene);
 const shards = new XpShards(scene, gameplay);
 const puffs = new Puffs(scene);
 const powers = new PlayerPowers(gameplay, loadout, hosts, throneAngels, puffs, new FuelTrail(scene, gameplay, puffs));
+const wilds = new PlayerWilds(gameplay, loadout, hosts, puffs);
 hosts.onFlame = (x, y, z) => puffs.emit('flame', x + Math.random() - 0.5, y, z + Math.random() - 0.5, 0, 1, 0, 0.17);
 const relicStash = new RelicStash();
 const ascension = new Ascension();
@@ -576,13 +581,13 @@ let triggerHeld = false;
 let clickBuffer = 0;
 /** Levels whose cards have not been picked yet, the hand on show included. */
 let cardsPending = 0;
-/** The hand on show for a level, and the evolutions a crate offers, which go on top of it. */
+/** The hand on show for a level. */
 let levelOffer: CardOffer | null = null;
-let evolveOffer: CardOffer | null = null;
 /** Old Soldier: the power this run starts with is still to be chosen. */
 let pendingStartPower = false;
-/** The stat machine is in reach, which lever's key is held there, and what comes out once the reels stop. */
-let atMachine = false;
+/** The stat machine in reach, the one whose reels turn, which lever's key is held there, and what comes out once the reels stop. */
+let atMachine: StatMachine | null = null;
+let pulling: StatMachine | null = null;
 let leverHeld: SlotLever | null = null;
 let slotPrize: SlotPrize | null = null;
 /** `[Q]` and `[E]` pull these. */
@@ -649,11 +654,13 @@ function startRun(): void {
   ballistics.clearDecalsAndTracers();
   loadout.reset();
   powers.reset();
+  wilds.reset();
   relics.reset();
   // Nothing leaves the shelf until the crossing; until then the relic in hand can be tried out here
   carriedRelics = [];
   run.depth = ascension.depth;
   pendingStartPower = ascension.boons.oldSoldier;
+  poiCaptures.extraPowers = pendingStartPower ? 1 : 0;
   previewChosenRelic();
   syncShelf();
   playerShield = 0;
@@ -665,7 +672,7 @@ function startRun(): void {
   slotLuck.headStart = ascension.boons.openEyes ? 1 : 0;
   slotPrize = null;
   leverHeld = null;
-  statMachine.reset();
+  pulling = null;
   prizeFeed.clear();
   triggerHeld = false;
   playerHp = playerMaxHp();
@@ -700,6 +707,7 @@ hosts.onContact = (_player, rawDamage) => {
   for (let i = 0; i < from.length; i += 2) hitMarks.add(from[i], from[i + 1]);
   hints.hit();
   damagePlayer(rawDamage * loadout.damageTakenMult, 'touch');
+  if (playerHp > 0) wilds.touched(camera.position, sampler.groundHeight(camera.position.x, camera.position.z, params));
 };
 
 throneAngels.onPlayerHit = (rawDamage, dirX, dirZ) => {
@@ -927,7 +935,7 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
 
   if (params.flyMode) return;
   const lever = LEVER_KEYS[e.code];
-  if (lever && atMachine) slamLever(lever, e.repeat);
+  if (lever && atMachine) slamLever(atMachine, lever, e.repeat);
   else if (e.code === 'KeyE') {
     if (reliquary.inReliquary) {
       if (shelfNiche >= 0) useShelf();
@@ -935,8 +943,7 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
     }
     else if (weaponCard.visible) swapWeapon();
     else if (!objectives.interact(camera.position)) swapWeapon();
-  } else if (e.code === 'KeyQ') toggleEvolutions();
-  else if (e.code === 'KeyG' && !reliquary.inReliquary) {
+  } else if (e.code === 'KeyG' && !reliquary.inReliquary) {
     camera.getWorldDirection(shotDirTmp);
     relics.use(camera.position, shotDirTmp, sampler, params);
   }
@@ -1059,6 +1066,10 @@ const pelletDirTmp = new THREE.Vector3();
 const camAxisTmp = new THREE.Vector3();
 
 const lightFuel = (x: number, y: number, z: number): void => powers.roundHit(x, y, z);
+const bodyStruck = (x: number, y: number, z: number): void => {
+  lightFuel(x, y, z);
+  wilds.struck(x, y, z);
+};
 
 function fireShot(tearsThrough: boolean): void {
   hints.fired();
@@ -1081,12 +1092,16 @@ function fireShot(tearsThrough: boolean): void {
   if (live && tearsThrough) audioBus.emit('power:last_rites', { position: camera.position });
   const turn = Math.random() * Math.PI * 2;
   let kills = 0;
-  for (let i = 0; i < pellets; i++) {
+  if (live) wilds.beginShot();
+  // Split Shot: a shotgun gets more pellets, any other gun fires a fan
+  const rounds = pellets + (live ? wilds.extraRounds(pellets) : 0);
+  const fan = scatter ? 0 : gameplay.splitAngle * DEG;
+  for (let i = 0; i < rounds; i++) {
     // Evenly over the whole oval, so there are no lucky holes in it
-    const r = Math.sqrt(i / pellets);
+    const r = Math.sqrt(i / rounds);
     const a = turn + i * GOLDEN_ANGLE;
     pelletDirTmp.copy(shotDirTmp)
-      .addScaledVector(camAxisTmp.setFromMatrixColumn(camera.matrixWorld, 0), Math.cos(a) * r * side)
+      .addScaledVector(camAxisTmp.setFromMatrixColumn(camera.matrixWorld, 0), Math.cos(a) * r * side + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * fan)
       .addScaledVector(camAxisTmp.setFromMatrixColumn(camera.matrixWorld, 1), Math.sin(a) * r * up)
       .normalize();
     const hit = ballistics.fireAndPlay(
@@ -1095,11 +1110,12 @@ function fireShot(tearsThrough: boolean): void {
     );
     if (!live) continue;
     kills += shootThrough(
-      shotTargets, camera.position, pelletDirTmp, hit.hit ? hit.distance : range, damage, through, width, sampler, params, lightFuel
+      shotTargets, camera.position, pelletDirTmp, hit.hit ? hit.distance : range, damage, through, width, sampler, params, bodyStruck
     );
     if (hit.hit) lightFuel(hit.point.x, hit.point.y, hit.point.z);
   }
   if (!live) return;
+  wilds.endShot(damage);
   creditKills(kills, tearsThrough ? 'lastRites' : loadout.weapon.def.id);
   if (loadout.shotKilled(kills)) {
     audioBus.emit('power:refill', {});
@@ -1107,15 +1123,30 @@ function fireShot(tearsThrough: boolean): void {
   }
 }
 
-/** Kills by the player. `source` is the gun, power or relic that made them. */
-function creditKills(count: number, source: string): void {
+/** Kills by the player. `source` is the gun, power, wild roll or relic that made them, `healShare` how much of the HP per kill they give. */
+function creditKills(count: number, source: string, healShare = 1): void {
   runLog.killed(source, count);
   for (let i = 0; i < count; i++) {
-    healPlayer(loadout.healPerKill, true);
+    healPlayer(loadout.healPerKill * healShare, true);
     run.addKill();
   }
 }
 powers.onKills = creditKills;
+wilds.onKills = (count, wild) => creditKills(count, wild, gameplay.wildHeal);
+wilds.onImpact = (strength) => controls.addShake(strength);
+wilds.onDashBack = () => {
+  if (!controls.refundDash()) return false;
+  audioBus.emit('wild:dash', {});
+  return true;
+};
+run.on('player:kill', () => wilds.killed());
+wilds.onRefill = () => {
+  audioBus.emit('power:refill', {});
+  playerHud.flashAmmo();
+};
+const bounceFrom = new THREE.Vector3();
+const bounceTo = new THREE.Vector3();
+wilds.onBounce = (ax, ay, az, bx, by, bz) => ballistics.tracer(bounceFrom.set(ax, ay, az), bounceTo.set(bx, by, bz), 120, 5);
 hosts.onPowerKill = (_player, power) => creditKills(1, power);
 relics.onKills = creditKills;
 relics.onImpact = (strength) => controls.addShake(strength);
@@ -1131,6 +1162,7 @@ powers.onDashRefund = () => {
   hud.flashDash();
   audioBus.emit('power:refill', {});
 };
+powers.onFreeDash = () => controls.freeDash();
 powers.onLaunch = (height) => controls.launch(height);
 controls.onSlam = (drop) => {
   const feather = relics.active.seraphFeather ? gameplay.seraphSlamMult : 1;
@@ -1283,7 +1315,16 @@ run.on('phase:change', ({ from, to }) => {
 });
 run.on('player:levelup', ({ level }) => runLog.event('level', { level }));
 run.on('relic:fed', ({ tier }) => runLog.event('relic_fed', { tier }));
-run.on('breach:open', () => runLog.event('exit_open'));
+// The exit throws down everyone around it as it opens: one clear moment to get in, however dense the horde is
+run.on('breach:open', ({ x, y, z }) => {
+  const { exitBlastRadius: radius, exitBlastPush, exitBlastDown, exitBlastShake } = gameplay;
+  const down = hosts.knockDown(x, z, radius, exitBlastPush, exitBlastDown);
+  runLog.event('exit_open', { meters: Math.round(Math.hypot(camera.position.x - x, camera.position.z - z)), down });
+  if (radius <= 0) return;
+  puffs.ring(x, y, z, radius);
+  if (Math.hypot(camera.position.x - x, camera.position.z - z) <= radius) controls.addShake(exitBlastShake);
+  if (down > 0) audioBus.emit('enemy:knockdown', { position: { x, y, z } });
+});
 // Closing the page ends the run too
 window.addEventListener('pagehide', () => runLog.finish('quit', run.phase, runFacts(null)));
 
@@ -1300,6 +1341,7 @@ function runFacts(relicFound: string | null): RunFacts {
     depth: run.depth,
     boons: ownedIds(ascension.boons),
     upgrades: { ...loadout.stacks },
+    wilds: { ...loadout.wilds },
     powers: ownedIds(loadout.powers),
     evolved: ownedIds(loadout.evolved),
     gun: loadout.weapon.def.id,
@@ -1336,6 +1378,7 @@ throneAngels.onKilled = (x, y, z, age) => {
 };
 hosts.onKilled = (x, y, z, type) => {
   runLog.enemyDied(type);
+  wilds.hostDied(x, y, z, hosts.healthOf(hostTypeIndex(type)));
   audioBus.emit('enemy:kill', { position: { x, y: y + 1, z } });
   enemyKilled(x, y, z, gameplay[HOST_TYPES[hostTypeIndex(type)].xp]);
 };
@@ -1355,6 +1398,17 @@ run.on('poi:captured', ({ name, road }) => runLog.event(road ? 'road_crate' : 'p
 poiCaptures.onCaptured = (drop) => {
   runLog.event('crate', { gun: drop.def.id, rarity: drop.rarity.id });
   healPlayer(gameplay.poiHeal);
+};
+// Run through one of the two powers of a POI. It goes off at once, so nobody has to read what it does
+poiCaptures.onPower = (id, evolve, other, poi) => {
+  if (evolve) loadout.evolve(id);
+  else loadout.addPower(id);
+  runLog.event('power', { power: id, evolve, other, poi });
+  audioBus.emit('power:gain', { id });
+  buildHud.update(loadout);
+  prizeFeed.addPower(POWERS.find((p) => p.id === id)!, evolve);
+  updateFacing();
+  powers.showOff(id, camera.position, throneAngels.playerFacing, sampler, params);
 };
 
 /** Builds everything that stands on the map just laid out. Takes most of a second, so never during a run. */
@@ -1376,8 +1430,9 @@ function buildMap(): void {
 function dressMap(): void {
   objectives.rebuild(sampler, params, chunkManager.collisions);
   poiCaptures.rebuild(sampler, params, chunkManager.collisions, chunkManager.poiGroups);
-  const { graves } = sampler;
-  statMachine.place(graves && { ...graves.machine, y: graves.groundY }, chunkManager.collisions);
+  machines.buildCabinets(propAssets);
+  hosts.machines = machines.live;
+  hosts.obelisk = layout.obeliskPos;
   reliquary.buildWarTable(sampler, params);
   valleyMist.populateBanks(sampler, params);
   const ob = layout.obeliskPos;
@@ -1410,7 +1465,7 @@ if ((import.meta as { env?: { DEV?: boolean } }).env?.DEV) {
       controls.lookAt(layout.obeliskPos.x, b.y + 40, layout.obeliskPos.z);
       return { place: params.place, seed: params.seed };
     },
-    __FAITH_WORLD__: () => ({ sampler, params, camera, controls, scene, renderer, reliquary, hosts, poiCaptures, objectives, titles, collisions: chunkManager.collisions }),
+    __FAITH_WORLD__: () => ({ sampler, params, camera, controls, scene, renderer, reliquary, hosts, poiCaptures, objectives, titles, collisions: chunkManager.collisions, loadout, wilds, machines, powers, run, slotLuck }),
     /** Loads one map and leaves the HQ. */
     __FAITH_MAP__: (place: PlaceId, seed: string, mood = params.atmosphere) => {
       Object.assign(params, { place, seed, atmosphere: mood });
@@ -1676,7 +1731,7 @@ const devPanel = new DevPanel(gameplay, marksRun({
         run.xp += slotCost(gameplay, run.level - 1);
         run.payPull(gameplay);
         const lever = run.level % 2 ? 'survival' : 'offense';
-        takePrize(slotLuck.pull(gameplay, lever, loadout.stacks, loadout.powers));
+        takePrize(slotLuck.pull(gameplay, MACHINES[0], lever, loadout.stacks, loadout.wilds));
       } else run.addXp(xpToNext(gameplay, run.level) - run.xp, gameplay);
     }
     devPanel.setOpen(false);
@@ -1701,6 +1756,7 @@ const devPanel = new DevPanel(gameplay, marksRun({
   },
   powers: loadout.powers,
   evolved: loadout.evolved,
+  wilds: loadout.wilds,
   relics: relics.active,
   onRelicsChange: () => {
     applyLoadout();
@@ -1767,22 +1823,9 @@ function isPlaying(): boolean {
   return run.isLive && menu.screen === 'none' && !draft.open;
 }
 
-/** What the crate in reach can do for the player's powers. */
-function evolveState(): 'ready' | 'noPower' | 'none' {
-  if (!poiCaptures.canEvolve) return 'none';
-  let owned = false;
-  for (const p of POWERS) {
-    if (!loadout.powers[p.id]) continue;
-    owned = true;
-    if (!loadout.evolved[p.id]) return 'ready';
-  }
-  return owned ? 'none' : 'noPower';
-}
-
 function clearCards(): void {
   cardsPending = 0;
   levelOffer = null;
-  evolveOffer = null;
 }
 
 /** The cards for the oldest level still open, or null if nothing is left to upgrade. `starting`: Old Soldier's power. */
@@ -1842,100 +1885,85 @@ function updateCards(): void {
       if (!levelOffer) cardsPending--;
     }
   }
-  if (evolveOffer && !poiCaptures.canEvolve) evolveOffer = null;
-  const offer = evolveOffer ?? levelOffer;
+  const offer = levelOffer;
   // Cards nobody can see must not be picked by their keys
   cardTray.show(outside && !hudQuiet ? offer : null, cardsPending - (offer?.forLevel ? 1 : 0));
 }
 
 /** Its key goes down. Pressed while the reels still turn, they stop at once and pay, so every press is a pull. */
-function slamLever(lever: SlotLever, repeat: boolean): void {
+function slamLever(machine: StatMachine, lever: SlotLever, repeat: boolean): void {
   if (repeat) return;
   leverHeld = lever;
-  if (statMachine.stop()) payOut();
-  if (!pullLever(lever)) audioBus.emit('slot:broke', { position: statMachine.mouth });
+  if (pulling?.stop()) payOut();
+  if (!pullLever(machine, lever)) audioBus.emit('slot:broke', { position: machine.mouth });
 }
 
 function payOut(): void {
-  if (slotPrize) statMachine.celebrate(slotPrize.size);
+  if (slotPrize) pulling?.celebrate(slotPrize.size);
   takePrize(slotPrize);
   slotPrize = null;
+  pulling = null;
+}
+
+/** A machine with something left for this player. The HUD points to no other. */
+function stillPays(def: MachineDef): boolean {
+  return slotLuck.open(gameplay, def, 'offense', loadout.stacks, loadout.wilds) || slotLuck.open(gameplay, def, 'survival', loadout.stacks, loadout.wilds);
 }
 
 /** Pays for a pull and starts the reels. False if there is not enough XP, or nothing left to win. */
-function pullLever(lever: SlotLever): boolean {
-  if (!slotLuck.open(gameplay, lever, loadout.stacks)) return false;
+function pullLever(machine: StatMachine, lever: SlotLever): boolean {
+  if (!slotLuck.open(gameplay, machine.def, lever, loadout.stacks, loadout.wilds)) return false;
   const cost = slotCost(gameplay, run.level - 1);
   if (!run.payPull(gameplay)) return false;
   const { heat } = slotLuck;
-  slotPrize = slotLuck.pull(gameplay, lever, loadout.stacks, loadout.powers);
-  statMachine.spin(lever, slotPrize!.size, gameplay.slotSpinSec);
-  runLog.event('pull', { lever, cost, heat, size: slotPrize!.size, prize: slotPrize!.power?.id ?? slotPrize!.upgrade!.id });
-  audioBus.emit('slot:pull', { position: statMachine.mouth });
+  slotPrize = slotLuck.pull(gameplay, machine.def, lever, loadout.stacks, loadout.wilds);
+  pulling = machine;
+  machine.spin(lever, slotPrize!.size, gameplay.slotSpinSec);
+  runLog.event('pull', { machine: machine.def.id, lever, cost, heat, size: slotPrize!.size, prize: (slotPrize!.wild ?? slotPrize!.upgrade)!.id });
+  audioBus.emit('slot:pull', { position: machine.mouth });
   return true;
 }
 
 function takePrize(prize: SlotPrize | null): void {
   if (!prize) return;
   if (!relics.active.bloodiedGrail) healPlayer(gameplay.levelUpHeal);
-  const { size, upgrade, power, amount } = prize;
-  if (power) {
-    loadout.addPower(power.id);
-    audioBus.emit('slot:jackpot', { position: statMachine.mouth });
+  const { size, upgrade, wild, amount } = prize;
+  const position = pulling?.mouth ?? camera.position;
+  if (wild) {
+    loadout.addWild(wild.id);
+    audioBus.emit('slot:jackpot', { position });
   } else if (upgrade) {
     loadout.addUpgrade(upgrade.id, amount);
-    audioBus.emit('slot:win', { position: statMachine.mouth, pitch: size === 'small' ? 0.85 : size === 'medium' ? 1 : 1.26 });
+    audioBus.emit('slot:win', { position, pitch: size === 'small' ? 0.85 : size === 'medium' ? 1 : 1.26 });
   }
   applyLoadout();
   buildHud.update(loadout);
-  prizeFeed.add(prize, gameplay);
+  prizeFeed.add(prize, gameplay, loadout.wilds);
   if (upgrade?.id === 'maxHp') healPlayer(gameplay.upMaxHp * amount);
 }
 
 /** Reels, whether the machine is in reach, and pulling on for as long as a key is held. The game never stops for it. */
 function updateMachine(dt: number): void {
-  if (statMachine.update(dt)) payOut();
-  statMachine.shine(dt, run.xp >= slotCost(gameplay, run.level - 1));
-  atMachine = gameplay.statMachines && run.isLive && !reliquary.inReliquary && !params.flyMode && !weaponCard.visible
-    && statMachine.inReach(camera.position, gameplay.slotRadius);
+  if (pulling?.update(dt)) payOut();
+  machines.shine(dt, run.xp >= slotCost(gameplay, run.level - 1), camera.position);
+  const closest = gameplay.statMachines && run.isLive && !reliquary.inReliquary && !params.flyMode && !weaponCard.visible ? machines.closest(camera.position) : null;
+  atMachine = closest?.inReach(camera.position, gameplay.slotRadius) ? closest : null;
   if (!atMachine || !isPlaying()) {
     leverHeld = null;
     return;
   }
-  statMachine.setHeat(slotLuck.jackpotChance(gameplay, loadout.powers));
-  if (leverHeld && !statMachine.spinning) pullLever(leverHeld);
+  atMachine.setHeat(slotLuck.jackpotChance(gameplay));
+  if (leverHeld && !pulling) pullLever(atMachine, leverHeld);
 }
 
 /** Fills the prompt at a stat machine. */
 function updateLeverPrompt(f: PlayerHudFrame): void {
-  f.atMachine = atMachine;
+  f.atMachine = atMachine !== null;
   if (!atMachine) return;
   f.pullMissing = Math.max(0, slotCost(gameplay, run.level - 1) - run.xp);
-  f.pullChance = Math.round(slotLuck.jackpotChance(gameplay, loadout.powers) * 100);
-  f.attackOpen = slotLuck.open(gameplay, 'offense', loadout.stacks);
-  f.survivalOpen = slotLuck.open(gameplay, 'survival', loadout.stacks);
-}
-
-/** At a crate that still has its prize: swap the gun inside for an evolution. Pressed again, or walking off, keeps the gun. */
-function toggleEvolutions(): void {
-  if (evolveOffer || !poiCaptures.canEvolve) {
-    evolveOffer = null;
-    return;
-  }
-  const offer = POWERS.filter((p) => loadout.powers[p.id] && !loadout.evolved[p.id]).slice(0, 3);
-  if (offer.length === 0) return;
-  evolveOffer = {
-    title: 'Evolve a power, use up this crate',
-    cards: offer.map((p) => ({ headline: `${p.name}\u00a0+`, name: 'Q keeps the gun', kind: 'power', detail: p.evolved(gameplay, loadout.weapon.def) })),
-    pick: (i) => {
-      const { id } = offer[i];
-      audioBus.emit('power:gain', { id });
-      runLog.event('draft', { kind: 'evolution', level: run.level, offered: offer.map((p) => p.id), picked: id });
-      loadout.evolve(id);
-      poiCaptures.spend();
-      evolveOffer = null;
-    },
-  };
+  f.pullChance = Math.round(slotLuck.jackpotChance(gameplay) * 100);
+  f.attackOpen = slotLuck.open(gameplay, atMachine.def, 'offense', loadout.stacks, loadout.wilds);
+  f.survivalOpen = slotLuck.open(gameplay, atMachine.def, 'survival', loadout.stacks, loadout.wilds);
 }
 
 /** A full screen of cards that freezes the game. Only for what is offered in the HQ. */
@@ -2164,7 +2192,7 @@ async function warmUpWorld(): Promise<void> {
   // The war table's furniture must be in the scene before the warm-up compiles everything
   await reliquary.furnitureReady();
   await titles.ready;
-  statMachine.paint();
+  await Promise.all([machines.draw(), poiCaptures.drawIcons()]);
   if (reliquary.inReliquary) reliquary.syncWorldStencils();
   // Give the button's busy state a chance to paint before blocking
   await new Promise((r) => window.setTimeout(r, 40));
@@ -2441,7 +2469,7 @@ function animate(now: number): void {
     controls.addShake((gameplay.wakeShake * wakeShakeLeft) / gameplay.wakeShakeSec);
     wakeShakeLeft -= dt;
   }
-  poiCaptures.update(dt, elapsed, camera.position);
+  poiCaptures.update(dt, elapsed, camera, scene.fog instanceof THREE.FogExp2 ? scene.fog : null);
   updateWeapon(dt);
   updateCards();
   updateMachine(dt);
@@ -2464,7 +2492,10 @@ function animate(now: number): void {
     }
   }
   updateChargeTitle();
-  if (scene.fog instanceof THREE.FogExp2) titles.update(dt, camera, scene.fog);
+  if (scene.fog instanceof THREE.FogExp2) {
+    titles.update(dt, camera, scene.fog);
+    heavenGates.update(dt, hosts.gates.list, scene.fog);
+  }
   const movementState = controls.getState();
   viewmodel.config.visible = rigStudio.active || (!params.flyMode && run.isLive);
   viewmodel.update(rigStudio.active ? frameDt : dt, movementState, camera);
@@ -2559,6 +2590,8 @@ function animate(now: number): void {
     const { now, spawnRate } = director;
     updateFacing();
     powers.update(dt, camera.position, movementState, players, sampler, params);
+    wilds.update(dt, movementState, camera.position);
+    controls.speedMult = loadout.speedMult * (1 + wilds.speedBoost);
     relics.update(dt, feetTmp.copy(camera.position).setY(camera.position.y - controls.stats.eyeHeight), camera.position, sampler, params);
     if (playerShield > 0) playerShield = Math.max(0, playerShield - gameplay.grailDecay * dt);
     applyDirector();
@@ -2658,7 +2691,7 @@ function animate(now: number): void {
   playerHudFrame.feeding = run.feeding(gameplay);
   const nearCrate = poiCaptures.nearCrate;
   weaponCard.update(
-    isPlaying() ? nearCrate?.drop ?? null : null, nearCrate?.crate.weaponPos ?? null, camera, loadout, gameplay, evolveState()
+    isPlaying() ? nearCrate?.drop ?? null : null, nearCrate?.crate.weaponPos ?? null, camera, loadout, gameplay
   );
   if (reliquary.inReliquary && isPlaying()) {
     camera.getWorldDirection(lookDirTmp);
@@ -2675,16 +2708,17 @@ function animate(now: number): void {
     playerHudFrame.prompt = weaponCard.visible ? null : objectives.prompt ?? (nearCrate ? 'Swap weapon' : null);
   }
   updateLeverPrompt(playerHudFrame);
-  const machineOn = gameplay.statMachines && statMachine.active && run.isLive && !reliquary.inReliquary;
-  playerHudFrame.machineMeters = machineOn ? Math.hypot(statMachine.position.x - camera.position.x, statMachine.position.z - camera.position.z) : -1;
-  playerHudFrame.machineDir = machineOn ? eighthTo(statMachine.position) : 0;
+  const machine = gameplay.statMachines && run.isLive && !reliquary.inReliquary ? machines.closest(camera.position, stillPays) : null;
+  playerHudFrame.machineMeters = machine ? Math.hypot(machine.position.x - camera.position.x, machine.position.z - camera.position.z) : -1;
+  playerHudFrame.machineDir = machine ? eighthTo(machine.position) : 0;
   playerHudFrame.poiName = poiCaptures.activeSite?.name ?? null;
   playerHudFrame.poiProgress = poiCaptures.activeSite?.progress ?? 0;
   playerHudFrame.poiInRing = poiCaptures.inRing;
   playerHudFrame.targetDistance = objectives.targetDistance;
   playerHudFrame.poiDone = poiCaptures.doneHere;
   const closest = run.phase === 'explore' && !poiCaptures.inRing ? poiCaptures.nearestClosed(camera.position) : null;
-  poiMarker.update(closest, camera, 1 - titles.strength);
+  if (run.phase === 'extract' && !objectives.inZone) poiMarker.updateExit(objectives.breach.position, run.exitOpensIn, camera, 1 - titles.strength);
+  else poiMarker.update(closest, loadout.powers, camera, 1 - titles.strength);
   updateQuietHud();
   const asleep = run.phase === 'explore' && !run.obeliskAwake(gameplay);
   playerHudFrame.crateGoal = asleep ? (poiCaptures.anyOpened ? 'another' : 'first') : null;
@@ -2698,7 +2732,7 @@ function animate(now: number): void {
   if (isPlaying() && !params.flyMode && !rigStudio.active) {
     const f = hintFrame;
     f.inHq = reliquary.inReliquary;
-    f.busy = weaponCard.visible || atMachine;
+    f.busy = weaponCard.visible || atMachine !== null;
     f.speed = movementState.speed;
     f.dashing = movementState.isDashing;
     f.dashCharges = movementState.dashCharges;
@@ -2724,6 +2758,9 @@ function animate(now: number): void {
   playerHud.updateGas(gasZone, gameplay.gasWarnDistance, run.isLive && run.phase !== 'reliquary');
   playerHud.updateWeapon(loadout);
   buildHud.update(loadout);
+  buildHud.setCharging('retaliation', wilds.retaliateLeft > 0);
+  buildHud.setCharging('slideReload', wilds.slideLeft > 0);
+  buildHud.setCharging('adrenaline', wilds.rushLeft <= 0);
   let crateMeters = -1;
   let crateDir = 0;
   const crate = relics.active.pilgrimCompass && run.isLive && !reliquary.inReliquary ? poiCaptures.nearestClosed(camera.position)?.crate.position : null;

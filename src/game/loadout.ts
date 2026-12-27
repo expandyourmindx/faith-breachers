@@ -1,3 +1,4 @@
+import { noWilds, WildId, WildRanks } from './wilds';
 import { GameplayConfig } from './gameConfig';
 import { noPowers, OwnedPowers, PowerId } from './powers';
 import { emptyStacks, UpgradeId, UpgradeStacks } from './upgrades';
@@ -37,6 +38,12 @@ export class Loadout {
   public readonly powers: OwnedPowers = noPowers();
   /** Which powers a crate has evolved. Only counts together with the power itself: use `hasEvolved`. */
   public readonly evolved: OwnedPowers = noPowers();
+  /** Wild rolls and their ranks. The same object for the whole session too. */
+  public readonly wilds: WildRanks = noWilds();
+  /** Adrenaline: how much faster a reload runs right now. */
+  public reloadBoost = 0;
+  /** Rounds that go through everyone whatever the gun: Fall in Line, as it is picked up. */
+  private tearRounds = 0;
   public stats!: WeaponStats;
   /** Damage per second, as a multiple of what the run started with: the gun and every upgrade together. */
   public firepower = 1;
@@ -65,6 +72,9 @@ export class Loadout {
     this.stacks = emptyStacks();
     Object.assign(this.powers, noPowers());
     Object.assign(this.evolved, noPowers());
+    Object.assign(this.wilds, noWilds());
+    this.reloadBoost = 0;
+    this.tearRounds = 0;
     this.equip(starterWeapon(this.cfg));
     this.starterTier = 0;
   }
@@ -106,6 +116,12 @@ export class Loadout {
     this.recompute();
   }
 
+  /** Wins a wild roll, or raises its rank. */
+  public addWild(id: WildId): void {
+    this.wilds[id]++;
+    this.recompute();
+  }
+
   public evolve(id: PowerId): void {
     this.evolved[id] = true;
     this.recompute();
@@ -134,6 +150,24 @@ export class Loadout {
     this.ammo = Math.min(this.maxAmmo, this.ammo + 1);
   }
 
+  /** A full magazine at once, past full with You're Worth More as Ammo. `tears`: its rounds go through everyone. */
+  public fill(tears: boolean): void {
+    this.reloadLeft = 0;
+    this.ammo = this.maxAmmo;
+    this.tearRounds = tears ? this.ammo : 0;
+  }
+
+  /** Slide-Reload: loads `share` of the magazine, or takes that much off the reload in progress. False if it is full. */
+  public loadShare(share: number): boolean {
+    if (this.reloadLeft > 0) {
+      this.reloadLeft = Math.max(1e-3, this.reloadLeft - this.stats.reload * share);
+      return true;
+    }
+    if (this.ammo >= this.stats.magazine) return false;
+    this.ammo = Math.min(this.stats.magazine, this.ammo + Math.max(1, Math.round(this.stats.magazine * share)));
+    return true;
+  }
+
   private get ritesRounds(): number {
     return Math.ceil(this.stats.magazine * this.cfg.lastRitesShare);
   }
@@ -144,6 +178,7 @@ export class Loadout {
 
   /** True while the next round goes through everyone: Fall in Line, or a round You're Worth More as Ammo loaded past the magazine. */
   public get tearing(): boolean {
+    if (this.tearRounds > 0) return true;
     if (this.hasEvolved('harvest') && this.ammo > this.stats.magazine) return true;
     return this.inLastRounds;
   }
@@ -163,7 +198,7 @@ export class Loadout {
     // A little carry-over keeps the real fire rate exact when frames don't line up with it
     this.cooldown = Math.max(-dt, this.cooldown - dt);
     if (this.reloadLeft > 0) {
-      this.reloadLeft = Math.max(0, this.reloadLeft - dt);
+      this.reloadLeft = Math.max(0, this.reloadLeft - dt * (1 + this.reloadBoost));
       if (this.reloadLeft === 0) this.ammo = this.stats.magazine;
     }
   }
@@ -181,6 +216,7 @@ export class Loadout {
   public tryFire(): boolean {
     if (!this.ready) return false;
     this.ammo--;
+    if (this.tearRounds > 0) this.tearRounds--;
     this.cooldown += 1 / this.stats.fireRate;
     return true;
   }

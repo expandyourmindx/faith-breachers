@@ -2,11 +2,17 @@ import * as THREE from 'three';
 import { WorldSampler } from '../world/biomes';
 import { CollisionWorld } from '../world/collision';
 import { PoiCrate } from '../world/poiCrate';
+import { PowerIcons } from '../world/powerIcons';
+import type { MachineSpot, StatMachine } from '../world/statMachine';
+import type { StatMachines } from '../world/statMachines';
 import { Souls } from '../world/souls';
 import { patchMaterialWithSharedFog } from '../world/sharedFog';
 import { WorldParams } from '../world/types';
 import { GameplayConfig, scaleByTime } from './gameConfig';
+import type { Loadout } from './loadout';
+import { dealPowers, PowerId, PowerOffer } from './powers';
 import { RunState } from './runState';
+import { POI_MACHINES } from './slots';
 import { rollWeapon, WEAPONS, WeaponDrop } from './weapons';
 
 /** Six POIs, and the Roadside Graves. */
@@ -22,11 +28,24 @@ const SKY_HEIGHT = 80;
 const DISPLAY_LENGTH = 2.3;
 /** Only one gun of each kind is ever drawn: on the nearest crate holding it, inside this range. */
 const DISPLAY_RANGE = 90;
+/** The stat machine of a POI: meters from its crate, clear of the crate's [E] and well inside the ring. */
+const MACHINE_FROM = 10.5;
+const MACHINE_TO = 21;
+/** Meters it may stand above or below the crate, and power icons too. */
+const MACHINE_RISE = 2.5;
+const ICON_RISE = 1.8;
+/** Power icons float this high once they can be run through, and rise and fall by this much. */
+const ICON_CHEST = 1.7;
+const ICON_BOB = 0.12;
+/** Kept free between an icon up high and a roof. */
+const ICON_ROOF = 3.5;
+
+const TMP = new THREE.Vector3();
 
 interface Site {
   crate: PoiCrate;
   name: string;
-  /** Beside the road: a gun early on. No POI, and too close by to evolve a power at. */
+  /** Beside the road: a gun early on. No POI, and no power. */
   road: boolean;
   active: boolean;
   progress: number;
@@ -36,9 +55,22 @@ interface Site {
   /** Captured: the ring is over, whatever is left in the crate. */
   done: boolean;
   drop: WeaponDrop | null;
-  /** The gun it opened with. While that is still inside, the crate can evolve a power instead. */
-  prize: WeaponDrop | null;
+  /** Null in the graves, whose machine always runs, and where there is no room for one. */
+  machine: StatMachine | null;
+  /** The two powers to run through once it is captured, or empty places. */
+  offer: PowerOffer;
+  /** One of them has been taken. */
+  offerTaken: boolean;
+  /** Where they come down, and how far down they are, 0 to 1. */
+  readonly iconSpots: [THREE.Vector3, THREE.Vector3];
+  iconDown: number;
+  /** Nobody stood in it since it came down. So a power is never taken by accident, by whoever happens to be there. */
+  readonly iconArmed: [boolean, boolean];
+  /** Meters up while the crate is closed. */
+  iconHigh: number;
 }
+
+type SpotTest = (x: number, z: number, clear: number, tilt: number, openSky: boolean) => number | null;
 
 /** POI capture rings, weapon crates and the guns inside them. */
 export class PoiCaptureSystem {
@@ -53,6 +85,10 @@ export class PoiCaptureSystem {
   public firstCrateBetter = 0;
   public onWave?: (count: number) => void;
   public onCaptured?: (drop: WeaponDrop) => void;
+  /** The player ran through a power: a new one, or one of theirs that is to evolve. `other` is the one left behind. */
+  public onPower?: (id: PowerId, evolve: boolean, other: PowerId | null, poi: string) => void;
+  /** Old Soldier brings a power of its own: this many more than `powerMax`. */
+  public extraPowers = 0;
   /** A soul leaves the body at `at`. */
   public onSoulRise?: (x: number, y: number, z: number) => void;
   /** A soul goes into a crate that is this full, 0 to 1. */
@@ -60,18 +96,23 @@ export class PoiCaptureSystem {
 
   private readonly sites: Site[] = [];
   private readonly souls: Souls;
+  private readonly icons: PowerIcons;
+  /** The offers of all POIs on this map, for dealing, and the loadout they were dealt for. */
+  private offers: PowerOffer[] = [];
+  private dealtFor = -1;
   private readonly displays = new Map<string, THREE.Group>();
   private readonly run: RunState;
   private readonly cfg: GameplayConfig;
 
-  constructor(scene: THREE.Scene, run: RunState, cfg: GameplayConfig) {
+  constructor(scene: THREE.Scene, run: RunState, cfg: GameplayConfig, private readonly loadout: Loadout, private readonly machines: StatMachines) {
     this.run = run;
     this.cfg = cfg;
     for (let i = 0; i < MAX_SITES; i++) {
       const crate = new PoiCrate();
       scene.add(crate.group);
-      this.sites.push({ crate, name: '', road: false, active: false, progress: 0, waveSent: false, soulsOut: 0, done: false, drop: null, prize: null });
+      this.sites.push({ crate, name: '', road: false, active: false, progress: 0, waveSent: false, soulsOut: 0, done: false, drop: null, machine: null, offer: [null, null], offerTaken: false, iconSpots: [new THREE.Vector3(), new THREE.Vector3()], iconDown: 0, iconArmed: [false, false], iconHigh: 0 });
     }
+    this.icons = new PowerIcons(scene);
     this.souls = new Souls(scene);
     this.souls.onArrive = (i) => {
       const s = this.sites[i];
@@ -82,6 +123,11 @@ export class PoiCaptureSystem {
     run.on('phase:change', ({ to }) => {
       if (to === 'reliquary') this.reset();
     });
+  }
+
+  /** Paints the powers. Call before the warm-up frame. */
+  public drawIcons(): Promise<void> {
+    return this.icons.draw();
   }
 
   /** Adds the floating copies of the weapon models. Call before the warm-up frame. */
@@ -134,9 +180,14 @@ export class PoiCaptureSystem {
       s.waveSent = false;
       s.done = false;
       s.drop = null;
-      s.prize = null;
+      s.offer[0] = s.offer[1] = null;
+      s.offerTaken = false;
+      s.iconDown = 0;
+      s.iconArmed[0] = s.iconArmed[1] = false;
       s.crate.close();
     }
+    this.machines.reset();
+    this.dealtFor = -1;
     for (const d of this.displays.values()) d.visible = false;
   }
 
@@ -144,6 +195,11 @@ export class PoiCaptureSystem {
   public rebuild(
     sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld, poiGroups: THREE.Object3D[]
   ): void {
+    const { graves } = sampler;
+    this.machines.clear(graves && { ...graves.machine, y: graves.groundY }, collisions);
+    const test = this.spotTest(sampler, params, collisions, poiGroups);
+    const kinds = Math.abs(Math.floor(sampler.seedNum)) % POI_MACHINES.length;
+    let placed = 0;
     for (const g of poiGroups) g.updateMatrixWorld(true);
     // Every POI except the Mega Statues, where the run starts
     const pois = [
@@ -158,17 +214,25 @@ export class PoiCaptureSystem {
     this.sites.forEach((site, i) => {
       const entry = pois[i];
       site.active = Boolean(entry?.poi);
+      site.machine = null;
       site.crate.group.visible = site.active;
       if (!entry?.poi) return;
       site.name = entry.name;
       const c = entry.poi.center;
-      const spot = this.findSpot(c.x, c.z, entry.search, sampler, params, collisions, poiGroups)
+      const spot = this.findSpot(c.x, c.z, entry.search, sampler, test)
         ?? { x: c.x, y: Math.max(sampler.groundHeight(c.x, c.z, params), params.waterLevel), z: c.z };
       site.crate.place(spot.x, spot.y, spot.z, Math.atan2(c.x - spot.x, c.z - spot.z) + Math.PI, this.cfg.poiRing, (x, z) =>
         Math.max(sampler.groundHeight(x, z, params), params.waterLevel)
       );
       collisions.addCircle(spot.x, spot.z, PoiCrate.COLLIDER_RADIUS, spot.y + PoiCrate.COLLIDER_HEIGHT);
+      // Every kind comes up as often as the others
+      const def = POI_MACHINES[(kinds + placed++) % POI_MACHINES.length];
+      site.machine = this.machines.placeAtPoi(i, this.findMachineSpot(site, sampler, test), def, collisions);
+      if (!site.machine) console.warn(`[World] No room for a stat machine at ${site.name}`);
+      this.placeIcons(site, sampler, params, test);
     });
+    this.offers = this.sites.filter((s) => s.active && !s.road).map((s) => s.offer);
+    this.dealtFor = -1;
     this.placeRoadCrate(this.sites[pois.length], sampler, params, collisions);
   }
 
@@ -192,11 +256,8 @@ export class PoiCaptureSystem {
     return s.road ? this.cfg.roadCrateRing : this.cfg.poiRing;
   }
 
-  /** Spirals out from the center to the first open, level, dry spot with clear sky above it, or null. */
-  private findSpot(
-    cx: number, cz: number, maxR: number, sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld,
-    poiGroups: THREE.Object3D[]
-  ): { x: number; y: number; z: number } | null {
+  /** Tells the ground level at a spot if it is open, level, dry and, with `openSky`, has nothing above it. Else null. */
+  private spotTest(sampler: WorldSampler, params: WorldParams, collisions: CollisionWorld, poiGroups: THREE.Object3D[]): SpotTest {
     const heightAt = (x: number, z: number): number => sampler.groundHeight(x, z, params);
     // Not everything solid has a collider (the airship's hull, for one), so look down through the real meshes too
     const ray = new THREE.Raycaster();
@@ -208,6 +269,83 @@ export class PoiCaptureSystem {
         ray.far = SKY_HEIGHT - MAX_TILT;
         return ray.intersectObjects(poiGroups, true).length > 0;
       });
+    return (x, z, clear, tilt, openSky) => {
+      if (!collisions.isAreaClear(x, z, clear)) return null;
+      const y = heightAt(x, z);
+      if (y < params.waterLevel + 0.4) return null;
+      let lo = y;
+      let hi = y;
+      for (const [ox, oz] of [[1.8, 0], [-1.8, 0], [0, 1.8], [0, -1.8]]) {
+        const h = heightAt(x + ox, z + oz);
+        lo = Math.min(lo, h);
+        hi = Math.max(hi, h);
+      }
+      return hi - lo <= tilt && !(openSky && covered(x, hi, z)) ? lo : null;
+    };
+  }
+
+  /** Where the machine of a POI stands: behind its crate as seen by whoever comes from the breach, facing the crate. */
+  private findMachineSpot(site: Site, sampler: WorldSampler, test: SpotTest): MachineSpot | null {
+    const { x: cx, y: cy, z: cz } = site.crate.position;
+    const from = sampler.breach ?? { x: 0, z: 0 };
+    const behind = Math.atan2(cz - from.z, cx - from.x);
+    for (const pass of [{ clear: 2.4, front: 2, tilt: MAX_TILT, sky: true }, { clear: 1.8, front: 1.3, tilt: 1, sky: true }, { clear: 1.7, front: 1.1, tilt: 1.1, sky: false }]) {
+      for (let r = MACHINE_FROM; r <= MACHINE_TO; r += 1.75) {
+        for (let k = 0; k < 24; k++) {
+          const a = behind + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12);
+          const dx = Math.cos(a);
+          const dz = Math.sin(a);
+          const x = cx + dx * r;
+          const z = cz + dz * r;
+          if (sampler.walls && sampler.walls.distance(x, z) < pass.clear) continue;
+          // Room to stand before it, then its own
+          if (test(x - dx * 3, z - dz * 3, pass.front, 2, false) === null) continue;
+          const y = test(x, z, pass.clear, pass.tilt, pass.sky);
+          if (y !== null && Math.abs(y - cy) <= MACHINE_RISE) return { x, y, z, yaw: Math.atan2(-dx, -dz) };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Where the two powers come down: on opposite sides of the crate, with a way through both. */
+  private placeIcons(site: Site, sampler: WorldSampler, params: WorldParams, test: SpotTest): void {
+    const { x: cx, y: cy, z: cz } = site.crate.position;
+    const from = site.machine?.position ?? sampler.breach ?? { x: 0, z: 0 };
+    const across = Math.atan2(cz - from.z, cx - from.x) + Math.PI / 2;
+    const { powerIconAside: aside, powerIconReach: reach } = this.cfg;
+    const at = (a: number, r: number, clear: number, sky: boolean): THREE.Vector3 | null => {
+      const x = cx + Math.cos(a) * r;
+      const z = cz + Math.sin(a) * r;
+      if (sampler.walls && sampler.walls.distance(x, z) < clear) return null;
+      const y = test(x, z, clear, 1.6, sky);
+      return y !== null && Math.abs(y - cy) <= ICON_RISE ? new THREE.Vector3(x, y, z) : null;
+    };
+    const find = (): [THREE.Vector3, THREE.Vector3] => {
+      for (const [clear, sky] of [[reach, true], [1.1, true], [0.9, false]] as const) {
+        for (const r of [aside, aside * 1.3, aside * 0.8]) {
+          for (let k = 0; k < 7; k++) {
+            const a = across + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 9);
+            const one = at(a, r, clear, sky);
+            // Not always exactly opposite, but never so close that running through one could take the other
+            for (const turn of [0, 0.5, -0.5, 1, -1]) {
+              const two = one && at(a + Math.PI + turn, r, clear, sky);
+              if (one && two) return [one, two];
+            }
+          }
+        }
+      }
+      console.warn(`[World] No room for the powers at ${site.name}`);
+      return [1, -1].map((s) => new THREE.Vector3(cx + Math.cos(across) * aside * s, cy, cz + Math.sin(across) * aside * s)) as [THREE.Vector3, THREE.Vector3];
+    };
+    const [a, b] = find();
+    site.iconSpots[0].copy(a);
+    site.iconSpots[1].copy(b);
+    site.iconHigh = Math.max(ICON_CHEST + 2, Math.min(this.cfg.powerIconHigh, sampler.roofHeight(cx, cz, params) - cy - ICON_ROOF));
+  }
+
+  /** Spirals out from the center to the first open, level, dry spot with clear sky above it, or null. */
+  private findSpot(cx: number, cz: number, maxR: number, sampler: WorldSampler, test: SpotTest): { x: number; y: number; z: number } | null {
     // Start on the side facing the Obelisk, the way the player is headed
     const ob = sampler.layout?.obeliskPos ?? { x: 0, z: 0 };
     const facing = Math.atan2(ob.z - cz, ob.x - cx);
@@ -218,17 +356,8 @@ export class PoiCaptureSystem {
           const a = facing + (k / n) * Math.PI * 2;
           const x = cx + Math.cos(a) * r;
           const z = cz + Math.sin(a) * r;
-          if (!collisions.isAreaClear(x, z, clear)) continue;
-          const y = heightAt(x, z);
-          if (y < params.waterLevel + 0.4) continue;
-          let lo = y;
-          let hi = y;
-          for (const [ox, oz] of [[1.8, 0], [-1.8, 0], [0, 1.8], [0, -1.8]]) {
-            const h = heightAt(x + ox, z + oz);
-            lo = Math.min(lo, h);
-            hi = Math.max(hi, h);
-          }
-          if (hi - lo <= MAX_TILT && !covered(x, hi, z)) return { x, y: lo, z };
+          const y = test(x, z, clear, MAX_TILT, true);
+          if (y !== null) return { x, y, z };
         }
       }
     }
@@ -243,22 +372,6 @@ export class PoiCaptureSystem {
     site.drop = held;
     site.crate.setColor(held.rarity.color);
     return taken;
-  }
-
-  /** The crate in reach still has its prize: take the gun, or evolve a power. */
-  public get canEvolve(): boolean {
-    const s = this.nearCrate;
-    return s !== null && !s.road && s.drop !== null && s.drop === s.prize;
-  }
-
-  /** Uses the crate in reach up for an evolution. */
-  public spend(): void {
-    const s = this.nearCrate;
-    if (!s) return;
-    s.drop = null;
-    s.prize = null;
-    s.crate.spend();
-    this.nearCrate = null;
   }
 
   /** A crate has been opened in this run. */
@@ -292,8 +405,9 @@ export class PoiCaptureSystem {
     const first = !this.sites.some((s) => s.done);
     site.progress = 1;
     site.done = true;
-    site.drop = site.prize = rollWeapon(this.cfg, Math.random, first ? this.firstCrateBetter : 0, site.road ? this.cfg.starterWeaponId : '');
+    site.drop = rollWeapon(this.cfg, Math.random, first ? this.firstCrateBetter : 0, site.road ? this.cfg.starterWeaponId : '');
     site.crate.openWith(site.drop.rarity.color);
+    if (site.machine) this.machines.switchOn(site.machine);
     this.run.crateOpened(site.name, site.road, site.crate.position, this.cfg);
     this.onCaptured?.(site.drop);
   }
@@ -315,7 +429,8 @@ export class PoiCaptureSystem {
     }
   }
 
-  public update(dt: number, elapsed: number, p: THREE.Vector3): void {
+  public update(dt: number, elapsed: number, camera: THREE.Camera, fog: THREE.FogExp2 | null): void {
+    const p = camera.position;
     const { cfg, run } = this;
     const outdoors = run.isLive && run.phase !== 'reliquary';
     this.nearCrate = null;
@@ -354,6 +469,58 @@ export class PoiCaptureSystem {
       s.crate.update(dt, elapsed, ring, s.progress, inside, cfg.crateShake, cfg.crateGlow);
     }
     this.updateDisplays(elapsed, p);
+    this.updateIcons(dt, elapsed, camera, fog, outdoors);
+  }
+
+  /** The powers over each POI: side by side up high until it is captured, then down where the player can run through one. */
+  private updateIcons(dt: number, elapsed: number, camera: THREE.Camera, fog: THREE.FogExp2 | null, outdoors: boolean): void {
+    const { cfg, loadout, icons } = this;
+    if (this.dealtFor !== loadout.version) {
+      this.dealtFor = loadout.version;
+      dealPowers(this.offers, loadout.powers, loadout.evolved, cfg.powerMax + this.extraPowers);
+    }
+    const p = camera.position;
+    // The camera's own right
+    const { elements } = camera.matrixWorld;
+    for (let i = 0; i < this.sites.length - 1; i++) {
+      const s = this.sites[i];
+      if (s.done && s.iconDown === 0) {
+        // Each comes down on the side it was seen on
+        const [a, b] = s.iconSpots;
+        if ((b.x - a.x) * elements[0] + (b.z - a.z) * elements[2] < 0) TMP.copy(a), a.copy(b), b.copy(TMP);
+      }
+      if (s.done) s.iconDown = Math.min(1, s.iconDown + dt / cfg.powerIconDropSec);
+      for (let k = 0; k < 2; k++) {
+        const id = s.active && !s.offerTaken ? s.offer[k] : null;
+        if (!id) {
+          icons.hide(i * 2 + k);
+          continue;
+        }
+        const t = s.iconDown * s.iconDown * (3 - 2 * s.iconDown);
+        const size = cfg.powerIconSize * (cfg.powerIconHighScale + (1 - cfg.powerIconHighScale) * t);
+        const c = s.crate.position;
+        const spot = s.iconSpots[k];
+        const alone = !s.offer[1 - k];
+        const aside = alone ? 0 : (k * 2 - 1) * size * 0.6;
+        const x = c.x + elements[0] * aside;
+        const z = c.z + elements[2] * aside;
+        icons.show(
+          i * 2 + k, id, loadout.powers[id],
+          x + (spot.x - x) * t, c.y + s.iconHigh + (spot.y + ICON_CHEST - c.y - s.iconHigh) * t + Math.sin(elapsed * 1.8 + k * 2) * ICON_BOB, z + (spot.z - z) * t, size
+        );
+        if (s.iconDown < 1 || !outdoors) continue;
+        const near = Math.hypot(spot.x - p.x, spot.z - p.z) <= cfg.powerIconReach;
+        if (!near) s.iconArmed[k] = true;
+        else if (s.iconArmed[k]) {
+          s.offerTaken = true;
+          this.onPower?.(id, loadout.powers[id], s.offer[1 - k], s.name);
+          icons.hide(i * 2);
+          icons.hide(i * 2 + 1);
+          break;
+        }
+      }
+    }
+    icons.commit(fog);
   }
 
   private updateDisplays(elapsed: number, p: THREE.Vector3): void {

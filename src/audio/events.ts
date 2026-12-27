@@ -119,6 +119,13 @@ export interface AudioEventMap {
   'slot:win': { position: Vec3Like; pitch: number };
   'slot:jackpot': { position: Vec3Like };
   'slot:broke': { position: Vec3Like };
+  'gate:tear': { position: Vec3Like };
+  'gate:tear_quiet': { position: Vec3Like };
+  /** Wild rolls. Slide-Reload uses `power:refill`. */
+  'wild:pop': { position: Vec3Like };
+  'wild:bounce': { position: Vec3Like };
+  'wild:retaliate': { position: Vec3Like };
+  'wild:dash': {};
   /** The light of the first captured POI reaches the Obelisk. */
   'obelisk:awaken': object;
   'altar:start': object;

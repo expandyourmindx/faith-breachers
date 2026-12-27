@@ -181,9 +181,9 @@ export class ObjectiveSystem {
 
   /** A kill while standing in the ring charges the capture. The soul flies in, and the last one brings the relic. */
   public addKill(x: number, y: number, z: number): void {
-    const { run, cfg } = this;
+    const { run } = this;
     if (run.phase !== 'holdout' || !this.inZone || run.captureProgress >= 1) return;
-    run.captureProgress = Math.min(1, run.captureProgress + 1 / cfg.captureKills);
+    run.captureProgress = Math.min(1, run.captureProgress + 1 / run.chargeKills);
     this.altar.flashRing();
     if (!this.souls.send(x, y, z, this.door, 0, this.doorFrom)) return;
     this.soulsOut++;

@@ -2,6 +2,7 @@ import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { HOST_TYPES, HostTypeId } from '../game/enemyTypes';
 import { POWERS, OwnedPowers } from '../game/powers';
 import { RELICS, RelicId, RelicSet } from '../game/relics';
+import { WILDS, WildRanks } from '../game/wilds';
 import { RARITIES, WEAPONS, WeaponDrop } from '../game/weapons';
 import { DEFAULT_GAMEPLAY_CONFIG, GAMEPLAY_SLIDERS, GameplayConfig } from '../game/gameConfig';
 
@@ -25,6 +26,8 @@ export interface DevPanelCallbacks {
   powers: OwnedPowers;
   /** Which of them are evolved. Edited directly. */
   evolved: OwnedPowers;
+  /** Rank of each wild roll. Edited directly. */
+  wilds: WildRanks;
   /** Relics in effect this run. Edited directly, then `onRelicsChange`. */
   relics: RelicSet;
   onRelicsChange: () => void;
@@ -76,6 +79,8 @@ export class DevPanel {
     for (const def of WEAPONS) gunFolder.add({ fn: () => cb.onGiveGun({ def, rarity: RARITIES[gun.rarity] }) }, 'fn').name(def.name);
     const powerFolder = this.gui.addFolder('Try a Power');
     for (const p of POWERS) powerFolder.add(cb.powers, p.id).name(p.name).onChange(cb.onChange);
+    const wildFolder = this.gui.addFolder('Try a Wild Roll');
+    for (const w of WILDS) wildFolder.add(cb.wilds, w.id, 0, config.wildMaxRank, 1).name(`${w.name} (rank)`).onChange(cb.onChange);
     const evolveFolder = this.gui.addFolder('Evolve It');
     for (const p of POWERS) {
       evolveFolder.add(cb.evolved, p.id).name(`${p.name} +`).onChange((on: boolean) => {
@@ -107,6 +112,7 @@ export class DevPanel {
     folders.get('Stat Machine')?.add(config, 'statMachines').name('On (off: cards)').onChange(cb.onChange);
     folders.get('Closing Gas')?.add(config, 'gasMainRun').name('Also in the main run');
     folders.get('Hosts')?.add(config, 'hostSpawnInView').name('Only in view').onChange(cb.onChange);
+    folders.get('Gates')?.add(config, 'hostGates').name('On (off: rise from the ground)').onChange(cb.onChange);
     folders.get('Run')?.add(config, 'exploreEnemyPatrols').name('POI patrols');
 
     const saveCtl = this.gui.add({ fn: () => void this.save(saveCtl) }, 'fn').name('Save tuning');
