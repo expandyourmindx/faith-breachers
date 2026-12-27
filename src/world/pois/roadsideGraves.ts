@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { CollisionWorld } from '../collision';
 import type { ObeliskPathLayout } from '../obeliskPath';
 import { SharedPropAssets } from '../props';
-import { buildMachineCabinet } from '../statMachine';
 import { GRAVES } from '../terrainConfig';
 import type { WorldParams } from '../types';
 import { deadFigure, POSES, rag } from './deadFigures';
@@ -62,7 +61,6 @@ export class RoadsideGraves extends RoadsidePoi {
     post(CRATE.x, CRATE.z - 3, 0.35, 7);
     buildPole(kit);
     for (const x of [-1.3, 1.3]) post(x + 0.8, -11.4, 0.22, 9);
-    kit.at({ x: MACHINE.x, z: MACHINE.z, ry: MACHINE.yaw }, () => buildMachineCabinet(kit));
     buildLamp(kit);
     post(LAMP.x - 0.7, LAMP.z, 0.14, 3);
 

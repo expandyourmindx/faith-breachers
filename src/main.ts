@@ -60,7 +60,7 @@ import { GasZone } from './game/gasZone';
 import { cloneTimeline } from './game/timeline';
 import { TimelineEditor } from './ui/timelineEditor';
 import { Loadout } from './game/loadout';
-import { PoiCaptureSystem } from './game/poiCaptures';
+import { MAX_SITES, PoiCaptureSystem, Site } from './game/poiCaptures';
 import { rollDraft } from './game/upgrades';
 import { Ascension, BOONS, shelfValue } from './game/ascension';
 import { clashWith, isPowerLevel, POWERS, rollPowers } from './game/powers';
@@ -71,7 +71,8 @@ import { MachineDef, MACHINES, slotCost, SlotLever, SlotLuck, SlotPrize } from '
 import { WaveDirector } from './game/waveDirector';
 import { WEAPONS } from './game/weapons';
 import { CardOffer, CardTray } from './ui/cardTray';
-import { PoiMarker } from './ui/poiMarker';
+import { Compass } from './ui/compass';
+import { lootIcons, PoiMarker } from './ui/poiMarker';
 import { BuildHud } from './ui/buildHud';
 import { PrizeFeed } from './ui/prizeFeed';
 import { PlayerWilds } from './player/wilds';
@@ -674,6 +675,7 @@ function startRun(): void {
   leverHeld = null;
   pulling = null;
   prizeFeed.clear();
+  compass.reset();
   triggerHeld = false;
   playerHp = playerMaxHp();
   playerInvulnTimer = 0.5;
@@ -1210,6 +1212,8 @@ reliquary.onCrossPortal = () => {
   shadowDirty = true;
   runLog.begin(carriedRelics.slice(), hints.known);
   run.transition('explore');
+  const { x, z, dirX, dirZ } = sampler.breach!;
+  poiCaptures.supply.start(x, z, dirX, dirZ);
   titles.show('cross');
   setHudQuiet(true);
 };
@@ -1279,6 +1283,7 @@ function applyDirector(): void {
   hosts.healthMult = now.health;
   hosts.quickShare = now.quick;
   hosts.toughShare = now.tough;
+  hosts.opening = run.opening(gameplay);
   hosts.bigPacks = run.hordeSec >= gameplay.packBigFrom;
 }
 
@@ -1396,7 +1401,22 @@ poiCaptures.onWave = sendWave;
 poiCaptures.onSoulRise = (x, y, z) => audioBus.emit('soul:rise', { position: { x, y, z } });
 poiCaptures.onSoulTaken = ({ x, y, z }, fill) => audioBus.emit('soul:crate', { position: { x, y, z }, pitch: 0.8 + 0.7 * fill });
 run.on('poi:captured', ({ name, road }) => runLog.event(road ? 'road_crate' : 'poi', { name }));
-poiCaptures.onCaptured = (drop) => {
+run.on('clock:start', ({ clock }) => runLog.event('clock_start', { clock }));
+poiCaptures.supply.onFall = (at) => audioBus.emit('drop:fall', { position: at });
+poiCaptures.supply.onLand = (at) => {
+  const away = Math.hypot(at.x - camera.position.x, at.z - camera.position.z);
+  puffs.impact(at.x, at.y, at.z, away);
+  controls.addShake(gameplay.dropShake * Math.max(0, 1 - away / gameplay.dropShakeRange) ** 2);
+  audioBus.emit('drop:land', { position: at });
+  shadowDirty = true;
+};
+poiCaptures.onCaptured = (drop, site, slot) => {
+  hints.captured();
+  // The arrow that led here goes up to the compass, and shows the player where to look from now on
+  if (run.poisTaken === (site.road ? 0 : 1)) {
+    const { x, y } = poiMarker.locate(site.crate.position, 3, camera);
+    compass.receive(FIRST_SITE_MARK + slot, siteMachine(site) ? 'machine' : 'crate', x, y);
+  }
   runLog.event('crate', { gun: drop.def.id, rarity: drop.rarity.id });
   healPlayer(gameplay.poiHeal);
 };
@@ -1673,7 +1693,7 @@ throneAngels.onStatsChange = (alive, total, hordeState) => hud.setEnemyStatsDisp
 hud.setPlayerHealthDisplay(playerHp, playerMaxHp(), godMode);
 
 // --- Menu, pause, settings & mode flow ---
-const playerHud = new PlayerHud();
+const playerHud = new PlayerHud(gameplay);
 const hitMarks = new HitMarks(gameplay);
 run.on('phase:change', () => hitMarks.clear());
 run.on('phase:change', () => titles.clear());
@@ -1683,6 +1703,11 @@ const cardTray = new CardTray();
 const buildHud = new BuildHud(gameplay);
 const prizeFeed = new PrizeFeed(buildHud);
 const poiMarker = new PoiMarker();
+/** Places on the compass: the Obelisk, the exit, then one for each crate. */
+const OBELISK_MARK = 0;
+const EXIT_MARK = 1;
+const FIRST_SITE_MARK = 2;
+const compass = new Compass(FIRST_SITE_MARK + MAX_SITES);
 
 hosts.facings.push(throneAngels.playerFacing);
 
@@ -2363,7 +2388,10 @@ const playerHudFrame: PlayerHudFrame = {
   poiName: null,
   poiProgress: 0,
   poiInRing: false,
-  poiDone: null,
+  clockHeld: false,
+  ringKnown: false,
+  compassOn: false,
+  guided: true,
   crateGoal: null,
   prompt: null,
   hqLine: '',
@@ -2395,7 +2423,7 @@ function updateGas(dt: number): void {
 /** Set while the HUD is hidden: in the Reliquary, and until the text past the breach begins to fade. */
 let hudQuiet = false;
 /** The parts it hides. The [E] prompt, hit marks and flashes stay. */
-const quietParts = document.querySelectorAll('#ph-top, #ph-vitals, #ph-weapon, #poi-marker, #stamina-hud, #dash-hud, #crosshair');
+const quietParts = document.querySelectorAll('#ph-top, #ph-vitals, #ph-weapon, #poi-marker, #compass, #stamina-hud, #dash-hud, #crosshair');
 for (const el of quietParts) el.classList.add('quiet-part');
 
 function setHudQuiet(quiet: boolean): void {
@@ -2415,6 +2443,66 @@ function updateQuietHud(): void {
   const ms = hurt ? 150 : gameplay.titleFadeSec * 1000;
   // Only a start is given, so each part ends at its own opacity
   for (const el of quietParts) el.animate([{ opacity: 0, offset: 0 }], ms);
+}
+
+/** The stat machine that belongs to a crate, or null where there was no room. */
+function siteMachine(site: Site): StatMachine | null {
+  const machine = site.road ? machines.graves : site.machine;
+  return machine?.active ? machine : null;
+}
+
+/** The styles know that the player stands at a stat machine. */
+let machineShown = false;
+
+/** The arrow in the world and the compass. `machine`: the closest one with anything left for the player. */
+function updateWay(dt: number, machine: StatMachine | null): void {
+  const { phase } = run;
+  const exploring = phase === 'explore';
+  // The first crates have an arrow. After the first POI the player knows, and the compass is enough
+  const guided = exploring && run.poisTaken === 0;
+  const closest = exploring ? poiCaptures.nearestClosed(camera.position) : null;
+  const busy = poiCaptures.inRing || atMachine !== null || weaponCard.visible;
+  const arrowTo = guided && !busy && !compass.receiving ? closest : null;
+  if (phase === 'extract' && !objectives.inZone) poiMarker.updateExit(objectives.exitWay, objectives.targetDistance, camera, 1 - titles.strength);
+  else poiMarker.update(arrowTo, loadout.powers, camera, 1 - titles.strength);
+
+  if (phase === 'extract') compass.show(true);
+  playerHudFrame.compassOn = compass.visible;
+  playerHudFrame.guided = guided;
+  if (!compass.visible || !run.isLive) return;
+
+  compass.begin(camera);
+  const ob = layout.obeliskPos;
+  const awake = run.obeliskAwake(gameplay);
+  if (phase !== 'extract') compass.mark(OBELISK_MARK, 'obelisk', ob.x, ob.z, phase === 'relic_dropped' || (awake && !closest) ? 'call' : awake ? 'on' : 'dim');
+  // The arrow in the world says how far it is
+  else compass.mark(EXIT_MARK, 'exit', objectives.exitWay.x, objectives.exitWay.z, 'call', false);
+  if (exploring) {
+    const spend = machine && run.xp >= slotCost(gameplay, run.level - 1) ? machine : null;
+    for (let i = 0; i < poiCaptures.sites.length; i++) {
+      const s = poiCaptures.sites[i];
+      if (!s.active || !s.crate.landed) continue;
+      const own = s.done ? siteMachine(s) : null;
+      const at = own?.position ?? s.crate.position;
+      compass.mark(FIRST_SITE_MARK + i, own ? 'machine' : 'crate', at.x, at.z, s.done ? (own && own === spend ? 'call' : 'dim') : s === closest && !guided ? 'call' : 'on');
+    }
+  }
+  // Whatever the player looks at tells what it is, unless something else needs the room
+  const quiet = !exploring || busy || playerHud.objectiveShown || titles.strength > 0.05;
+  const ahead = quiet ? -1 : compass.ahead(gameplay.compassAimDeg);
+  compass.aimed = ahead;
+  if (ahead >= 0) {
+    const site = ahead >= FIRST_SITE_MARK ? poiCaptures.sites[ahead - FIRST_SITE_MARK] : null;
+    const key = (loadout.version * 2 + (site?.done ? 1 : 0)) * 32 + ahead;
+    if (compass.needsDetail(key)) {
+      const own = site && siteMachine(site);
+      // The graves have no powers, and those of a captured POI are for the player to run through
+      const icons = site ? lootIcons(site.done ? null : site.offer, site.road && !site.done ? undefined : own?.def, loadout.powers) : '';
+      compass.setDetail(key, `<strong>${site ? (site.done && own ? 'Stat machine' : site.name) : 'Obelisk'}</strong><div>${icons}</div>`);
+    }
+  }
+  compass.showDetail(ahead >= 0);
+  compass.end(dt, gameplay.compassFlySec);
 }
 
 const FIXED_DT = 1 / 60;
@@ -2592,7 +2680,7 @@ function animate(now: number): void {
   hitMarks.update(dt, throneAngels.playerFacing);
   if (!reliquary.inReliquary && run.isLive) {
     const awake = hordeAwake();
-    director.update(dt, run.hordeSec, run.phase === 'holdout', awake, poiCaptures.inRing);
+    director.update(dt, run.hordeSec, run.phase === 'holdout', awake, poiCaptures.inRing, run.opening(gameplay));
     const { now, spawnRate } = director;
     updateFacing();
     powers.update(dt, camera.position, movementState, players, sampler, params);
@@ -2726,10 +2814,9 @@ function animate(now: number): void {
   playerHudFrame.poiProgress = poiCaptures.activeSite?.progress ?? 0;
   playerHudFrame.poiInRing = poiCaptures.inRing;
   playerHudFrame.targetDistance = objectives.targetDistance;
-  playerHudFrame.poiDone = poiCaptures.doneHere;
-  const closest = run.phase === 'explore' && !poiCaptures.inRing ? poiCaptures.nearestClosed(camera.position) : null;
-  if (run.phase === 'extract' && !objectives.inZone) poiMarker.updateExit(objectives.exitWay, objectives.targetDistance, camera, 1 - titles.strength);
-  else poiMarker.update(closest, loadout.powers, camera, 1 - titles.strength);
+  playerHudFrame.ringKnown = hints.knowsRings;
+  playerHudFrame.clockHeld = run.opening(gameplay);
+  updateWay(dt, machine);
   updateQuietHud();
   const asleep = run.phase === 'explore' && !run.obeliskAwake(gameplay);
   playerHudFrame.crateGoal = asleep ? (poiCaptures.anyOpened ? 'another' : 'first') : null;
@@ -2767,8 +2854,10 @@ function animate(now: number): void {
     }
   }
   playerHud.updateGas(gasZone, gameplay.gasWarnDistance, run.isLive && run.phase !== 'reliquary');
-  playerHud.updateWeapon(loadout);
+  playerHud.updateWeapon(loadout, dt);
   buildHud.update(loadout);
+  buildHud.tick(dt, atMachine !== null || menu.screen === 'pause');
+  if (machineShown !== (atMachine !== null)) document.body.classList.toggle('at-machine', (machineShown = atMachine !== null));
   buildHud.setCharging('retaliation', wilds.retaliateLeft > 0);
   buildHud.setCharging('slideReload', wilds.slideLeft > 0);
   buildHud.setCharging('adrenaline', wilds.rushLeft <= 0);

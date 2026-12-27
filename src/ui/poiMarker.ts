@@ -15,6 +15,13 @@ const LIFT = 17;
 /** The same above the exit: just over its arch. */
 const EXIT_LIFT = 8;
 
+/** A place's two powers, then the stats its machine pays. `owned`: a power the player has is there to evolve, and gets a +. */
+export function lootIcons(offer: PowerOffer | null, def: MachineDef | undefined, owned: Readonly<Record<PowerId, boolean>>): string {
+  const pays = (lever: 'offense' | 'survival'): string => def ? `<span class="pm-${lever}">${UPGRADES.filter((u) => u.kind === lever && def.upgrades.includes(u.id)).map((u) => buildIcon(u.id)).join('')}</span>` : '';
+  const power = (id: PowerId | null): string => id ? `<b${owned[id] ? ' class="pm-evolve"' : ''}>${buildIcon(id)}</b>` : '';
+  return power(offer?.[0] ?? null) + power(offer?.[1] ?? null) + pays('offense') + pays('survival');
+}
+
 export interface MarkerTarget {
   name: string;
   /** The Roadside Graves have no powers, and their machine runs from the start. */
@@ -36,6 +43,7 @@ export class PoiMarker {
   private shownName = '';
   private shownMeters = -1;
   private isExit = false;
+  private readonly spot = { x: 0, y: 0, turn: 90 };
   /** Which side of the hints it is on: 1 right, -1 left. */
   private side = 1;
   private lastX = NaN;
@@ -90,9 +98,7 @@ export class PoiMarker {
     const loot = `${a ?? ''}${a && owned[a] ? '+' : ''} ${b ?? ''}${b && owned[b] ? '+' : ''} ${kind?.id ?? ''}`;
     if (loot !== this.shownLoot) {
       this.shownLoot = loot;
-      const pays = (lever: 'offense' | 'survival'): string => kind ? `<span class="pm-${lever}">${UPGRADES.filter((u) => u.kind === lever && kind.upgrades.includes(u.id)).map((u) => buildIcon(u.id)).join('')}</span>` : '';
-      const power = (id: PowerId | null): string => id ? `<b${owned[id] ? ' class="pm-evolve"' : ''}>${buildIcon(id)}</b>` : '';
-      this.loot.innerHTML = power(a) + power(b) + pays('offense') + pays('survival');
+      this.loot.innerHTML = lootIcons(target.offer, kind, owned);
     }
     if (dist !== this.shownMeters) {
       this.shownMeters = dist;
@@ -102,7 +108,8 @@ export class PoiMarker {
     this.point(p, LIFT, camera);
   }
 
-  private point(p: THREE.Vector3, lift: number, camera: THREE.PerspectiveCamera): void {
+  /** Where on the screen, in pixels, the arrow for `p` is or would be. */
+  public locate(p: THREE.Vector3, lift: number, camera: THREE.PerspectiveCamera): Readonly<{ x: number; y: number; turn: number }> {
     // In the camera's space: x right, y up, -z ahead
     const v = this.at.set(p.x, p.y + lift, p.z).applyMatrix4(camera.matrixWorldInverse);
     const behind = v.z > -0.1;
@@ -129,6 +136,14 @@ export class PoiMarker {
     }
     const px = Math.round((0.5 + x) * window.innerWidth);
     const py = Math.round((0.5 - y) * window.innerHeight);
+    this.spot.x = px;
+    this.spot.y = py;
+    this.spot.turn = turn;
+    return this.spot;
+  }
+
+  private point(p: THREE.Vector3, lift: number, camera: THREE.PerspectiveCamera): void {
+    const { x: px, y: py, turn } = this.locate(p, lift, camera);
     if (px !== this.lastX || py !== this.lastY) {
       this.lastX = px;
       this.lastY = py;

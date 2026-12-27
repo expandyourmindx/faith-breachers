@@ -202,6 +202,8 @@ export class HostSystem implements ShotTargets {
   public exit: { readonly x: number; readonly z: number } | null = null;
   /** While a player runs for the exit: the way there, as an angle. The horde comes from ahead and from both sides of it. */
   public chaseAngle: number | null = null;
+  /** No POI is captured yet: they come from where the player looks, and creep while they are close and out of view. */
+  public opening = false;
   /** Where each player looks, flat and unit length, for where the horde may rise. */
   public readonly facings: Array<{ readonly x: number; readonly z: number }> = [];
   public onKilled?: (x: number, y: number, z: number, type: HostTypeId) => void;
@@ -306,6 +308,7 @@ export class HostSystem implements ShotTargets {
     this.atMachine = false;
     this.chasing = false;
     this.chaseAngle = null;
+    this.opening = false;
     this.exit = null;
     this.alive = 0;
     this.cloth = 0;
@@ -645,6 +648,15 @@ export class HostSystem implements ShotTargets {
       this.fronts.length = 0;
       this.fronts.push(this.chaseAngle, this.chaseAngle - side, this.chaseAngle + side);
       this.frontTimer = chaseFrontSec;
+      this.keepFronts();
+      return;
+    }
+    if (this.opening && this.facings[0]) {
+      const look = Math.atan2(this.facings[0].z, this.facings[0].x);
+      const side = this.cfg.openingSideDeg * (Math.PI / 180);
+      this.fronts.length = 0;
+      this.fronts.push(look - side, look + side);
+      this.frontTimer = this.cfg.openingFrontSec;
       this.keepFronts();
       return;
     }
@@ -1353,6 +1365,12 @@ export class HostSystem implements ShotTargets {
         dirZ = bz / bd;
       }
 
+      // Someone who stopped to look at something gets the time to notice them
+      if (this.opening && h.faith < 0 && dist < cfg.openingUnseenRange) {
+        const f = this.facings[pi];
+        if (f && -(dx * f.x + dz * f.z) < dist * VIEW_COS) pace *= cfg.openingUnseenPace;
+      }
+
       // Around rock walls, keeping to one side until the way is clear
       if (sampler.walls && !bait) {
         if ((this.frame + i) % WALL_CHECK_FRAMES === 0) {
@@ -1505,10 +1523,22 @@ export class HostSystem implements ShotTargets {
     this.moanTimer -= dt;
     if (this.moanTimer > 0 || this.hosts.length === 0) return;
     this.moanTimer = MOAN_SEC * (0.5 + Math.random()) / (1 + this.alive / 60);
-    // The list is sorted nearest first
-    const h = this.hosts[Math.floor(Math.random() * Math.min(12, this.hosts.length))];
+    // The list is sorted nearest first. While the player is still learning, the closest one out of view is the one to hear
+    const h = (this.opening ? this.nearestUnseen(players) : null) ?? this.hosts[Math.floor(Math.random() * Math.min(12, this.hosts.length))];
     if (!h.alive || h.distSq > MOAN_DIST * MOAN_DIST || players.length === 0) return;
     audioBus.emit('enemy:moan', { position: { x: h.x, y: h.y + 2, z: h.z } });
+  }
+
+  /** The closest one within `openingUnseenRange` that the first player cannot see. */
+  private nearestUnseen(players: readonly THREE.Vector3[]): Host | null {
+    const f = this.facings[0];
+    if (!f || players.length === 0) return null;
+    for (const h of this.hosts) {
+      if (h.distSq > this.cfg.openingUnseenRange ** 2) return null;
+      if (!h.alive || h.faith >= 0) continue;
+      if ((h.x - players[0].x) * f.x + (h.z - players[0].z) * f.z < Math.sqrt(h.distSq) * VIEW_COS) return h;
+    }
+    return null;
   }
 
   private touch(players: readonly THREE.Vector3[]): void {

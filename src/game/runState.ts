@@ -37,6 +37,8 @@ export interface RunEventMap {
   'relic:held': { sec: number; full: boolean };
   /** Fired when a crate opens. `road`: the one on the road, which is no POI. */
   'poi:captured': { name: string; road: boolean };
+  /** The first POI is captured: the horde's clock runs from here, starting at `clock` seconds. */
+  'clock:start': { clock: number };
   /** Fired when enough POIs are captured to wake the Obelisk. The position is the last one's crate. */
   'obelisk:wake': { x: number; y: number; z: number };
   /** Fired once the relic is taken: the exit stands open. */
@@ -196,11 +198,19 @@ export class RunState {
     return this.poisTaken >= Math.min(cfg.poisToWake, this.poisOnMap);
   }
 
+  /** Until the first POI is captured the horde's clock stands still, so a new player can look around for as long as they like. */
+  public opening(cfg: GameplayConfig): boolean {
+    return cfg.openingHold && this.phase === 'explore' && this.poisTaken === 0 && this.poisOnMap > 0 && this.hordeSec === 0;
+  }
+
   /** A crate opened at `at`. Every one but the road's counts towards waking the Obelisk. */
   public crateOpened(name: string, road: boolean, at: { x: number; y: number; z: number }, cfg: GameplayConfig): void {
     const slept = !this.obeliskAwake(cfg);
+    const starts = !road && this.opening(cfg);
     if (!road) this.poisTaken++;
+    if (starts && this.timeSec <= cfg.openingFastSec) this.hordeSec = cfg.openingFastClock;
     this.emit('poi:captured', { name, road });
+    if (starts) this.emit('clock:start', { clock: this.hordeSec });
     if (slept && this.obeliskAwake(cfg)) this.emit('obelisk:wake', { x: at.x, y: at.y, z: at.z });
   }
 
@@ -226,6 +236,7 @@ export class RunState {
   public tick(dt: number, cfg: GameplayConfig): void {
     if (!this.isLive || this.phase === 'reliquary') return;
     this.timeSec += dt;
+    if (this.opening(cfg)) return;
     this.hordeSec += dt * (this.heavenAwake ? cfg.altarClockRate : 1) * (1 + cfg.depthClockRate * this.depth);
   }
 }

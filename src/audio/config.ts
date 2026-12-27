@@ -124,6 +124,8 @@ export const ALL_AUDIO_EVENTS: AudioEventName[] = [
   'slot:win',
   'slot:jackpot',
   'slot:broke',
+  'drop:fall',
+  'drop:land',
   'gate:tear',
   'gate:tear_quiet',
   'wild:pop',
@@ -204,6 +206,9 @@ const DEFAULT_OVERRIDES: Record<string, Partial<EventSoundConfig>> = {
   'slot:win': { volume: 0.7, pitchRand: 0.02, maxVoices: 3, cooldown: 0.05, priority: 7, spatial: true, minDist: 8, maxDist: 60 },
   'slot:jackpot': { volume: 1, pitchRand: 0, maxVoices: 1, cooldown: 0.2, priority: 9, spatial: true, minDist: 14, maxDist: 120 },
   'slot:broke': { volume: 0.6, pitchRand: 0.04, maxVoices: 1, cooldown: 0.15, priority: 5, spatial: true, minDist: 6, maxDist: 40 },
+  // Heard from far off: they say where the crates are
+  'drop:fall': { volume: 0.6, pitchRand: 0.1, maxVoices: 4, cooldown: 0.05, priority: 6, spatial: true, minDist: 60, maxDist: 600, lowpassWithDist: 0.3 },
+  'drop:land': { volume: 1, pitchRand: 0.1, maxVoices: 4, cooldown: 0.05, priority: 8, spatial: true, minDist: 60, maxDist: 700, lowpassWithDist: 0.4 },
   // Gates open 58-90 m away, often behind the player: the sound is the only warning
   'gate:tear': { volume: 0.9, pitchRand: 0.05, maxVoices: 2, cooldown: 0.05, priority: 9, bus: 'enemies', spatial: true, minDist: 36, maxDist: 220, lowpassWithDist: 0.2 },
   'gate:tear_quiet': { volume: 0.4, pitchRand: 0.08, maxVoices: 3, cooldown: 0.05, priority: 8, bus: 'enemies', spatial: true, minDist: 36, maxDist: 220, lowpassWithDist: 0.3 },

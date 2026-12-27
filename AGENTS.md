@@ -51,14 +51,16 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/game/hints.ts` | `Hints`: which key hint to show, and which moves the player knows |
 | `src/game/settings.ts` | `SettingsStore`: player settings, presets, persistence |
 | `src/ui/menu.ts` | Main menu, settings, pause and end screens |
-| `src/ui/playerHud.ts` | HP, level/XP, ammo, objective, progress bar, gas status |
+| `src/ui/playerHud.ts` | HP, XP, objective, progress bar, gas status |
+| `src/ui/ammoTicks.ts` | `AmmoTicks`: the magazine as one tick per round |
+| `src/ui/compass.ts` | `Compass`: the strip at the top, its marks, and the arrow that flies up to it |
 | `src/ui/hitMarks.ts` | `HitMarks`: arcs around the crosshair pointing at whatever hit the player |
 | `src/ui/cardTray.ts` | `CardTray`: level-up cards on the HUD, picked with 1-4 while the game goes on |
 | `src/ui/prizeFeed.ts` | `PrizeFeed`: what the stat machine paid and which power was taken, above the crosshair, and its icon flying to the HUD |
 | `src/ui/buildHud.ts`, `buildIcons.ts` | `BuildHud`: upgrades and powers as icons above the health bar, with a multiplier for attack and one for survival. The icons, as SVG paths |
 | `src/ui/upgradeDraft.ts` | A full screen of cards that freezes the game. Only for ascending in the HQ |
-| `src/ui/poiMarker.ts` | `PoiMarker`: the arrow to the closest crate still closed, and to the exit |
-| `src/ui/weaponCard.ts` | Pickup card beside a crate's gun |
+| `src/ui/poiMarker.ts` | `PoiMarker`: the arrow to the first crates, and to the exit |
+| `src/ui/weaponCard.ts` | Beside a crate's gun: its name and how much stronger it is |
 | `src/ui/timelineEditor.ts` | Timeline table, time skip and live run stats, beside the dev panel |
 | `src/ui/devPanel.ts` | Backquote lil-gui panel: quick tests and gameplay tuning |
 | `src/ui/hud.ts` | Telemetry, F1 world panel, crosshair, stamina/dash, flashes |
@@ -78,6 +80,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/world/statMachine.ts` | `StatMachine`: reels, levers, signs and the board with its stats, and `buildMachineCabinet` for the parts that never move |
 | `src/world/statMachines.ts` | `StatMachines`: all of them on a map, which ones run, and the closest |
 | `src/world/powerIcons.ts` | `PowerIcons`: the powers over the POIs as gold coins facing the camera. One draw call |
+| `src/world/supplyDrop.ts` | `SupplyDrop`: crates and stat machines falling like meteors after the crossing. One draw call for the trails |
 | `src/world/exitBreach.ts` | Exit placement search, portal, cyan beacon |
 | `src/world/objectiveShaders.ts` | Shared ring and light-column shaders |
 | `src/world/places.ts` | The places a run can happen in: terrain, POIs, fog and trees of each, and the roll for the next run |
@@ -153,6 +156,7 @@ Change phase only through `run.transition(to)`; invalid edges are ignored with a
 | `player:levelup` | `{ level }`, only with cards (`statMachines` off) |
 | `relic:held` | `{ sec, full }`: another `holdChimeSec` held at the exit. `full`: the odds cannot get better |
 | `poi:captured` | `{ name, road }`, any crate opening; `road` is the one on the road |
+| `clock:start` | `{ clock }`: the first POI is captured and the horde's clock runs from there, in seconds |
 | `obelisk:wake` | `{ x, y, z }` of the crate that woke it |
 | `breach:spawn` | `{ x, y, z }`, open from the start |
 | `breach:reach` | `{ x, y, z }`, once, when the player first gets within `holdRadius` of it |
@@ -209,9 +213,13 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
     - `findMachineSpot` puts it 10 to 21 m behind the crate, facing it. A POI without room logs a warning and has none.
     - The horde's rules for machines (`hosts.machines`) only count those that run.
     - The balance assumes a visit about every 90 seconds.
+- **The supply drop** (`SupplyDrop`, the user's idea): crates and stat machines are not there until the player crosses the breach. Then the Order throws them down, the closest first, each crossing the view and leaving a trail that points at where it stands.
+  - A crate or machine that has not `landed` has no ring, beacon, powers, arrow or `[E]`. Whatever looks for crates must check it.
+  - The cabinets are instances (`StatMachines.buildCabinets`), so each can fall by itself. A new part of a machine that never moves goes into `buildMachineCabinet`.
 - **The build at a glance** (`BuildHud`): the user could not tell what they had or how strong they were, and nobody can read more than about four words in a fight. So: icons, colors and sizes, no sentences.
   - Red is attack, green is survival, gold is a power, everywhere: machine, prompt, prizes, HUD.
   - The red number is `loadout.firepower` (damage per second against the starting gun, so a better gun counts too), the green one `loadout.toughness` (max HP and armor only). They grow with `STEPS`. Speed, dashes and heals show as icons, not in the number.
+  - Stat icons only show at a machine, while paused, and for `statIconSec` after a prize. Powers, wild rolls and the two numbers always show. A number at ×1.0 is hidden.
   - The bar under an icon is how close to its cap it is; at the cap the tile is filled. A filled power is evolved. The key on a power is the one that uses it.
 - **Levels, only with cards:** level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build with cards. Do not add XP bonuses: with machines they would break the cost curve too. Past it, XP is lost.
 - **The end run:** chased, then a dare. The user's design: a countdown they have to sit out feels like nothing, so the exit is open the moment the relic is taken, and staying is a choice.
@@ -252,9 +260,20 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **The clock:** the run's time drives the horde, never the player's level. Each row of `timeline` sets the limits and shares at one minute. The order is Hosts, Quicks, the wheel, Toughs. It gets harder through numbers first; health only rises after 10 minutes. Goal: still holding at 10 minutes, overwhelming by 12. The rows for 12 and 15 minutes were raised (rate and health) together with the wild rolls, or a good build would never be overrun.
 - **The Obelisk sleeps until `poisToWake` POIs are captured** (`run.obeliskAwake`): its beam is dim and the altar does nothing. Then light flies from the crate to the Obelisk (`ObjectiveSystem.sendRay`), the ground shakes, `obelisk:awaken` plays and the beam flares (`BEAM_WAKE`). Three runs by two new players ended without a POI, because the biggest signal in the game pointed at its hardest fight. Now the way to it leads past the things that make you stronger.
 - **The first crate** (`placeRoadCrate`) stands in the Roadside Graves, beside the road on every map: few kills, and never the starting gun. It does **not** count towards waking the Obelisk, or nobody would have to leave the road, and it has no powers.
-- **The arrow** (`PoiMarker`) points to the closest crate still closed for all of `explore`, on every map: over it while it is in view, along the edge of the screen while it is not. Crates already opened never get it, and standing at one the HUD says "already opened". Under it are the POI's two powers and the stats of its machine, so the next POI can be picked on the run. New players walked into a ring, saw nothing to do and left, so inside one the objective turns big: "Kill inside the ring to open the crate". While extracting, the same arrow points to the exit in blue (`updateExit`); in a maze to a point along the way there (`objectives.exitWay`), with the meters on foot. It is drawn over everything: the user died a few meters from an open exit because 500 Hosts stood so close that they saw nothing but robes.
+- **Finding the way: an arrow first, then the compass** (`updateWay` in `main.ts`, the user's design). In a new run an arrow (`PoiMarker`) stands over the closest closed crate, with the POI's two powers and its machine's stats, so the next POI can be picked on the run. There is no compass yet.
+  - When the graves' crate opens, and again at the first POI, the arrow flies up and becomes a mark on the compass (`Compass.receive`), which appears with the first of them. After the first POI there are no more arrows to crates.
+  - Marks: white crates still closed, gold machines, the Obelisk, the blue exit. The closest crate, and a machine the player can pay for, show their distance and stay at the end of the compass when they lie behind. Looking at a mark (`compassAimDeg`) shows its name and what it has.
+  - Inside a ring the objective turns big: "Stay in the ring and kill to open the crate", because new players walked in, saw nothing to do and left. After `ringTextCaptures` crates over all runs the bar alone is enough. Ticking Tutorials again brings it back.
+  - While extracting, the arrow points to the exit in blue (`updateExit`); in a maze to a point along the way there (`objectives.exitWay`), with the meters on foot. It is drawn over everything: the user died a few meters from an open exit because 500 Hosts stood so close that they saw nothing but robes.
 - **Lighting the altar wakes Heaven** (`RunState.lightAltar`, `heavenAwake`): the horde's clock jumps to `altarClockMinute` (never back) and runs `altarClockRate` times as fast until the run ends. The field fills to `altarWaveFill` of that minute's limit at once, and to `relicWaveFill` when the relic is taken. It starts at the altar, not at the relic, because the player outruns every walker in the open: with the ramp only on the escape, the user rushed out in 2:48. In the ring they have to stay and kill, and a weak gun makes the holdout longer, which costs three times over on the clock.
 - **The sim's death rates are for comparing settings only.** `-- relic` shows them by when the altar is lit; they should fall until about minute 8 and rise again at 10. `-- stay` shows what holding at the exit costs and how many hours a layer takes that way. It assumes walkers reach the player after `KITE_SEC`, so it overrates how deadly an escape is.
+- **The opening** (`run.opening`): until the first POI is captured, or the altar is lit, the horde's clock stands still at 0:00, however long that takes. Players without a clue what to do died before they had learned anything: one needed 4:34 for the first crate while the crowd grew to 139. The user's rule: a new player gets time to explore, and pressure only rises after the first POI.
+  - It starts with the **capture**, not with the power (powers are optional) and not with the road crate (some skip it).
+  - At most `openingAlive` walkers at `openingRate`, from two directions near where the player looks.
+  - A playtester kept stopping to look at things and was surprised from behind. So whoever is close and out of view creeps (`openingUnseenPace`), and is the one that moans.
+  - A POI within `openingFastSec` starts the clock at `openingFastClock`, for those who know the game. There is no other difficulty check: time says little, since the user's best runs took 2:30 and more to the first POI.
+  - No XP is held back. Earning the next pull is what new players enjoy, and at this rate farming pays little.
+  - The HUD shows no clock until it runs. The run log has `clock_start`.
 - **Two clocks:** `run.hordeSec` drives everything that gets harder with time and is what the HUD shows; `run.timeSec` is real time, for the end screen and rates. New difficulty code reads `hordeSec`.
 - **Ascension** (`Ascension`, `localStorage` `fb-ascension-v1`): once the shelf is worth `ascendCost` + `ascendCostStep` per layer broken, `[E]` at the war table burns **every** relic and breaks one layer deeper. The user decided both rules: nothing on the shelf is kept, and dying still loses the relics carried. Many players will hoard and never carry one, so most boons must be worth taking for them.
   - One boon per ascension, for good: **Old Soldier** (a power at the start of every run), **Open Eyes** (one more heat at stat machines; four choices per draft with cards), **Second Hand** (carry two relics; `relicStash.chosen` is a list).
@@ -279,7 +298,7 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **Wheels:** rare (`wheelShare`, and the timeline's limit), fast and dead in two shots: a priority target. Do not change their count, speed, health or rams without asking. One shot dead knocks over the Hosts around it (`HostSystem.knockDown`, `wheelBlast*`), which cannot hurt or block anyone until they get up. Damage rises with the clock, health never does. Patrols are off by default (`exploreEnemyPatrols`).
 - **Pushes** alternate with the timeline's breathers, except in the holdout and inside a POI ring.
 - **Rams:** a wheel winds up (`windupTime`), locks its aim for the last `ramLock` seconds with a white flash, lunges in a straight line, then sits stunned. Only `ramSlots` may ram at once; the others circle at `standoff`. It aims along the player's path, curves included, so changing course after the flash is the only dodge. Those values are in the F1 enemy panel (`savedEnemy.json`).
-- **Captures:** at a POI, enemies that die inside the ring fill the bar. At the Obelisk, kills made while the player stands in the ring do. Time adds a trickle, and it never drains. The Obelisk asks for more kills the later it is lit (`run.chargeKills`): a strong build charged it in 11 seconds, less work than an early POI. It must cost more, not last longer: the user wants the run fast. No objective should make the player stand still.
+- **Captures:** at a POI, and at the road crate, enemies that die inside the ring fill the bar, and so does every kill made while the player stands in it. At the Obelisk, kills made while the player stands in the ring do. Time adds a trickle, and it never drains. The Obelisk asks for more kills the later it is lit (`run.chargeKills`): a strong build charged it in 11 seconds, less work than an early POI. It must cost more, not last longer: the user wants the run fast. No objective should make the player stand still.
 - **Souls:** each kill that counts for a crate sends a soul from the body into it (`Souls`, `PoiCrate.takeSoul`), so a new player sees what the ring wants. The crate glows and shakes more the fuller it is, and opens when the last soul is in, not at the last kill. Kills outside any ring send none.
 - **The Obelisk takes souls too:** each kill that counts in the holdout sends one into its burning doorway. The doorway, the slit and the beam get brighter the fuller it is (`obeliskFillGlow`), and each soul shakes the ground harder (`obeliskSoulShake`). The lightning waits for the last soul, like a crate's lid.
 - **Crates:** every POI except the Mega Statues, and one in the Roadside Graves. Rarity is rolled first, then a weapon allowed at that rarity.
@@ -344,6 +363,7 @@ Anything else added to the room goes through `adopt()`: portal clip, shadows and
 - A gun with only a folder `player_fire_<weapon id>` plays that one file; the rest share `player_fire`.
 - `slot:pull`, `slot:win`, `slot:jackpot` and `slot:broke` are the stat machine's.
 - `wild:pop`, `wild:bounce`, `wild:retaliate` and `wild:dash` (Momentum) are the wild rolls'. Slide-Reload plays `power:refill`.
+- `drop:fall` and `drop:land` are the supply drop's: a load comes into sight, and hits the ground.
 - `gate:tear` and `gate:tear_quiet` play when a gate opens or grows for a big pack.
 - `soul:rise` plays when a soul leaves a body, `soul:crate` when it goes into the crate and `soul:obelisk` when it goes into the Obelisk, higher the fuller that is.
 - `player:reload_end` and `player:slam` are second sounds of `player:reload` and `player:land`.
@@ -492,6 +512,14 @@ The Tutorials checkbox on the main menu turns them off. **Ticking it again forge
 
 To add one: an id and a row in `HINTS`, when it helps in `helps()`, and how it counts as learned.
 
+## The HUD
+
+The user found it busy. The rule since: in a fight only what keeps you alive shows, nothing is said twice, and only one thing points the way.
+
+- **Always:** health, ammo, clock, XP, powers, wild rolls, the two multipliers. **Only when it matters:** stat icons, a new gun's name, dashes and stamina (while something is missing), the objective (`objectiveSec` once the compass is there).
+- **Ammo is ticks, not a number** (`AmmoTicks`, after Modern Warfare 2 from 2009): lit, or hollow once fired, running out from the left. They fill up during a reload. Rounds past the magazine are gold. Red below a quarter, all gold when rounds go through everyone. Keep them small.
+- At a stat machine the key prompt stands below the reels and the prizes below its board, so neither is covered.
+
 ## World titles
 
 Huge letters that stand in the landscape at the big moments, like location titles in a film. The lines are in `src/game/titles.ts`, sizes, distances and times in the "World Titles" sliders.
@@ -523,6 +551,7 @@ Huge letters that stand in the landscape at the big moments, like location title
 - `hint` and `learned` events say which key hint appeared, and when the player first made a move. Moves first made in the HQ, or known from earlier runs, are in `movesKnown`; hints shown in the HQ are not recorded.
 - `pull`: one pull at a stat machine, with its `machine` (kind), lever, cost, the heat before it, size and prize. Since format 3 size `jackpot` is a wild roll; before, it was a power, and `wild` a wild roll. `wilds` in a run holds their ranks at its end. `level` counts pulls since format 2.
 - `exit_reached`: the player got to the exit, and how many the blast threw `down`. `held`: seconds held there so far; `heldSec` in a run is the total. Since format 4. Before, `exit_open` and `relic_fed`, with an exit that stayed sealed for 60 seconds.
+- `clock_start`: the first POI was captured, and where the horde's `clock` started. Runs from before it had a clock that ran from the crossing.
 - `road_crate`: the crate in the Roadside Graves was opened. `poi` is only for real POIs. `obelisk_awake`: the light reached the Obelisk.
 - `power`: one taken at a POI, whether it was an evolution (`evolve`), and the one left behind (`other`). Since format 3.
 - `waited` in a `draft` event: seconds the cards were on show before the pick. `cards_left`: hands never picked when the run ended. Older runs have `cards_asked` instead, for cards opened with `Tab`.
@@ -581,6 +610,10 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `wheelShare` | 0.02 | Wheels per walker spawned |
 | `wheelBlastRadius`, `wheelBlastPush`, `wheelBlastDown` | 14, 14, 2 | Knockdown around a dying wheel: meters, m/s, seconds. Keep the radius above the wheels' `standoff` |
 | `hordeStartDelay` | 6 | Quiet seconds after leaving the reliquary |
+| `openingHold`, `openingAlive`, `openingRate` | true, 18, 0.9 | The clock waits for the first POI; most walkers and walkers per second until then |
+| `openingSideDeg`, `openingFrontSec` | 25, 12 | They come from this far to each side of the view, looked at again after so many seconds |
+| `openingUnseenRange`, `openingUnseenPace` | 24, 0.35 | Closer than this and out of view they creep, at this share of their speed |
+| `openingFastSec`, `openingFastClock` | 90, 90 | A POI captured this soon starts the clock here, both in seconds |
 | `captureKills`, `captureField` | 150, 1 | Kills in the ring to charge the relic: at least the first, or this many times the horde's limit at the minute the altar is lit (300 at minute 10, 460 at 12.5) |
 | `captureIdleSec` | 180 | Seconds to capture without any kills |
 | `captureRing` | 35 | Ring size |
@@ -633,6 +666,11 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `titleCharge*`, `titleExit*` | 5, 45, 100 / 9, 45 | The same for the texts at the Obelisk and toward the exit, in meters from the player. `titleChargeFrom`: how close to the Obelisk it appears |
 | `titleSeenSec`, `titleFadeSec`, `titleNear` | 2.2, 3, 12 | Text in the world: seconds in view before it fades, length of the fade, meters at which it is gone |
 | `titleHudMaxSec` | 8 | Seconds after the crossing by which the HUD is back, even if nobody looked at the text |
+| `compassFlySec`, `compassAimDeg` | 1.3, 7 | The arrow's flight to the compass, and how close to a mark the player has to look to read it |
+| `objectiveSec`, `weaponNameSec`, `statIconSec` | 6, 4, 5 | Seconds the objective (with the compass), a new gun's name and the stat icons stay |
+| `ringTextCaptures` | 3 | Crates opened, over all runs, until rings stop explaining themselves |
+| `dropFirstSec`, `dropGapSec`, `dropFallSec` | 1.2, 0.6, 1.7 | Supply drop: seconds until the first, between places, and falling. A load must land before anyone can run there |
+| `dropLength`, `dropSmokeSec`, `dropShake*` | 300, 5, 0.7 / 260 | Meters it is seen falling, seconds the trail stays, shake and its range |
 | `hint*` | | When key hints appear, for how long and how often |
 
 Other tuning has its own `saved*.json` beside its system. `localStorage` still wins for all of it except sound and the rig, so a pull can look as if it changed nothing. The matching `localStorage` keys are at the top of `src/main.ts`.
@@ -666,6 +704,8 @@ Other tuning has its own `saved*.json` beside its system. `localStorage` still w
 
 ## Open items
 
+**HUD, compass and supply drop** are built and the user has yet to play them. Theirs to judge: size and place of ticks and compass, how the drops look, and whether they miss the stat icons in a fight. `drop:*` has placeholder sounds.
+
 What is agreed but not built. When the user asks what is still open, answer from this list. Remove an item once it is done.
 
 **Heaven gates:** rules, look and placeholder tear sounds are built. The user has yet to judge flanks and look over full runs. Left: a closing sound, and the user's own tear sounds. No hum: gates close before anyone is near enough.
@@ -697,6 +737,8 @@ Maybe: leaning rocks you can run up and leap from.
 **How the player gets stronger:** machines at the POIs and powers to run through are built, and the user has yet to play them. The look of machines, boards and icons is theirs to judge. If they like it, remove the level cards (`statMachines` off brings them back until then); do not polish the tray. Then the closing sound of the gates.
 
 **The end run** (far exit, chase, dare) is built and the user has yet to play it. To judge: is the chase dense enough or too dense in the Canyons, Caves and City, is the gas noticed at all by someone who keeps sprinting (`gasChaseSpeed`), and does 60 seconds with a good build feel like a fair gamble? The sim says about three of four die trying, which is likely too high for a real player.
+
+**The opening** (held clock, creeping Hosts, kills from inside the ring) is built and waits for a new player to try it. To judge: do they reach a POI, are they still surprised from behind, and are POIs now too easy for the user (then raise `poiKills*`)?
 
 **POIs cover the capture ring:** some take up about half of the ring, which has bothered the user for a while. They want to come back to it: ask before changing it.
 

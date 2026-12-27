@@ -150,6 +150,11 @@ export class Loadout {
     this.ammo = Math.min(this.maxAmmo, this.ammo + 1);
   }
 
+  /** Rounds in the gun, parts of one included. While it reloads: how many would be in by now. */
+  public get loaded(): number {
+    return this.reloadLeft > 0 ? Math.max(0, 1 - this.reloadLeft / this.stats.reload) * this.stats.magazine : this.ammo + (this.ammo < this.maxAmmo ? this.partRound : 0);
+  }
+
   /** A full magazine at once, past full with You're Worth More as Ammo. `tears`: its rounds go through everyone. */
   public fill(tears: boolean): void {
     this.reloadLeft = 0;
@@ -181,6 +186,11 @@ export class Loadout {
     if (this.tearRounds > 0) return true;
     if (this.hasEvolved('harvest') && this.ammo > this.stats.magazine) return true;
     return this.inLastRounds;
+  }
+
+  /** The same, but not only for the rounds past the magazine. */
+  public get tearsAll(): boolean {
+    return this.tearRounds > 0 || this.inLastRounds;
   }
 
   /** Call after every shot with its kills. Fall in Line, evolved: true if that filled the magazine. */

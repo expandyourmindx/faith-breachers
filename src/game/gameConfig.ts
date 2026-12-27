@@ -41,6 +41,17 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   hostSpawnMax: 78,
   hostRecycleDistance: 105, // left further behind than this, they come back ahead of the player
   hordeStartDelay: 6, // seconds after leaving the reliquary
+  // The opening: until the first POI is captured the horde's clock stands still and these hold, however long it takes
+  openingHold: true,
+  openingAlive: 18, // most walkers alive
+  openingRate: 0.9, // walkers per second
+  openingSideDeg: 25, // they come from this far to either side of where the player looks
+  openingFrontSec: 12, // seconds before that is looked at again
+  openingUnseenRange: 24, // meters: closer than this, those the player cannot see creep instead of walk
+  openingUnseenPace: 0.35, // share of their speed
+  // Whoever captures a POI this soon knows the game: their clock starts further on
+  openingFastSec: 90,
+  openingFastClock: 90, // seconds on the horde's clock
   // Groups come from a few directions at a time, and one side stays open
   hostFronts: 3,
   hostFrontGapDeg: 110, // the open side
@@ -438,6 +449,23 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   hitMarkSec: 1.2, // seconds until one is gone
   hitMarkMergeDeg: 40, // hits closer together than this share a mark
 
+  // HUD: what shows, and for how long
+  compassFlySec: 1.3, // seconds the arrow takes from the first crates to the compass
+  compassAimDeg: 7, // looking this close to a mark tells what is there
+  objectiveSec: 6, // seconds the objective stays once the compass shows the way
+  ringTextCaptures: 3, // crates opened, over all runs, until a ring no longer says what to do
+  weaponNameSec: 4, // seconds the name of a new gun stays
+  statIconSec: 5, // seconds the stat icons stay after a prize. At a machine and in the pause menu they always show
+
+  // The Order throws the crates and stat machines down as the player crosses the breach
+  dropFirstSec: 1.2, // seconds after the crossing, for the closest
+  dropGapSec: 0.6, // seconds between two places
+  dropFallSec: 1.7,
+  dropLength: 300, // meters each one is seen falling
+  dropSmokeSec: 5, // seconds its trail hangs in the air
+  dropShake: 0.7, // up close
+  dropShakeRange: 260, // meters
+
   // Tutorials: key hints that appear when the move would help. See hints.ts
   // Text that stands in the world (titles.ts)
   titleCrossSize: 5.6, // height of the letters. They shrink to fit between walls and under the Obelisk
@@ -514,6 +542,16 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['hostSpacing', 'Spacing', 0.8, 4, 0.1],
     ['hostWadeDepth', 'Wading depth (m)', 0.1, 2.5, 0.1],
     ['hostWadeSlow', 'Slowed by water', 0, 0.9, 0.05],
+  ]),
+  ...folder('Opening', [
+    ['openingAlive', 'Max alive', 1, 120, 1],
+    ['openingRate', 'Per second', 0.1, 5, 0.1],
+    ['openingSideDeg', 'To each side of the view (degrees)', 0, 90, 5],
+    ['openingFrontSec', 'Directions last (s)', 2, 60, 1],
+    ['openingUnseenRange', 'Unseen: creep within (m)', 0, 60, 1],
+    ['openingUnseenPace', 'Unseen: speed ×', 0.1, 1, 0.05],
+    ['openingFastSec', 'Fast start: POI within (s)', 0, 300, 5],
+    ['openingFastClock', 'Fast start: clock at (s)', 0, 300, 5],
   ]),
   ...folder('Host Spawning', [
     ['hordeStartDelay', 'Quiet start (s)', 0, 60, 1],
@@ -909,6 +947,23 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['titleFadeSec', 'Fade (s)', 0.1, 15, 0.1],
     ['titleHudMaxSec', 'HUD back by (s)', 0, 30, 0.5],
     ['titleNear', 'Gone within (m)', 0, 40, 1],
+  ]),
+  ...folder('HUD', [
+    ['compassFlySec', 'Arrow to compass (s)', 0.2, 5, 0.1],
+    ['compassAimDeg', 'Compass: names within (degrees)', 1, 30, 1],
+    ['objectiveSec', 'Objective stays (s)', 1, 60, 1],
+    ['ringTextCaptures', 'Ring text: first crates', 0, 20, 1],
+    ['weaponNameSec', 'Gun name stays (s)', 0, 30, 0.5],
+    ['statIconSec', 'Stat icons stay (s)', 0, 60, 1],
+  ]),
+  ...folder('Supply Drop', [
+    ['dropFirstSec', 'First after (s)', 0, 10, 0.1],
+    ['dropGapSec', 'Between places (s)', 0, 5, 0.05],
+    ['dropFallSec', 'Fall (s)', 0.3, 6, 0.1],
+    ['dropLength', 'Seen falling (m)', 50, 600, 10],
+    ['dropSmokeSec', 'Trail stays (s)', 0.2, 30, 0.2],
+    ['dropShake', 'Shake up close', 0, 3, 0.05],
+    ['dropShakeRange', 'Shake range (m)', 10, 600, 10],
   ]),
   ...folder('Tutorials', [
     ['hintShowSec', 'On screen (s)', 1, 15, 0.5],

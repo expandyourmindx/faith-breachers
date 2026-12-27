@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { computeWeaponStats, Loadout, WeaponStats } from '../game/loadout';
+import { computeWeaponStats, Loadout } from '../game/loadout';
 import { GameplayConfig } from '../game/gameConfig';
 import { WeaponDrop } from '../game/weapons';
 
@@ -7,13 +7,7 @@ import { WeaponDrop } from '../game/weapons';
 const LOOK_COS = 0.9;
 const EDGE_MARGIN = 16;
 
-const ROWS: Array<{ label: string; key: keyof WeaponStats; lowerIsBetter?: boolean; fmt: (v: number) => string }> = [
-  { label: 'Fire rate', key: 'fireRate', fmt: (v) => `${v.toFixed(1)}/s` },
-  { label: 'Magazine', key: 'magazine', fmt: (v) => String(v) },
-  { label: 'Reload', key: 'reload', lowerIsBetter: true, fmt: (v) => `${v.toFixed(2)} s` },
-];
-
-/** Floating pickup card beside a crate's gun, comparing it with the one in hand. */
+/** Beside a crate's gun: its name, and how much stronger than the one in hand it is. Where that says nothing, what sets it apart. */
 export class WeaponCard {
   public visible = false;
   private readonly root = document.createElement('div');
@@ -36,28 +30,14 @@ export class WeaponCard {
     const next = computeWeaponStats(cfg, drop, loadout.stacks);
     const held = loadout.stats;
     const { def, rarity } = drop;
-    const bonus = rarity.damageKey ? cfg[rarity.damageKey] : 0;
-    const damage = (s: WeaponStats): string => (s.pellets > 1 ? `${s.damage.toFixed(1)} × ${s.pellets}` : s.damage.toFixed(1));
-    const change = next.damage * next.pellets - held.damage * held.pellets;
-    const dmgRow = `<tr class="${Math.abs(change) < 0.05 ? '' : change > 0 ? 'up' : 'down'}"><th>Damage</th><td>${damage(next)}</td><td>${Math.abs(change) < 0.05 ? '' : change > 0 ? '▲' : '▼'}</td><td>${damage(held)}</td></tr>`;
-    const rows = dmgRow + ROWS.map((r) => {
-      const a = r.fmt(next[r.key]);
-      const b = r.fmt(held[r.key]);
-      const better = r.lowerIsBetter ? next[r.key] < held[r.key] : next[r.key] > held[r.key];
-      const cls = a === b ? '' : better ? 'up' : 'down';
-      const mark = a === b ? '' : better ? '▲' : '▼';
-      return `<tr class="${cls}"><th>${r.label}</th><td>${a}</td><td>${mark}</td><td>${b}</td></tr>`;
-    }).join('');
     // Damage per second says little between guns that hit a crowd differently
     const comparable = def.scatter === loadout.weapon.def.scatter && def.piercingWidthKey === loadout.weapon.def.piercingWidthKey;
     const diff = Math.round((next.sustainedDps / held.sustainedDps - 1) * 100);
     const verdict = diff === 0 ? 'Same as yours' : `${Math.abs(diff)}% ${diff > 0 ? 'stronger' : 'weaker'}`;
     this.root.style.setProperty('--rarity', rarity.color);
     this.root.innerHTML = `
-      <header><strong>${def.name}</strong><span>${rarity.name}</span></header>
-      <p>${def.action}${def.trait ? ` · ${def.trait}` : ''}${bonus > 0 ? ` · +${Math.round(bonus * 100)}% damage` : ''}</p>
-      <table><thead><tr><td></td><td>This</td><td></td><td>Yours</td></tr></thead><tbody>${rows}</tbody></table>
-      ${comparable ? `<div class="wc-total ${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}"><span>Overall</span><b>${verdict}</b></div>` : ''}
+      <strong>${def.name}</strong>
+      <b class="${!comparable || diff === 0 ? '' : diff > 0 ? 'up' : 'down'}">${comparable ? verdict : def.trait ?? def.action}</b>
       <footer><span class="kbd">E</span> Swap</footer>`;
   }
 

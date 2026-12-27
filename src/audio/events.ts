@@ -119,6 +119,9 @@ export interface AudioEventMap {
   'slot:win': { position: Vec3Like; pitch: number };
   'slot:jackpot': { position: Vec3Like };
   'slot:broke': { position: Vec3Like };
+  /** The Order's crates and machines at the start of a run: one comes into sight, and hits the ground. */
+  'drop:fall': { position: Vec3Like };
+  'drop:land': { position: Vec3Like };
   'gate:tear': { position: Vec3Like };
   'gate:tear_quiet': { position: Vec3Like };
   /** Wild rolls. Slide-Reload uses `power:refill`. */

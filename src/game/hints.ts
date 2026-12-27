@@ -61,6 +61,8 @@ export class Hints {
   private readonly shows = new Map<HintId, number>();
   /** Seconds until the same hint may come back. */
   private readonly wait = new Map<HintId, number>();
+  /** Crates opened, over all runs. */
+  private captures = 0;
   private showLeft = 0;
   private gap = 0;
   private sinceHit = Infinity;
@@ -75,7 +77,8 @@ export class Hints {
 
   constructor(private readonly cfg: GameplayConfig) {
     try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as { learned?: unknown; shows?: unknown } | null;
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as { learned?: unknown; shows?: unknown; captures?: unknown } | null;
+      if (typeof raw?.captures === 'number') this.captures = raw.captures;
       for (const { id } of HINTS) {
         if (Array.isArray(raw?.learned) && raw.learned.includes(id)) this.learned.add(id);
         const n = (raw?.shows as Record<string, unknown> | undefined)?.[id];
@@ -98,6 +101,7 @@ export class Hints {
   public forget(): void {
     this.learned.clear();
     this.shows.clear();
+    this.captures = 0;
     this.reset();
     this.save();
   }
@@ -105,6 +109,17 @@ export class Hints {
   /** Every move the player has made, now or in earlier runs. */
   public get known(): HintId[] {
     return [...this.learned];
+  }
+
+  /** The player opened a crate. */
+  public captured(): void {
+    this.captures++;
+    this.save();
+  }
+
+  /** The player knows what a capture ring wants. */
+  public get knowsRings(): boolean {
+    return !this.enabled || this.captures >= this.cfg.ringTextCaptures;
   }
 
   /** A Host touched the player. */
@@ -220,7 +235,7 @@ export class Hints {
 
   private save(): void {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ learned: [...this.learned], shows: Object.fromEntries(this.shows) }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ learned: [...this.learned], shows: Object.fromEntries(this.shows), captures: this.captures }));
     } catch {
       // Ignore storage errors
     }

@@ -83,6 +83,12 @@ export class StatMachine {
   public active = false;
   public on = false;
   public def: MachineDef = MACHINES[0];
+  /** It has come down. Until then it hangs `offset` from its place, or is not there at all. */
+  public landed = true;
+  public readonly offset = new THREE.Vector3();
+  public hidden = false;
+  /** It moved: its cabinet has to follow. */
+  public onMove?: () => void;
 
   private readonly reels: THREE.Mesh[] = [];
   private readonly levers: Record<SlotLever, THREE.Group>;
@@ -185,9 +191,20 @@ export class StatMachine {
     if (!at) return;
     this.position.set(at.x, at.y, at.z);
     this.mouth.set(at.x, at.y + REEL.y, at.z);
+    this.offset.setScalar(0);
     this.group.position.copy(this.position);
     this.group.rotation.y = at.yaw;
     collisions.addBox(at.x, at.z, 2.9, 1.2, at.yaw, at.y + 2.6);
+  }
+
+  /** On its way down, `offset` from where it will stand. Null: not there yet. */
+  public hang(offset: THREE.Vector3 | null): void {
+    this.hidden = offset === null;
+    this.landed = offset !== null && offset.y === 0;
+    if (offset) this.offset.copy(offset);
+    this.group.position.copy(this.position).add(this.offset);
+    this.group.visible = this.active && !this.hidden;
+    this.onMove?.();
   }
 
   /** `on`: it runs from the start. */
@@ -211,7 +228,7 @@ export class StatMachine {
 
   /** Close enough to pull, from any side and wherever the player looks. */
   public inReach(eye: THREE.Vector3, reach: number): boolean {
-    return this.active && this.on && Math.hypot(this.position.x - eye.x, this.position.z - eye.z) <= reach;
+    return this.active && this.on && this.landed && Math.hypot(this.position.x - eye.x, this.position.z - eye.z) <= reach;
   }
 
   public get spinning(): boolean {
@@ -249,7 +266,7 @@ export class StatMachine {
   /** Bulbs, glow and coins, every frame. `ready`: the player can pay for a pull, which makes it livelier. */
   public shine(dt: number, ready: boolean, eye: THREE.Vector3): void {
     if (!this.active) return;
-    this.group.visible = Math.hypot(this.position.x - eye.x, this.position.z - eye.z) < SHOWN_WITHIN;
+    this.group.visible = !this.hidden && Math.hypot(this.position.x - eye.x, this.position.z - eye.z) < SHOWN_WITHIN;
     if (!this.group.visible) return;
     this.party = Math.max(0, this.party - dt);
     const party = this.party > 0;

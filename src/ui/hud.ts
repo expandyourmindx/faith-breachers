@@ -1097,7 +1097,7 @@ export class WorldHud {
       this.speedEl.textContent = `${movement.speed.toFixed(1)} m/s`;
       this.renderDashBars(movement.maxDashCharges);
       this.dashCountEl.textContent = `${movement.dashCharges}/${movement.maxDashCharges}`;
-      this.dashHudEl.classList.toggle('dashing', movement.isDashing);
+      this.dashHudEl.classList.toggle('full', movement.dashCharges >= movement.maxDashCharges);
       const pips = this.dashBarsEl.children;
       for (let i = 0; i < pips.length; i++) {
         const pip = pips[i] as HTMLElement;

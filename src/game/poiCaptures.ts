@@ -6,6 +6,7 @@ import { PowerIcons } from '../world/powerIcons';
 import type { MachineSpot, StatMachine } from '../world/statMachine';
 import type { StatMachines } from '../world/statMachines';
 import { Souls } from '../world/souls';
+import { SupplyDrop } from '../world/supplyDrop';
 import { patchMaterialWithSharedFog } from '../world/sharedFog';
 import { WorldParams } from '../world/types';
 import { GameplayConfig, scaleByTime } from './gameConfig';
@@ -16,7 +17,7 @@ import { POI_MACHINES } from './slots';
 import { rollWeapon, WEAPONS, WeaponDrop } from './weapons';
 
 /** Six POIs, and the Roadside Graves. */
-const MAX_SITES = 7;
+export const MAX_SITES = 7;
 /** How much of the crate's surroundings must be clear, best first. */
 const CLEARANCE_PASSES = [6, 4.5, 3, 2.2];
 /** Meters the ground may rise or fall across the crate. */
@@ -42,7 +43,7 @@ const ICON_ROOF = 3.5;
 
 const TMP = new THREE.Vector3();
 
-interface Site {
+export interface Site {
   crate: PoiCrate;
   name: string;
   /** Beside the road: a gun early on. No POI, and no power. */
@@ -79,12 +80,11 @@ export class PoiCaptureSystem {
   /** The ring the player is standing in, or has started and is still close to, for the HUD bar. */
   public activeSite: Site | null = null;
   public inRing = false;
-  /** Standing where a crate has already been opened: its name, for the HUD. */
-  public doneHere: string | null = null;
   /** Pilgrim's Compass: how many rarities better the first crate of the run is. */
   public firstCrateBetter = 0;
   public onWave?: (count: number) => void;
-  public onCaptured?: (drop: WeaponDrop) => void;
+  /** `slot`: its place in `sites`. */
+  public onCaptured?: (drop: WeaponDrop, site: Site, slot: number) => void;
   /** The player ran through a power: a new one, or one of theirs that is to evolve. `other` is the one left behind. */
   public onPower?: (id: PowerId, evolve: boolean, other: PowerId | null, poi: string) => void;
   /** Old Soldier brings a power of its own: this many more than `powerMax`. */
@@ -94,7 +94,9 @@ export class PoiCaptureSystem {
   /** A soul goes into a crate that is this full, 0 to 1. */
   public onSoulTaken?: (at: THREE.Vector3, fill: number) => void;
 
-  private readonly sites: Site[] = [];
+  public readonly sites: Site[] = [];
+  /** Brings the crates and machines down at the start of a run. */
+  public readonly supply: SupplyDrop;
   private readonly souls: Souls;
   private readonly icons: PowerIcons;
   /** The offers of all POIs on this map, for dealing, and the loadout they were dealt for. */
@@ -114,6 +116,7 @@ export class PoiCaptureSystem {
     }
     this.icons = new PowerIcons(scene);
     this.souls = new Souls(scene);
+    this.supply = new SupplyDrop(scene, cfg);
     this.souls.onArrive = (i) => {
       const s = this.sites[i];
       s.soulsOut--;
@@ -121,8 +124,15 @@ export class PoiCaptureSystem {
       this.onSoulTaken?.(s.crate.mouth, s.progress);
     };
     run.on('phase:change', ({ to }) => {
-      if (to === 'reliquary') this.reset();
+      if (to !== 'reliquary') return;
+      this.reset();
+      this.holdSupply();
     });
+  }
+
+  /** Crates and machines are not there until the player crosses the breach. */
+  private holdSupply(): void {
+    this.supply.hold(this.sites.flatMap((s) => [s.crate, s.road ? this.machines.graves : s.machine]));
   }
 
   /** Paints the powers. Call before the warm-up frame. */
@@ -213,7 +223,7 @@ export class PoiCaptureSystem {
     this.run.poisOnMap = pois.filter((p) => p.poi).length;
     this.sites.forEach((site, i) => {
       const entry = pois[i];
-      site.active = Boolean(entry?.poi);
+      site.active = site.crate.active = Boolean(entry?.poi);
       site.machine = null;
       site.crate.group.visible = site.active;
       if (!entry?.poi) return;
@@ -234,6 +244,9 @@ export class PoiCaptureSystem {
     this.offers = this.sites.filter((s) => s.active && !s.road).map((s) => s.offer);
     this.dealtFor = -1;
     this.placeRoadCrate(this.sites[pois.length], sampler, params, collisions);
+    // Rebuilt in the middle of a run by a dev panel: they are down already
+    this.holdSupply();
+    if (this.run.isLive && this.run.phase !== 'reliquary') this.supply.finish();
   }
 
   /** In the Roadside Graves, which keep its spot free. */
@@ -241,7 +254,7 @@ export class PoiCaptureSystem {
     const { graves } = sampler;
     site.name = 'Roadside Graves';
     site.road = true;
-    site.active = site.crate.group.visible = graves !== null;
+    site.active = site.crate.active = site.crate.group.visible = graves !== null;
     if (!graves) {
       console.warn('[World] No room for the Roadside Graves');
       return;
@@ -384,7 +397,7 @@ export class PoiCaptureSystem {
     let best: Site | null = null;
     let bestD = Infinity;
     for (const s of this.sites) {
-      if (!s.active || s.done) continue;
+      if (!s.active || s.done || !s.crate.landed) continue;
       const d = Math.hypot(s.crate.position.x - p.x, s.crate.position.z - p.z);
       if (d < bestD) {
         bestD = d;
@@ -396,6 +409,7 @@ export class PoiCaptureSystem {
 
   /** Dev Mode: opens the closest closed crate and returns where it is. */
   public openNearest(p: THREE.Vector3): THREE.Vector3 | null {
+    this.supply.finish();
     const best = this.nearestClosed(p);
     if (best) this.capture(best);
     return best ? best.crate.position : null;
@@ -409,16 +423,19 @@ export class PoiCaptureSystem {
     site.crate.openWith(site.drop.rarity.color);
     if (site.machine) this.machines.switchOn(site.machine);
     this.run.crateOpened(site.name, site.road, site.crate.position, this.cfg);
-    this.onCaptured?.(site.drop);
+    this.onCaptured?.(site.drop, site, this.sites.indexOf(site));
   }
 
-  /** An enemy that dies inside a ring charges its crate. Its soul flies in, and the last one opens it. */
+  /** An enemy that dies inside a ring, or anywhere while the player stands in one, charges its crate. Its soul flies in, and the last one opens it. */
   public addKill(x: number, y: number, z: number): void {
     const { run, cfg } = this;
     if (run.phase === 'holdout') return;
+    const from = this.inRing ? this.activeSite : null;
     for (let i = 0; i < this.sites.length; i++) {
       const s = this.sites[i];
-      if (!s.active || s.done || s.progress >= 1 || Math.hypot(s.crate.position.x - x, s.crate.position.z - z) > this.ringOf(s)) continue;
+      if (!s.active || !s.crate.landed || s.done || s.progress >= 1) continue;
+      // Whoever shoots outward from inside the ring must see it fill, or they never learn what it wants
+      if (from ? s !== from : Math.hypot(s.crate.position.x - x, s.crate.position.z - z) > this.ringOf(s)) continue;
       s.progress = Math.min(1, s.progress + 1 / (s.road ? cfg.roadCrateKills : scaleByTime(cfg, run.hordeSec, cfg.poiKillsMin, cfg.poiKillsMax)));
       s.crate.flashRing();
       if (this.souls.send(x, y, z, s.crate.mouth, i)) {
@@ -436,16 +453,15 @@ export class PoiCaptureSystem {
     this.nearCrate = null;
     this.activeSite = null;
     this.inRing = false;
-    this.doneHere = null;
     let nearD = cfg.crateInteractRadius;
+    this.supply.update(dt, fog);
     this.souls.update(dt, cfg.soulRiseSec, cfg.soulFlySec);
 
     for (const s of this.sites) {
-      if (!s.active) continue;
+      if (!s.active || !s.crate.landed) continue;
       const d = Math.hypot(s.crate.position.x - p.x, s.crate.position.z - p.z);
       const ring = this.ringOf(s);
       const inside = outdoors && d <= ring;
-      if (inside && s.done) this.doneHere = s.name;
       // The Obelisk holdout is its own fight; no ring nearby should distract from it
       if (!s.done && outdoors && run.phase !== 'holdout') {
         if (inside && !s.waveSent) {
@@ -491,7 +507,7 @@ export class PoiCaptureSystem {
       }
       if (s.done) s.iconDown = Math.min(1, s.iconDown + dt / cfg.powerIconDropSec);
       for (let k = 0; k < 2; k++) {
-        const id = s.active && !s.offerTaken ? s.offer[k] : null;
+        const id = s.active && s.crate.landed && !s.offerTaken ? s.offer[k] : null;
         if (!id) {
           icons.hide(i * 2 + k);
           continue;

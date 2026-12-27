@@ -108,6 +108,18 @@ export class Puffs {
     }
   }
 
+  /** Something heavy hits the ground: earth and smoke thrown up, larger the farther away it is, or nobody would see it. */
+  public impact(x: number, y: number, z: number, away: number): void {
+    const k = 1.4 + away / 90;
+    this.ring(x, y, z, 7 * k);
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const out = (1 + Math.random() * 6) * k;
+      const kind = i < 20 ? 'fireball' : i < 28 ? 'dust' : 'smoke';
+      this.emit(kind, x, y + 0.5, z, Math.cos(a) * out, (5 + Math.random() * 13) * k, Math.sin(a) * out, (0.7 + Math.random()) * k);
+    }
+  }
+
   /** Dust running out along the ground to `radius`. */
   public ring(x: number, groundY: number, z: number, radius: number): void {
     for (let i = 0; i < 56; i++) {

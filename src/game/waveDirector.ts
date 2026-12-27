@@ -29,10 +29,15 @@ export class WaveDirector {
   /**
    * `awake`: enemies are after the player. The push/breather rhythm only runs while they are.
    * `capturing`: the player stands in a POI ring, which needs kills, so breathers wait.
+   * `opening`: no POI is captured yet (`RunState.opening`), so the horde stays light.
    */
-  public update(dt: number, timeSec: number, holdout: boolean, awake: boolean, capturing = false): void {
+  public update(dt: number, timeSec: number, holdout: boolean, awake: boolean, capturing = false, opening = false): void {
     const c = this.cfg;
     const now = sampleTimeline(c.timeline, timeSec / 60, this.now);
+    if (opening) {
+      now.alive = c.openingAlive;
+      now.rate = c.openingRate;
+    }
     this.ramSlots = Math.round(scaleByTime(c, timeSec, c.ramSlotsMin, c.ramSlotsMax));
     this.ramInterval = scaleByTime(c, timeSec, c.ramIntervalMin, c.ramIntervalMax);
     if (awake) this.timer -= dt;

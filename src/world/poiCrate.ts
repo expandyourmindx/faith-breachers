@@ -54,6 +54,9 @@ export class PoiCrate {
   private readonly glowMat = createColumnMaterial(IDLE_COLOR, 0, { bottomFade: 0, topFade: 1.5, edgePow: 0 });
   private readonly ring: THREE.Mesh;
   private open = false;
+  /** It stands on this map, and it has come down. */
+  public active = false;
+  public landed = true;
 
   constructor() {
     this.group.name = 'PoiCrate';
@@ -99,6 +102,16 @@ export class PoiCrate {
     this.group.add(beacon, glow);
   }
 
+  /** On its way down, `offset` from where it will stand. Null: not there yet. Its ring and beacon wait for it. */
+  public hang(offset: THREE.Vector3 | null): void {
+    this.landed = offset !== null && offset.y === 0;
+    this.group.visible = this.active && offset !== null;
+    if (offset) this.group.position.copy(this.position).add(offset);
+    if (this.landed) return;
+    this.ringMat.uniforms.uIntensity.value = 0;
+    this.beaconMat.uniforms.uOpacity.value = 0;
+  }
+
   public place(
     x: number, y: number, z: number, yaw: number, ringRadius: number, heightAt: (x: number, z: number) => number
   ): void {
@@ -140,6 +153,7 @@ export class PoiCrate {
   }
 
   public update(dt: number, elapsed: number, ringRadius: number, progress: number, inside: boolean, shake: number, light: number): void {
+    if (!this.landed) return;
     const ease = Math.min(1, dt * 4);
     const r = this.ringMat.uniforms;
     r.uRadius.value = ringRadius;

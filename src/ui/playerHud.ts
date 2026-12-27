@@ -1,9 +1,11 @@
+import type { GameplayConfig } from '../game/gameConfig';
 import { GasZone } from '../game/gasZone';
 import type { HintDef } from '../game/hints';
 import { Loadout } from '../game/loadout';
 import { RunState } from '../game/runState';
 import { RELICS, rarityOf } from '../game/relics';
 import type { PlayerRelics } from '../player/relics';
+import { AmmoTicks } from './ammoTicks';
 
 const OBJECTIVE_TEXT: Record<RunState['phase'], string> = {
   menu: '',
@@ -17,6 +19,8 @@ const OBJECTIVE_TEXT: Record<RunState['phase'], string> = {
 };
 
 export interface PlayerHudFrame {
+  /** The horde's clock waits for the first POI. */
+  clockHeld: boolean;
   hp: number;
   /** Bloodied Grail's shield, on top of HP. */
   shield: number;
@@ -42,8 +46,12 @@ export interface PlayerHudFrame {
   poiName: string | null;
   poiProgress: number;
   poiInRing: boolean;
-  /** The player stands at a POI whose crate is already open. */
-  poiDone: string | null;
+  /** Opened enough crates to know what a ring wants: the bar says it all. */
+  ringKnown: boolean;
+  /** The compass is there. It shows every way and distance, so the text does not have to. */
+  compassOn: boolean;
+  /** An arrow still leads to the first crates. */
+  guided: boolean;
   /** While the Obelisk sleeps: what to do about it, instead of the usual objective. */
   crateGoal: 'first' | 'another' | null;
   prompt: string | null;
@@ -56,7 +64,7 @@ export interface PlayerHudFrame {
 }
 
 const CRATE_GOAL_TEXT = { first: 'Open a weapon crate', another: 'Open another crate to wake the Obelisk' };
-const IN_RING_TEXT = 'Kill inside the ring to open the crate';
+const IN_RING_TEXT = 'Stay in the ring and kill to open the crate';
 
 /** From straight ahead, clockwise in eighths. */
 const COMPASS_ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
@@ -66,7 +74,14 @@ export class PlayerHud {
   private readonly els: Record<string, HTMLElement> = {};
   private readonly last = new Map<string, string | number | boolean>();
 
-  constructor() {
+  private readonly ticks: AmmoTicks;
+  /** When the objective last changed, in seconds of the run, and how long the gun's name still shows. */
+  private objectiveAt = 0;
+  private nameFor = 0;
+  /** The objective is on the screen. */
+  public objectiveShown = true;
+
+  constructor(private readonly cfg: GameplayConfig) {
     const root = document.createElement('div');
     root.id = 'player-hud';
     root.innerHTML = `
@@ -85,20 +100,21 @@ export class PlayerHud {
       </div>
       <div data-el="hint" id="ph-hint"><span class="kbd" data-el="hintKey"></span><span data-el="hintText"></span></div>
       <div id="ph-vitals">
-        <div class="ph-line"><span>HP</span><span data-el="hp"></span></div>
+        <div class="ph-line"><span data-el="hp"></span></div>
         <div class="ph-track ph-hp"><i data-el="hpFill"></i><b data-el="shieldFill"></b></div>
-        <div class="ph-line"><span data-el="level"></span><span data-el="xp"></span></div>
+        <div class="ph-line"><span data-el="xp"></span></div>
         <div class="ph-track ph-xp"><i data-el="xpFill"></i></div>
       </div>
       <div id="ph-weapon">
         <div data-el="relic" id="ph-relic"></div>
         <div data-el="weaponName" id="ph-weapon-name"></div>
-        <div data-el="ammo" id="ph-ammo"><span data-el="ammoNow"></span><span data-el="ammoMax"></span></div>
+        <div data-el="ammo" id="ph-ammo"></div>
       </div>`;
     document.getElementById('hud')!.appendChild(root);
     root.querySelectorAll<HTMLElement>('[data-el]').forEach((el) => {
       this.els[el.dataset.el!] = el;
     });
+    this.ticks = new AmmoTicks(this.els.ammo);
   }
 
   private changed(key: string, value: string | number | boolean): boolean {
@@ -140,9 +156,9 @@ export class PlayerHud {
     this.els.hintText.textContent = hint.text;
   }
 
-  /** Fall in Line filled the magazine: the count jumps. */
+  /** The magazine was filled at once. */
   public flashAmmo(): void {
-    this.els.ammoNow.animate([{ transform: 'scale(1.7)', color: '#ffffff' }, { transform: 'scale(1)' }], { duration: 380, easing: 'ease-out' });
+    this.ticks.flash();
   }
 
   /**
@@ -179,27 +195,29 @@ export class PlayerHud {
     this.els.relic.innerHTML = lines.join('');
   }
 
-  public updateWeapon(gun: Loadout): void {
+  public updateWeapon(gun: Loadout, dt: number): void {
     const e = this.els;
-    if (this.changed('gunVersion', gun.version)) {
-      const { def, rarity } = gun.weapon;
+    const { def, rarity } = gun.weapon;
+    if (this.changed('gun', def.id) || this.changed('gunRarity', rarity.id)) {
+      this.changed('gunRarity', rarity.id);
+      this.nameFor = this.cfg.weaponNameSec;
       e.weaponName.textContent = `${rarity.name} ${def.name}`;
       e.weaponName.style.color = rarity.color;
-      e.ammoMax.textContent = `/ ${gun.stats.magazine}`;
     }
+    this.nameFor = Math.max(0, this.nameFor - dt);
+    if (this.changed('nameOn', this.nameFor > 0)) e.weaponName.classList.toggle('on', this.nameFor > 0);
     const reloading = gun.reloadLeft > 0;
-    if (this.changed('tearing', !reloading && gun.ammo > 0 && gun.tearing)) e.ammo.classList.toggle('tearing', !reloading && gun.ammo > 0 && gun.tearing);
-    if (this.changed('ammo', reloading ? -1 : gun.ammo)) {
-      e.ammoNow.textContent = reloading ? 'Reloading' : String(gun.ammo);
-      e.ammo.classList.toggle('low', reloading || gun.ammo <= gun.stats.magazine * 0.25);
-    }
+    // Rounds past the magazine are gold anyway
+    const tearing = !reloading && gun.ammo > 0 && gun.tearsAll;
+    if (this.changed('tearing', tearing)) e.ammo.classList.toggle('tearing', tearing);
+    this.ticks.update(gun);
   }
 
   public update(run: RunState, f: PlayerHudFrame): void {
     const e = this.els;
     const holdout = run.phase === 'holdout';
-    // The horde's clock, so the player sees it jump and race once the altar is lit
-    const sec = run.isLive && run.phase !== 'reliquary' ? Math.floor(run.hordeSec) : -1;
+    // The horde's clock, so the player sees it jump and race once the altar is lit. Nothing to show while it is held
+    const sec = !f.clockHeld && run.isLive && run.phase !== 'reliquary' ? Math.floor(run.hordeSec) : -1;
     if (this.changed('clockRacing', run.heavenAwake)) e.clock.classList.toggle('racing', run.heavenAwake);
     const hq = run.phase === 'reliquary' ? f.hqLine : '';
     const hqChanged = this.changed('hqLine', hq);
@@ -217,11 +235,16 @@ export class PlayerHud {
     const atPoi = !holdout && !extracting && f.poiName !== null;
     const loud = atPoi || holdout;
     if (this.changed('loud', loud)) e.objective.parentElement!.classList.toggle('loud', loud);
-    if (this.changed('objective', holdout && !f.inZone ? 'Return to the ring' : atPoi ? (f.poiInRing ? IN_RING_TEXT : 'Go back into the ring') : daring ? (f.held >= 1 ? 'Get out!' : f.inDare ? 'Leave, or hold out' : 'Back to the exit') : f.crateGoal ? CRATE_GOAL_TEXT[f.crateGoal] : OBJECTIVE_TEXT[run.phase])) {
+    if (this.changed('objective', holdout && !f.inZone ? 'Return to the ring' : atPoi ? (f.poiInRing ? (f.ringKnown ? '' : IN_RING_TEXT) : 'Go back into the ring') : daring ? (f.held >= 1 ? 'Get out!' : f.inDare ? 'Leave, or hold out' : 'Back to the exit') : f.crateGoal ? CRATE_GOAL_TEXT[f.crateGoal] : OBJECTIVE_TEXT[run.phase])) {
       e.objective.textContent = String(this.last.get('objective'));
+      this.objectiveAt = run.timeSec;
     }
+    if (this.changed('compassOn', f.compassOn)) e.objective.parentElement!.parentElement!.classList.toggle('with-compass', f.compassOn);
+    // Once the compass shows the way, it only has to be read once
+    this.objectiveShown = loud || daring || extracting || f.guided || !f.compassOn || run.timeSec - this.objectiveAt < this.cfg.objectiveSec;
+    if (this.changed('objectiveShown', this.objectiveShown)) e.objective.parentElement!.classList.toggle('gone', !this.objectiveShown);
 
-    const meters = f.targetDistance > 0 && !f.inZone && !holdout ? Math.round(f.targetDistance) : -1;
+    const meters = f.targetDistance > 0 && !f.compassOn && !f.inZone && !holdout ? Math.round(f.targetDistance) : -1;
     const dir = meters < 0 ? -1 : f.targetDir;
     if (this.changed('distance', meters * 10 + dir)) e.distance.textContent = meters < 0 ? '' : `${dir < 0 ? '' : `${COMPASS_ARROWS[dir]} `}${meters} m`;
 
@@ -230,12 +253,7 @@ export class PlayerHud {
     const barOn = holdout || extracting || poi || holding;
     const barInside = poi ? f.poiInRing : holding ? f.inDare : f.inZone;
     if (this.changed('barOn', barOn)) e.bar.classList.toggle('on', barOn);
-    const done = barOn ? '' : f.poiDone ?? '';
-    if (this.changed('poiDone', done) && done) {
-      e.barLabel.textContent = `${done}: already opened`;
-      this.last.delete('barPct');
-    }
-    if (this.changed('barLabelOn', barOn || done !== '')) e.barLabel.classList.toggle('on', barOn || done !== '');
+    if (this.changed('barLabelOn', barOn)) e.barLabel.classList.toggle('on', barOn);
     if (barOn) {
       const p = Math.round((holdout ? run.captureProgress : poi ? f.poiProgress : holding ? f.held : run.extractProgress) * 1000);
       if (this.changed('barP', p)) e.barFill.style.transform = `scaleX(${p / 1000})`;
@@ -274,16 +292,16 @@ export class PlayerHud {
       e.hpFill.style.transform = `scaleX(${hp / f.maxHp})`;
       e.hpFill.classList.toggle('low', hp <= f.maxHp * 0.3);
     }
-    if (this.changed('level', run.level)) e.level.textContent = `Level ${run.level}`;
     const xpChanged = this.changed('xp', f.xp);
-    // Enough for a pull: say where
+    // Enough for a pull: say where, until the compass does
     const ready = f.machineMeters >= 0 && run.phase !== 'extract' && f.xpToNext > 0 && f.xp >= f.xpToNext;
-    const way = ready ? Math.round(f.machineMeters / 5) * 8 + f.machineDir : -1;
+    const way = ready && f.compassOn ? -2 : ready ? Math.round(f.machineMeters / 5) * 8 + f.machineDir : -1;
     const wayChanged = this.changed('machineWay', way);
     if (this.changed('machineReady', ready)) e.xp.classList.toggle('ready', ready);
     if (this.changed('xpNext', f.xpToNext) || xpChanged || wayChanged) {
       const max = f.xpToNext <= 0;
       if (max) e.xp.textContent = 'Max level';
+      else if (ready && f.compassOn) e.xp.textContent = `${f.xp} XP to spend`;
       else if (ready) e.xp.textContent = `${f.xp} XP to spend ${COMPASS_ARROWS[f.machineDir]} ${Math.round(f.machineMeters / 5) * 5} m`;
       else e.xp.textContent = `${f.xp} / ${f.xpToNext} XP`;
       e.xpFill.style.transform = `scaleX(${max ? 1 : Math.min(1, f.xp / f.xpToNext)})`;

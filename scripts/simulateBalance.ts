@@ -235,7 +235,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
     pickCards();
     if (!endless && t >= holdoutStart && holdoutLeft > 0 && poiLeft <= 0 && !holdout) holdout = run.lightAltar(cfg);
     run.tick(DT, cfg);
-    director.update(DT, run.hordeSec, holdout, t > cfg.hordeStartDelay, poiLeft > 0);
+    director.update(DT, run.hordeSec, holdout, t > cfg.hordeStartDelay, poiLeft > 0, run.opening(cfg));
     if (holdout) {
       holdoutSec += DT;
       holdoutLeft -= DT / cfg.captureIdleSec;
