@@ -169,7 +169,7 @@ Change phase only through `run.transition(to)`; invalid edges are ignored with a
 
 ## Core loop rework (in progress)
 
-Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the clock and 5 POIs: built.** 3 Wheel: the planned rework is dropped because the user likes it as it is; the knockdown on death is built. 5 POIs: longer fights, and crates that evolve powers. More guns: the shotgun and rifle are built; an LMG and throwables are next.
+Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the clock and 5 POIs: built.** 3 Wheel: the planned rework is dropped because the user likes it as it is; the knockdown on death is built. 5 POIs: longer fights, and crates that evolve powers. More guns: the shotgun, rifle and LMG are built; throwables are next.
 
 - Goal: get strong faster than the world does. Early scared, middle holding your own, late ridiculous.
 - No glows, sparkles or bloom on anything new. 60 FPS on integrated graphics with hundreds of enemies.
@@ -185,6 +185,7 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
   | MP-18 | Aim at whatever is closest and hold |
   | Double Barrel | Wide, flat oval of pellets, two shells, short range. Poor against stragglers, best against a packed crowd |
   | Vetterli | Slow, and every round goes through everyone in line. Rewards finding the line |
+  | Lewis Gun | Hold the trigger for a long time, two Hosts per round where they line up. The slow reload is the price: pick the moment for it |
 
 - **Guns that kill many at once** need their own `shardsPerRoundKey` (You're Worth More as Ammo) and `refillKillsKey` (Fall in Line+), or they never have to reload.
 - **XP:** only from shards. A kill gives none; the enemy drops one where it died, worth its `*Xp` value. Shards never expire, and above `shardMergeAt` the farthest merge without losing value.
@@ -322,7 +323,7 @@ Add it to `PowerId` and `POWERS` with the text for its evolution, a `cue` and an
 4. Pose it and save. **How guns look and feel in the hand is the user's to decide:** build the tools, do not tune poses.
    Optional in its profile in `savedRig.json`: `modelPitch`, `hide` (loose parts in the file), `bolt` (slides after each shot), `hinge` (swings open on reload).
 5. Optional in `WEAPONS`: `scatter` for pellets, `piercingWidthKey` for rounds that go through everyone.
-6. Check its licence (`asset.extras` in the GLB). The gun models are CC-BY-4.0 and still need a credit in the game: Mannlicher by DoubleyouW, MP-18 by Szymon Kardaczynski, Double Barrel by Ryan_Nein, Vetterli by Mateusz Woliński. `ww1_stielhandgranate_stick_grenade.glb` by Astrien is CC-BY-NC, so it cannot be in a game that makes money. It is not used or committed. **The arms (`fp_arms.glb`, by DJMaesen) are CC-BY-NC too** and must be replaced before the game makes money.
+6. Check its licence (`asset.extras` in the GLB). The gun models are CC-BY-4.0 and still need a credit in the game: Mannlicher by DoubleyouW, MP-18 by Szymon Kardaczynski, Double Barrel by Ryan_Nein, Vetterli by Mateusz Woliński, Lewis Gun by Stanley441. `ww1_stielhandgranate_stick_grenade.glb` by Astrien is CC-BY-NC, so it cannot be in a game that makes money. It is not used or committed. **The arms (`fp_arms.glb`, by DJMaesen) are CC-BY-NC too** and must be replaced before the game makes money.
 
 ### Rig Studio
 
@@ -636,9 +637,9 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `hostXp`, `quickXp`, `toughXp`, `wheelXp` | 1, 1, 6, 20 | Shard value |
 | `shardPickupRadius`, `shardPullSpeed`, `shardMergeAt` | 4.5, 42, 350 | Shard pickup. Pull speed must stay above the player's top speed |
 | `killHealOn`, `killHeal` | true, 0.1 | HP per kill for everyone. Vampire Survivor adds to it |
-| `pistol*`, `smg*`, `shotgun*`, `rifle*` | | Damage (per pellet), shots/s, magazine, reload, recoil per gun |
+| `pistol*`, `smg*`, `shotgun*`, `rifle*`, `lmg*` | | Damage (per pellet), shots/s, magazine, reload, recoil per gun |
 | `shotgunPellets`, `shotgunSpread*`, `shotgunRange`, `rifleWidth` | 12, 13° / 4°, 32, 0.25 | Pellets and their oval, how far they reach, how wide a rifle round hits |
-| `*ShardsPerRound`, `*RefillKills` | | What You're Worth More as Ammo and Fall in Line+ ask of the shotgun and rifle |
+| `*ShardsPerRound`, `*RefillKills` | | What You're Worth More as Ammo and Fall in Line+ ask of the shotgun, rifle and Lewis Gun |
 | `up<Name>`, `up<Name>Max` | | Bonus per pick, and how often it can be picked |
 | `pushDuration` | 25 | Seconds per push. Breathers are in the timeline |
 | `enemyLeashDistance` | 130 | Hunters further away rejoin near the player |
@@ -741,5 +742,7 @@ Maybe: leaning rocks you can run up and leap from.
 **The opening** (held clock, creeping Hosts, kills from inside the ring) is built and waits for a new player to try it. To judge: do they reach a POI, are they still surprised from behind, and are POIs now too easy for the user (then raise `poiKills*`)?
 
 **POIs cover the capture ring:** some take up about half of the ring, which has bothered the user for a while. They want to come back to it: ask before changing it.
+
+**The Lewis Gun** is in the crates with first numbers (`lmg*`). The user has posed it. Left for the user: its sounds (it plays the shared `player_fire`) and a reload clip. Its model is a single mesh, so pan and bolt cannot move by themselves in a reload clip.
 
 **Questions for the user:** which of the places excites them least, and is one missing? Do deeper layers unlock new places and make them harder?

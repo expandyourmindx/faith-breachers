@@ -88,6 +88,7 @@ const BUILDS: Array<{ name: string; pick: Policy; crate: () => WeaponDrop | null
   { name: 'Lucky: all damage + Relic MP-18', pick: prefer(DPS_ORDER), crate: () => relic(1) },
   { name: 'Lucky: all damage + Relic Double Barrel', pick: prefer(DPS_ORDER), crate: () => relic(2) },
   { name: 'Lucky: all damage + Relic Vetterli', pick: prefer(DPS_ORDER), crate: () => relic(3) },
+  { name: 'Lucky: all damage + Relic Lewis Gun', pick: prefer(DPS_ORDER), crate: () => relic(4) },
 ];
 
 BUILDS.forEach((b, i) => levers.set(b.pick, i === 0 ? null : i === 1 ? 'survival' : i === 2 ? 'both' : 'offense'));

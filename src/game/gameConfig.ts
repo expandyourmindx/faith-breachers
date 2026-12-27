@@ -230,6 +230,13 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   rifleRecoil: 1.2,
   rifleShardsPerRound: 5,
   rifleRefillKills: 10,
+  lmgDamage: 22, // enough for two Hosts in line
+  lmgFireRate: 7,
+  lmgMagazine: 47,
+  lmgReload: 4.2, // the price of it: when to reload is the decision this gun asks for
+  lmgRecoil: 0.6,
+  lmgShardsPerRound: 2,
+  lmgRefillKills: 7,
 
   // Upgrades: bonus per pick and the most times each can be taken. Picks add up, they never multiply.
   upDamage: 0.3, // what a kill does not use carries on into the next enemy in line
@@ -426,6 +433,7 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   crateSmgWeight: 1,
   crateShotgunWeight: 1,
   crateRifleWeight: 1,
+  crateLmgWeight: 1,
 
   // Closing gas
   gasMainRun: false, // off: it only closes during the holdout and on the exit
@@ -698,6 +706,13 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['rifleRecoil', 'Rifle recoil', 0, 5, 0.05],
     ['rifleShardsPerRound', 'Rifle: shards per round', 1, 20, 1],
     ['rifleRefillKills', 'Rifle: Fall in Line+ kills', 1, 60, 1],
+    ['lmgDamage', 'Lewis damage', 1, 100, 0.5],
+    ['lmgFireRate', 'Lewis shots/s', 1, 15, 0.1],
+    ['lmgMagazine', 'Lewis magazine', 1, 150, 1],
+    ['lmgReload', 'Lewis reload (s)', 0.2, 8, 0.05],
+    ['lmgRecoil', 'Lewis recoil', 0, 3, 0.05],
+    ['lmgShardsPerRound', 'Lewis: shards per round', 1, 20, 1],
+    ['lmgRefillKills', 'Lewis: Fall in Line+ kills', 1, 60, 1],
   ]),
   ...folder('Upgrades', [
     ['upDamage', 'Damage +', 0, 1, 0.01],
@@ -830,6 +845,7 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['crateSmgWeight', 'MP-18 weight', 0, 10, 0.1],
     ['crateShotgunWeight', 'Double Barrel weight', 0, 10, 0.1],
     ['crateRifleWeight', 'Vetterli weight', 0, 10, 0.1],
+    ['crateLmgWeight', 'Lewis Gun weight', 0, 10, 0.1],
   ]),
   ...folder('Relic', [
     ['relicPickupDelay', 'Pickup delay (s)', 0, 5, 0.05],

@@ -106,6 +106,22 @@ export const WEAPONS: readonly WeaponDef[] = [
     crateWeightKey: 'crateRifleWeight',
     minRarity: 'common',
   },
+  {
+    id: 'lewis_gun',
+    name: 'Lewis Gun',
+    automatic: true,
+    action: 'Automatic',
+    trait: 'Huge magazine, slow reload',
+    damageKey: 'lmgDamage',
+    fireRateKey: 'lmgFireRate',
+    magazineKey: 'lmgMagazine',
+    reloadKey: 'lmgReload',
+    recoilKey: 'lmgRecoil',
+    shardsPerRoundKey: 'lmgShardsPerRound',
+    refillKillsKey: 'lmgRefillKills',
+    crateWeightKey: 'crateLmgWeight',
+    minRarity: 'common',
+  },
 ];
 
 export interface WeaponDrop {
