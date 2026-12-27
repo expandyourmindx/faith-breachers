@@ -28,6 +28,51 @@ interface Field {
   cost: Uint16Array;
 }
 
+/** The whole map as seen from one place: how far everywhere is on foot, and the way there. */
+export class WalkMap {
+  public static readonly CELL = CELL;
+  private readonly cost: Uint16Array;
+  private readonly at = { x: 0, z: 0 };
+
+  constructor(cost: Uint16Array) {
+    this.cost = cost;
+  }
+
+  private cell(x: number, z: number): number {
+    const i = Math.max(0, Math.min(SIZE - 1, Math.floor((x + PLAYABLE_RADIUS) / CELL)));
+    const j = Math.max(0, Math.min(SIZE - 1, Math.floor((z + PLAYABLE_RADIUS) / CELL)));
+    return j * SIZE + i;
+  }
+
+  /** Meters, or Infinity in rock. */
+  public meters(x: number, z: number): number {
+    const c = this.cost[this.cell(x, z)];
+    return c === UNKNOWN ? Infinity : (c * CELL) / 10;
+  }
+
+  /** A point `cells` steps along the way from (x, z), or null in rock. The returned object is reused. */
+  public ahead(x: number, z: number, cells: number): { x: number; z: number } | null {
+    const { cost } = this;
+    let at = this.cell(x, z);
+    if (cost[at] === UNKNOWN) return null;
+    for (let k = 0; k < cells; k++) {
+      let best = at;
+      const i = at % SIZE;
+      for (let s = 0; s < STEPS.length; s += 2) {
+        const ni = i + STEPS[s];
+        const next = at + STEPS[s + 1] * SIZE + STEPS[s];
+        if (ni < 0 || ni >= SIZE || next < 0 || next >= cost.length || cost[next] >= cost[best]) continue;
+        best = next;
+      }
+      if (best === at) break;
+      at = best;
+    }
+    this.at.x = ((at % SIZE) + 0.5) * CELL - PLAYABLE_RADIUS;
+    this.at.z = (Math.floor(at / SIZE) + 0.5) * CELL - PLAYABLE_RADIUS;
+    return this.at;
+  }
+}
+
 /**
  * The way to each player through a maze. One flood from the player tells everyone around where to go, so the size of
  * the horde does not matter. Worked out again only when the player enters another cell.
@@ -71,6 +116,42 @@ export class Routes {
     const f = this.field(player, px, pz);
     const at = this.index(f, x, z);
     return at < 0 || f.cost[at] === UNKNOWN ? Infinity : (f.cost[at] * CELL) / 10;
+  }
+
+  /**
+   * How far every cell of the map is from (x, z) on foot, for whoever can leap a trench. Slow: only while a map is built.
+   */
+  public survey(x: number, z: number): WalkMap {
+    const cost = new Uint16Array(SIZE * SIZE).fill(UNKNOWN);
+    const ring: number[][] = Array.from({ length: RING }, () => []);
+    const cell = (v: number): number => Math.max(0, Math.min(SIZE - 1, Math.floor((v + PLAYABLE_RADIUS) / CELL)));
+    const start = cell(z) * SIZE + cell(x);
+    cost[start] = 0;
+    ring[0].push(start);
+    let left = 1;
+    for (let c = 0; left > 0; c++) {
+      const list = ring[c % RING];
+      for (const at of list) {
+        left--;
+        if (cost[at] !== c) continue;
+        const i = at % SIZE;
+        const j = (at - i) / SIZE;
+        for (let s = 0; s < STEPS.length; s += 2) {
+          const ni = i + STEPS[s];
+          const nj = j + STEPS[s + 1];
+          if (ni < 0 || nj < 0 || ni >= SIZE || nj >= SIZE) continue;
+          const next = nj * SIZE + ni;
+          if (this.extra[next] === BLOCKED) continue;
+          const to = c + (s < 8 ? 10 : 14) + this.extra[next];
+          if (to >= cost[next]) continue;
+          cost[next] = to;
+          ring[to % RING].push(next);
+          left++;
+        }
+      }
+      list.length = 0;
+    }
+    return new WalkMap(cost);
   }
 
   /** Unit direction from (x, z) to the player, or null where nobody finds a way. The returned object is reused. */

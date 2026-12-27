@@ -16,6 +16,7 @@ import { MACHINES, POI_MACHINES, SlotLever, SlotLuck } from '../src/game/slots';
 import { popTargets, retaliateRadius, retaliateWait, ricochetBounces, slideShare, splitRounds } from '../src/game/wilds';
 import { rollDraft, UpgradeDef, UpgradeId } from '../src/game/upgrades';
 import { WaveDirector } from '../src/game/waveDirector';
+import { relicChance } from '../src/game/relics';
 import { RARITIES, rollWeapon, WEAPONS, WeaponDrop } from '../src/game/weapons';
 
 const cfg: GameplayConfig = { ...DEFAULT_GAMEPLAY_CONFIG, ...savedGameplay };
@@ -46,11 +47,12 @@ const POI_TIMES = [60, 165, 270];
 const MACHINE_FIRST_SEC = 60;
 const MACHINE_EVERY_SEC = Number(process.argv.find((a) => a.startsWith('every='))?.slice(6)) || 90;
 const HOLDOUT_START = 540;
-const EXIT_WALK_SEC = 5; // from wherever the player waited to the exit, once it opens
 const RUSH_MINUTES = [1, 2, 4, 6, 8, 9, 10, 11, 12.5]; // when the altar is lit, to see what taking the relic then costs
 const RUSH_RUNS = 60;
-const STAY_SECONDS = [0, 15, 30, 45, 60, 75]; // after the exit opens, feeding the relic. The gas closing in is not modelled
-const STAY_LIT_MINUTE = 9.5;
+const STAY_SECONDS = [0, 15, 30, 45, 60]; // held at the exit. The gas is not modelled
+const RUN_SPEED = 15.5; // m/s on the way to the exit: sprinting only as long as the stamina lasts
+const HOLD_KITE_SEC = 5; // as KITE_SEC, in the small circle around the exit
+const STAY_LIT_MINUTES = [1, 9.5];
 const OVERRUN_SEC = 30; // this long at the alive limit counts as overrun
 const ENDLESS_SEC = 960; // the runs that never light the altar, to find when each build breaks
 const DT = 1 / 60;
@@ -93,7 +95,7 @@ BUILDS.forEach((b, i) => levers.set(b.pick, i === 0 ? null : i === 1 ? 'survival
 interface Result {
   wilds: number; wildShare: number;
   poiSec: number; holdoutSec: number; endSec: number; kills: number; level: number; dps: number; killTimeRatio: number;
-  escapeLost: number; escapeSwarmed: number; escapeLevel: number; escapeEnd: number; escapeDied: number; relicTier: number;
+  escapeLost: number; escapeSwarmed: number; escapeLevel: number; escapeEnd: number; escapeDied: number;
   capShare: number; overrunAt: number; damageTaken: number; healed: number; maxTime: number; level2: number; level10: number;
 }
 
@@ -122,6 +124,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
   let runEnd = endless ? ENDLESS_SEC : Infinity;
   let atCap = 0;
   let escapeAt = Infinity;
+  let arriveAt = Infinity;
   let escapeTaken = 0;
   let escapeCap = 0;
   let escapeLevel = 0;
@@ -242,7 +245,8 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
         run.takeRelic(cfg);
         director.update(0, run.hordeSec, false, true);
         spawn(Math.round(director.now.alive * cfg.relicWaveFill) - enemies.length);
-        runEnd = t + cfg.exitOpenSec + EXIT_WALK_SEC + staySec + cfg.extractionChannelDuration;
+        arriveAt = t + (cfg.exitRunMin + cfg.exitRunMax) / 2 / RUN_SPEED;
+        runEnd = arriveAt + staySec + cfg.extractionChannelDuration;
         escapeAt = t;
         escapeTaken = taken;
         escapeCap = capTime;
@@ -322,13 +326,15 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
         if (gun.wilds.corpsePop > 0) for (const health of pops) wildHits(popTargets(cfg, gun.wilds.corpsePop), health * cfg.popDamage, near, null);
       }
     }
+    // The blast as the player arrives throws down whoever is there
+    if (t >= arriveAt && t - DT < arriveAt) contactCd = Math.max(contactCd, cfg.exitBlastDown);
     contactCd -= DT;
     if (contactCd <= 0) {
       contactCd = cfg.contactInterval;
       let touching = 0;
       let hardest = 0;
       for (const e of enemies) {
-        if (e.at + KITE_SEC > t || rng() >= TOUCH_SHARE) continue;
+        if (e.at + (t >= arriveAt ? HOLD_KITE_SEC : KITE_SEC) > t || rng() >= TOUCH_SHARE) continue;
         touching++;
         hardest = Math.max(hardest, e.dmg);
       }
@@ -348,7 +354,7 @@ function simulate(pick: Policy, crate: () => WeaponDrop | null, endless = false,
   const base = new Loadout(cfg);
   return {
     wilds: Object.values(gun.wilds).reduce((a, b) => a + b, 0), wildShare: wildKills / Math.max(1, run.kills),
-    escapeLost: taken - escapeTaken, escapeSwarmed: (capTime - escapeCap) / Math.max(DT, t - escapeAt), escapeLevel, escapeEnd: run.hordeSec / 60, escapeDied, relicTier: run.relicTier,
+    escapeLost: taken - escapeTaken, escapeSwarmed: (capTime - escapeCap) / Math.max(DT, t - escapeAt), escapeLevel, escapeEnd: run.hordeSec / 60, escapeDied,
     poiSec: poiSec / POI_TIMES.length, holdoutSec, endSec: t, kills: run.kills, level: run.level, dps: gun.stats.sustainedDps, killTimeRatio: gun.stats.sustainedDps / base.stats.sustainedDps,
     capShare: capTime / t, overrunAt: overrunAt || t, damageTaken: taken, healed: healed + gun.bonusMaxHp, maxTime: Math.min(maxTime, t), level2, level10,
   };
@@ -401,12 +407,25 @@ if (!only || only === 'relic') {
 }
 
 if (!only || only === 'stay') {
-  console.log(`Staying after the exit opens, altar lit at ${STAY_LIT_MINUTE} min, ${RUSH_RUNS} runs per cell: average lowest rarity (1 Rare, 2 Epic, 3 Legendary)`);
-  console.table(STAY_SECONDS.map((sec) => Object.fromEntries([['stayed (s)', sec], ...[BUILDS[2], BUILDS[3], BUILDS[6]].map((b) => {
-    let sum = 0;
-    for (let i = 0; i < RUSH_RUNS; i++) sum += simulate(b.pick, b.crate, false, STAY_LIT_MINUTE * 60, sec).relicTier;
-    return [b.name, Number((sum / RUSH_RUNS).toFixed(1))];
-  })])));
+  const worth = [cfg.relicValueCommon, cfg.relicValueRare, cfg.relicValueEpic, cfg.relicValueLegendary];
+  console.log(`Holding out at the exit, random picks, ${RUSH_RUNS} runs per row. Hours to the first layer (${cfg.ascendCost}) count the runs lost`);
+  console.table(STAY_LIT_MINUTES.flatMap((minute) => STAY_SECONDS.map((sec) => {
+    const all = Array.from({ length: RUSH_RUNS }, () => simulate(BUILDS[2].pick, BUILDS[2].crate, false, minute * 60, sec));
+    const avg = (k: keyof Result): number => all.reduce((s, r) => s + r[k], 0) / all.length;
+    const chance = worth.map((_, i) => relicChance(cfg, i, sec / cfg.holdSec, 0));
+    const value = chance.reduce((s, c, i) => s + c * worth[i], 0);
+    const runs = cfg.ascendCost / (value * Math.max(0.01, 1 - avg('escapeDied')));
+    return {
+      'altar lit (min)': minute,
+      'held (s)': sec,
+      Legendary: `${Math.round(chance[3] * 100)}%`,
+      'relic worth': Number(value.toFixed(1)),
+      died: `${Math.round(avg('escapeDied') * 100)}%`,
+      'run (min)': Number((avg('endSec') / 60).toFixed(1)),
+      'runs to a layer': Math.round(runs),
+      'hours to a layer': Number(((runs * avg('endSec')) / 3600).toFixed(1)),
+    };
+  })));
 }
 
 if (!only || only === 'layers') {

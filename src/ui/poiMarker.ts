@@ -35,7 +35,6 @@ export class PoiMarker {
   private readonly at = new THREE.Vector3();
   private shownName = '';
   private shownMeters = -1;
-  private shownWait = -1;
   private isExit = false;
   /** Which side of the hints it is on: 1 right, -1 left. */
   private side = 1;
@@ -55,18 +54,15 @@ export class PoiMarker {
     document.getElementById('player-hud')!.appendChild(this.root);
   }
 
-  /** The exit, over any crowd in front of it. `opensIn`: seconds it stays sealed, 0 once it is open. */
-  public updateExit(p: THREE.Vector3, opensIn: number, camera: THREE.PerspectiveCamera, opacity: number): void {
+  /** The exit, or where to turn for it, over any crowd in front. `meters`: how far it still is. */
+  public updateExit(p: THREE.Vector3, meters: number, camera: THREE.PerspectiveCamera, opacity: number): void {
     this.show(true, opacity);
-    const dist = Math.round(Math.hypot(p.x - camera.position.x, p.z - camera.position.z));
-    const wait = Math.ceil(opensIn);
+    const dist = Math.round(meters);
     if (this.shownName !== 'Exit') this.name.textContent = this.shownName = 'Exit';
     if (this.shownLoot !== '') this.loot.innerHTML = this.shownLoot = '';
-    if (dist !== this.shownMeters || wait !== this.shownWait) {
+    if (dist !== this.shownMeters) {
       this.shownMeters = dist;
-      this.shownWait = wait;
-      this.meters.textContent = `${wait > 0 ? `Opens in ${wait} s` : 'Open'} · ${dist} m`;
-      this.root.classList.toggle('pm-open', wait <= 0);
+      this.meters.textContent = `${dist} m`;
     }
     this.point(p, EXIT_LIFT, camera);
   }

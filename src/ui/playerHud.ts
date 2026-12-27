@@ -2,7 +2,7 @@ import { GasZone } from '../game/gasZone';
 import type { HintDef } from '../game/hints';
 import { Loadout } from '../game/loadout';
 import { RunState } from '../game/runState';
-import { RELIC_RARITIES, RELICS, rarityOf } from '../game/relics';
+import { RELICS, rarityOf } from '../game/relics';
 import type { PlayerRelics } from '../player/relics';
 
 const OBJECTIVE_TEXT: Record<RunState['phase'], string> = {
@@ -11,7 +11,7 @@ const OBJECTIVE_TEXT: Record<RunState['phase'], string> = {
   explore: 'Extract with the Relic',
   holdout: 'Kill inside the ring',
   relic_dropped: 'Take the Relic',
-  extract: 'Reach the exit breach',
+  extract: 'Run for the exit',
   victory: '',
   dead: '',
 };
@@ -34,8 +34,10 @@ export interface PlayerHudFrame {
   /** The way to the closest stat machine, in eighths clockwise from ahead. -1 meters: there is none. */
   machineMeters: number;
   machineDir: number;
-  /** The exit is open and XP raises the relic's rarity. */
-  feeding: boolean;
+  /** Close enough to the exit for the relic to get better, how far that has come (0-1), and the chance of a Legendary by now. */
+  inDare: boolean;
+  held: number;
+  legendary: number;
   /** POI ring in progress, or null. */
   poiName: string | null;
   poiProgress: number;
@@ -71,6 +73,7 @@ export class PlayerHud {
       <div id="ph-top">
         <div id="ph-objective"><span data-el="objective"></span><span data-el="distance"></span></div>
         <div data-el="clock" id="ph-clock"></div>
+        <div data-el="odds" id="ph-odds"><span data-el="oddsNow"></span><small>LEGENDARY</small></div>
         <div data-el="bar" id="ph-bar"><i data-el="barFill"></i></div>
         <div data-el="barLabel" id="ph-bar-label"></div>
         <div data-el="gas" id="ph-gas"></div>
@@ -121,7 +124,7 @@ export class PlayerHud {
         closing: `Gas closing, ${value} m`,
         holdout: `Gas closing, ${value} m`,
         hold: `Gas holding, ${value} m`,
-        exit: `Gas closing on the exit, ${value} m`,
+        exit: `Gas ${value} m`,
       };
       this.els.gas.textContent = text[stage];
     }
@@ -203,16 +206,19 @@ export class PlayerHud {
     if (this.changed('clock', sec) || hqChanged) e.clock.textContent = sec < 0 ? hq : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
     const extracting = run.phase === 'extract' && run.extractProgress > 0;
 
-    const opensIn = run.phase === 'extract' ? Math.ceil(run.exitOpensIn) : 0;
-    const opensChanged = this.changed('opensIn', opensIn);
-    const daring = f.feeding && f.xpToNext > 0;
+    // At the exit: a dare. Leave, or hold on for a better relic
+    const daring = run.phase === 'extract' && run.exitReached;
+    if (this.changed('daring', daring)) e.odds.classList.toggle('on', daring);
+    if (daring) {
+      const chance = Math.round(f.legendary * 100);
+      if (this.changed('legendary', chance)) e.oddsNow.textContent = `${chance}%`;
+      if (this.changed('darePaused', !f.inDare)) e.odds.classList.toggle('paused', !f.inDare);
+    }
     const atPoi = !holdout && !extracting && f.poiName !== null;
     const loud = atPoi || holdout;
     if (this.changed('loud', loud)) e.objective.parentElement!.classList.toggle('loud', loud);
-    if (this.changed('objective', holdout && !f.inZone ? 'Return to the ring' : atPoi ? (f.poiInRing ? IN_RING_TEXT : 'Go back into the ring') : daring ? 'Leave, or stay and feed the relic' : f.crateGoal ? CRATE_GOAL_TEXT[f.crateGoal] : OBJECTIVE_TEXT[run.phase]) || opensChanged) {
-      e.objective.textContent = opensIn > 0
-        ? `Survive. Exit opens in ${Math.floor(opensIn / 60)}:${String(opensIn % 60).padStart(2, '0')}`
-        : String(this.last.get('objective'));
+    if (this.changed('objective', holdout && !f.inZone ? 'Return to the ring' : atPoi ? (f.poiInRing ? IN_RING_TEXT : 'Go back into the ring') : daring ? (f.held >= 1 ? 'Get out!' : f.inDare ? 'Leave, or hold out' : 'Back to the exit') : f.crateGoal ? CRATE_GOAL_TEXT[f.crateGoal] : OBJECTIVE_TEXT[run.phase])) {
+      e.objective.textContent = String(this.last.get('objective'));
     }
 
     const meters = f.targetDistance > 0 && !f.inZone && !holdout ? Math.round(f.targetDistance) : -1;
@@ -220,8 +226,9 @@ export class PlayerHud {
     if (this.changed('distance', meters * 10 + dir)) e.distance.textContent = meters < 0 ? '' : `${dir < 0 ? '' : `${COMPASS_ARROWS[dir]} `}${meters} m`;
 
     const poi = atPoi;
-    const barOn = holdout || extracting || poi;
-    const barInside = poi ? f.poiInRing : f.inZone;
+    const holding = daring && !extracting;
+    const barOn = holdout || extracting || poi || holding;
+    const barInside = poi ? f.poiInRing : holding ? f.inDare : f.inZone;
     if (this.changed('barOn', barOn)) e.bar.classList.toggle('on', barOn);
     const done = barOn ? '' : f.poiDone ?? '';
     if (this.changed('poiDone', done) && done) {
@@ -230,13 +237,15 @@ export class PlayerHud {
     }
     if (this.changed('barLabelOn', barOn || done !== '')) e.barLabel.classList.toggle('on', barOn || done !== '');
     if (barOn) {
-      const p = Math.round((holdout ? run.captureProgress : poi ? f.poiProgress : run.extractProgress) * 1000);
+      const p = Math.round((holdout ? run.captureProgress : poi ? f.poiProgress : holding ? f.held : run.extractProgress) * 1000);
       if (this.changed('barP', p)) e.barFill.style.transform = `scaleX(${p / 1000})`;
       if (this.changed('barKind', extracting)) e.bar.classList.toggle('extract', extracting);
+      if (this.changed('barDare', holding)) e.bar.classList.toggle('dare', holding);
       if (this.changed('barDecay', !barInside)) e.bar.classList.toggle('decay', !barInside);
-      const kindChanged = this.changed('barName', extracting ? 'Extracting' : poi ? f.poiName! : 'Capture');
+      const kindChanged = this.changed('barName', extracting ? 'Extracting' : poi ? f.poiName! : holding ? 'Held' : 'Capture');
       if (this.changed('barPct', Math.floor(p / 10)) || kindChanged) {
-        e.barLabel.textContent = `${this.last.get('barName')} ${Math.floor(p / 10)}%`;
+        // The big number above says it all
+        e.barLabel.textContent = holding ? '' : `${this.last.get('barName')} ${Math.floor(p / 10)}%`;
       }
     }
 
@@ -268,16 +277,13 @@ export class PlayerHud {
     if (this.changed('level', run.level)) e.level.textContent = `Level ${run.level}`;
     const xpChanged = this.changed('xp', f.xp);
     // Enough for a pull: say where
-    const ready = f.machineMeters >= 0 && !f.feeding && f.xpToNext > 0 && f.xp >= f.xpToNext;
+    const ready = f.machineMeters >= 0 && run.phase !== 'extract' && f.xpToNext > 0 && f.xp >= f.xpToNext;
     const way = ready ? Math.round(f.machineMeters / 5) * 8 + f.machineDir : -1;
     const wayChanged = this.changed('machineWay', way);
     if (this.changed('machineReady', ready)) e.xp.classList.toggle('ready', ready);
-    const tierChanged = this.changed('relicTier', f.feeding ? run.relicTier : -1);
-    if (tierChanged) e.xpFill.style.background = f.feeding ? RELIC_RARITIES[Math.min(RELIC_RARITIES.length - 1, run.relicTier + 1)].color : '';
-    if (this.changed('xpNext', f.xpToNext) || xpChanged || tierChanged || wayChanged) {
+    if (this.changed('xpNext', f.xpToNext) || xpChanged || wayChanged) {
       const max = f.xpToNext <= 0;
-      if (max) e.xp.textContent = f.feeding ? 'Relic is Legendary. Leave!' : 'Max level';
-      else if (f.feeding) e.xp.textContent = `${RELIC_RARITIES[run.relicTier + 1].name} relic: ${f.xp} / ${f.xpToNext} XP`;
+      if (max) e.xp.textContent = 'Max level';
       else if (ready) e.xp.textContent = `${f.xp} XP to spend ${COMPASS_ARROWS[f.machineDir]} ${Math.round(f.machineMeters / 5) * 5} m`;
       else e.xp.textContent = `${f.xp} / ${f.xpToNext} XP`;
       e.xpFill.style.transform = `scaleX(${max ? 1 : Math.min(1, f.xp / f.xpToNext)})`;

@@ -12,11 +12,13 @@ import { writeFileSync } from 'node:fs';
 import * as THREE from 'three';
 import savedGameplay from '../src/game/savedGameplay.json';
 import { DEFAULT_GAMEPLAY_CONFIG } from '../src/game/gameConfig';
+import { GasZone } from '../src/game/gasZone';
 import { HostSystem } from '../src/enemies/hostSystem';
 import { ExplorerControls } from '../src/ui/controls';
 import { WorldSampler } from '../src/world/biomes';
 import { placeHouse } from '../src/world/city';
 import { CollisionWorld } from '../src/world/collision';
+import { findExitBreachSpot } from '../src/world/exitBreach';
 import { checkMap } from '../src/world/mapCheck';
 import { PLACE_IDS } from '../src/world/places';
 import { PylonMeshes } from '../src/world/pylonMesh';
@@ -29,7 +31,9 @@ const BOT_SEC = 8;
 const HORDE_SPOTS = 3;
 const HORDE_SIZE = 60;
 const HORDE_SEC = 45;
-const LIMITS = { launchesPerMin: 2, slowedPct: 5, hordePct: 85, looksShort: 12, deadEndPct: 3, rejectedPct: 25 };
+const EXITS = 4; // per map
+const RUN_SPEED = 13.5; // m/s on the way to the exit, without sprinting
+const LIMITS = { exitShortPct: 5, gasPct: 5, launchesPerMin: 2, slowedPct: 5, hordePct: 85, looksShort: 12, deadEndPct: 3, rejectedPct: 25 };
 
 // The drawn terrain's grid, as ChunkManager builds it
 const ORIGIN = -528;
@@ -109,6 +113,42 @@ function sprint(sampler: WorldSampler, params: WorldParams, collisions: Collisio
         air = 0;
       }
     }
+  }
+}
+
+/** Rolls exits: how far each is from the altar on foot, and seconds of gas for someone who runs there without sprinting. */
+function exits(sampler: WorldSampler, params: WorldParams, meters: number[], gassed: number[]): void {
+  const cfg = { ...DEFAULT_GAMEPLAY_CONFIG, ...savedGameplay };
+  const a = sampler.layout!.obeliskPos;
+  const end = sampler.layout!.samplePathAt(1);
+  // About where the altar is
+  const ax = a.x - end.dirX * 20;
+  const az = a.z - end.dirZ * 20;
+  const collisions = trees(sampler, params);
+  const from = sampler.routes?.survey(ax, az) ?? null;
+  const walk = (x: number, z: number): number => (from ? from.meters(x, z) : Math.hypot(x - ax, z - az));
+  for (let k = 0; k < EXITS; k++) {
+    const e = findExitBreachSpot(sampler, params, collisions, cfg, walk);
+    const far = walk(e.x, e.z);
+    meters.push(far);
+    const out = sampler.routes?.survey(e.x, e.z) ?? null;
+    const gas = new GasZone(cfg, GAS_START_RADIUS);
+    gas.reset(a.x, a.z);
+    gas.closeOnAltar(ax, az);
+    for (let t = 0; t < 40; t += 0.1) gas.update(0.1, ax, az);
+    gas.closeOnExit(e.x, e.z, ax, az, far);
+    let x = ax;
+    let z = az;
+    let inGas = 0;
+    for (let t = 0; t < 120 && Math.hypot(e.x - x, e.z - z) > cfg.holdRadius; t += 0.1) {
+      const to = out?.ahead(x, z, 2) ?? e;
+      const d = Math.hypot(to.x - x, to.z - z) || 1;
+      x += ((to.x - x) / d) * RUN_SPEED * 0.1;
+      z += ((to.z - z) / d) * RUN_SPEED * 0.1;
+      gas.update(0.1, x, z);
+      if (gas.inside) inGas += 0.1;
+    }
+    gassed.push(inGas);
   }
 }
 
@@ -298,6 +338,8 @@ for (const place of only.length > 0 ? only : PLACE_IDS) {
   const crowd: number[] = [];
   const ends = { dead: 0, spots: 0 };
   const walls: number[] = [];
+  const exitMeters: number[] = [];
+  const exitGas: number[] = [];
   const bot = { time: 0, launches: 0, slow: 0 };
   const reasons: Record<string, number> = {};
   let checkMs = 0;
@@ -313,6 +355,7 @@ for (const place of only.length > 0 ? only : PLACE_IDS) {
     if (rep.problems.length > 0) continue;
     reports.push(rep);
     walls.push(sampler.walls!.count);
+    exits(sampler, params, exitMeters, exitGas);
     if (sampler.routes) {
       const e = deadEnds(sampler);
       ends.dead += e.dead;
@@ -342,6 +385,10 @@ for (const place of only.length > 0 ? only : PLACE_IDS) {
   }
   const arrived = (100 * crowd.reduce((a, b) => a + b, 0)) / crowd.length;
   check(`Horde that reaches a standing player in ${HORDE_SEC} s`, arrived, ` %  (worst spot ${(100 * Math.min(...crowd)).toFixed(0)} %)`, arrived < LIMITS.hordePct);
+  const short = (100 * exitMeters.filter((m) => !(m >= DEFAULT_GAMEPLAY_CONFIG.exitRunMin * 0.75)).length) / exitMeters.length;
+  check('Exits too close to be chased to', short, ` %  (${at(exitMeters, 0).toFixed(0)}-${at(exitMeters, 1).toFixed(0)} m on foot, median ${at(exitMeters, 0.5).toFixed(0)})`, short > LIMITS.exitShortPct);
+  const gassed = (100 * exitGas.filter((s) => s > 2).length) / exitGas.length;
+  check('Gas catches a run without sprinting', gassed, ` %  (worst ${Math.max(...exitGas).toFixed(0)} s in it)`, gassed > LIMITS.gasPct);
   check('Rock walls', at(walls, 0.5), ` (${Math.min(...walls)}-${Math.max(...walls)})`, false);
   check('Quick check in the game', checkMs / seeds, ' ms', false);
 }

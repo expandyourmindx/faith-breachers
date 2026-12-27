@@ -6,6 +6,7 @@ import { BEAM_WAKE, createColumnMaterial } from '../world/objectiveShaders';
 import { ObeliskAltar } from '../world/obeliskAltar';
 import { SharedPropAssets } from '../world/props';
 import { Souls } from '../world/souls';
+import { WalkMap } from '../world/routes';
 import { WorldParams } from '../world/types';
 import { GameplayConfig } from './gameConfig';
 import { RunState } from './runState';
@@ -28,10 +29,15 @@ const DOOR_AHEAD = 12;
 /** What one soul adds to the glow of the doorway, and how fast that is gone again (per second). */
 const SOUL_FLARE = 0.8;
 const SOUL_FLARE_FADE = 5;
+/** How many cells along the way through a maze to point at: the first of these with no rock in between. How fast that turns (per second). */
+const WAY_CELLS = [14, 10, 7, 5, 3];
+const WAY_TURN = 4;
+/** The exit faces a point this many cells back along the way to it. */
+const FACE_CELLS = 5;
 const UP = new THREE.Vector3(0, 1, 0);
 
 /**
- * Objective loop: a captured POI wakes the Obelisk -> altar -> holdout -> lightning -> relic -> random exit breach, sealed at first -> extraction.
+ * Objective loop: a captured POI wakes the Obelisk -> altar -> holdout -> lightning -> relic -> random exit breach, far off -> extraction, at once or after holding out there.
  * Owns capture/extract progress and drives RunState; visuals live in ObeliskAltar / ExitBreach.
  */
 export class ObjectiveSystem {
@@ -43,6 +49,8 @@ export class ObjectiveSystem {
   public targetDistance = 0;
   /** True while the player stands in the zone that is charging. */
   public inZone = false;
+  /** The player is close enough to the exit for the relic to get better. */
+  public inDare = false;
   public onLightning?: () => void;
   /** The light from the captured POI has reached the Obelisk. */
   public onWake?: () => void;
@@ -68,7 +76,13 @@ export class ObjectiveSystem {
   private params!: WorldParams;
   private collisions!: CollisionWorld;
   private relicTimer = 0;
-  private exitOpen = false;
+  /** Where this map's exit will be, picked while the map is built, and the way there through a maze. */
+  private exitSpot = { x: 0, z: 0, faceX: 0, faceZ: 0 };
+  private wayOut: WalkMap | null = null;
+  /** Meters on foot from the altar to the exit. */
+  public exitWalk = 0;
+  /** Where to run to get to the exit: the exit itself, or in a maze a point along the way. */
+  public readonly exitWay = new THREE.Vector3();
   /** Flies from the captured crate to the Obelisk. */
   private readonly ray = new THREE.Mesh(
     new THREE.CylinderGeometry(1, 1, 1, 12, 1, true).translate(0, 0.5, 0),
@@ -132,6 +146,7 @@ export class ObjectiveSystem {
     this.doorFrom.set(out.x * DOOR_AHEAD, 0, out.y * DOOR_AHEAD);
     const p = this.altar.position;
     collisions.addCircle(p.x, p.z, ObeliskAltar.COLLIDER_RADIUS, p.y + ObeliskAltar.COLLIDER_HEIGHT);
+    this.planExit();
     if (this.run.phase === 'extract') this.spawnBreach();
   }
 
@@ -204,20 +219,58 @@ export class ObjectiveSystem {
   }
 
   public pickUpRelic(): void {
-    this.exitOpen = false;
-    if (!this.run.takeRelic(this.cfg)) return;
+    if (!this.run.takeRelic()) return;
     this.altar.setRelicVisible(false);
     this.spawnBreach();
   }
 
-  /** Places (or re-rolls) the exit breach and resets the extraction channel. */
-  public spawnBreach(): void {
-    const spot = findExitBreachSpot(this.sampler, this.params, this.collisions, this.cfg);
+  /** Rolls where the exit will be. Slow in a maze, which has to be walked through once each way. */
+  public planExit(): void {
     const a = this.altar.position;
-    this.breach.spawn(spot.x, spot.z, a.x, a.z, this.groundY);
+    const routes = this.sampler.routes;
+    const from = routes?.survey(a.x, a.z) ?? null;
+    const walk = (x: number, z: number): number => (from ? from.meters(x, z) : Math.hypot(x - a.x, z - a.z));
+    const { x, z } = findExitBreachSpot(this.sampler, this.params, this.collisions, this.cfg, walk);
+    // It faces whoever comes, which in a maze is not where the altar is
+    const face = from?.ahead(x, z, FACE_CELLS) ?? a;
+    this.exitSpot = { x, z, faceX: face.x, faceZ: face.z };
+    this.exitWalk = walk(x, z);
+    this.wayOut = routes?.survey(this.exitSpot.x, this.exitSpot.z) ?? null;
+  }
+
+  /** Opens the exit breach and resets the extraction channel. */
+  public spawnBreach(): void {
+    const spot = this.exitSpot;
+    this.breach.spawn(spot.x, spot.z, spot.faceX, spot.faceZ, this.cfg.holdRadius, this.groundY);
+    this.exitWay.set(0, -Infinity, 0);
     this.run.extractProgress = 0;
     const p = this.breach.position;
     this.run.emit('breach:spawn', { x: p.x, y: p.y, z: p.z });
+  }
+
+  /** A point about `meters` along the way to the exit through a maze, or null where there is none to follow. */
+  public wayFrom(x: number, z: number, meters: number): { x: number; z: number } | null {
+    return this.wayOut?.ahead(x, z, Math.round(meters / WalkMap.CELL)) ?? null;
+  }
+
+  /** Moves `exitWay` along with the player. */
+  private updateWay(dt: number, p: THREE.Vector3): void {
+    const b = this.breach.position;
+    const way = this.exitWay;
+    const { walls } = this.sampler;
+    const open = !this.wayOut || !walls || walls.blocker(p.x, p.z, b.x, b.z, 0) < 0;
+    let at: { x: number; z: number } | null = null;
+    for (let i = 0; !open && i < WAY_CELLS.length; i++) {
+      at = this.wayOut!.ahead(p.x, p.z, WAY_CELLS[i]);
+      if (!at || walls!.blocker(p.x, p.z, at.x, at.z, 0.5) < 0) break;
+    }
+    const x = at ? at.x : b.x;
+    const z = at ? at.z : b.z;
+    // Glides from cell to cell
+    const k = way.y === -Infinity ? 1 : 1 - Math.exp(-WAY_TURN * dt);
+    way.x += (x - way.x) * k;
+    way.z += (z - way.z) * k;
+    way.y = at ? p.y : b.y;
   }
 
   private distTo(target: THREE.Vector3, p: THREE.Vector3): number {
@@ -228,6 +281,7 @@ export class ObjectiveSystem {
     const { run, cfg, altar } = this;
     this.prompt = null;
     this.inZone = false;
+    this.inDare = false;
     this.targetDistance = 0;
     const altarDist = this.distTo(altar.position, playerPos);
     this.souls.update(dt, cfg.soulRiseSec, cfg.soulFlySec);
@@ -259,13 +313,12 @@ export class ObjectiveSystem {
         break;
       case 'extract': {
         const d = this.distTo(this.breach.position, playerPos);
-        this.targetDistance = d;
-        if (!this.exitOpen && run.exitOpensIn <= 0) {
-          this.exitOpen = true;
-          const { x, y, z } = this.breach.position;
-          run.emit('breach:open', { x, y, z });
-        }
-        this.inZone = this.exitOpen && d <= cfg.exitBreachRadius;
+        this.updateWay(dt, playerPos);
+        const walk = this.wayOut?.meters(playerPos.x, playerPos.z) ?? d;
+        this.targetDistance = walk < Infinity ? Math.max(d, walk) : d;
+        this.inDare = d <= cfg.holdRadius;
+        run.holdExit(dt, d, this.breach.position, cfg);
+        this.inZone = d <= cfg.exitBreachRadius;
         const rate = this.inZone ? 1 : -cfg.extractionDecayMultiplier;
         run.extractProgress = Math.max(
           0,
@@ -281,7 +334,7 @@ export class ObjectiveSystem {
     const asleep = run.phase === 'explore' && !run.obeliskAwake(cfg);
     altar.update(dt, elapsed, cfg.captureRing, run.captureProgress, spent || asleep ? 0.15 : holdout ? 1.25 : 0.8, holdout);
     this.updateWake(dt, elapsed);
-    this.breach.update(elapsed, cfg.exitBreachRadius, run.extractProgress, this.exitOpen);
+    this.breach.update(elapsed, cfg.exitBreachRadius, run.extractProgress, run.held(cfg));
     this.updateLight(elapsed);
   }
 
@@ -300,7 +353,7 @@ export class ObjectiveSystem {
       const b = this.breach.position;
       this.light.color.copy(BREACH_LIGHT);
       this.light.position.set(b.x, b.y + 5, b.z);
-      this.light.intensity = this.exitOpen ? 34 : 8;
+      this.light.intensity = 34;
     } else {
       this.light.intensity = 0;
     }

@@ -198,6 +198,10 @@ export class HostSystem implements ShotTargets {
   /** The stat machines that run and the way their fronts face, and the Obelisk. Nobody appears right at them. */
   public machines: ReadonlyArray<{ readonly x: number; readonly z: number; readonly frontX: number; readonly frontZ: number }> = [];
   public obelisk: { readonly x: number; readonly z: number } | null = null;
+  /** The open exit: no gate stands inside the ring around it. */
+  public exit: { readonly x: number; readonly z: number } | null = null;
+  /** While a player runs for the exit: the way there, as an angle. The horde comes from ahead and from both sides of it. */
+  public chaseAngle: number | null = null;
   /** Where each player looks, flat and unit length, for where the horde may rise. */
   public readonly facings: Array<{ readonly x: number; readonly z: number }> = [];
   public onKilled?: (x: number, y: number, z: number, type: HostTypeId) => void;
@@ -230,6 +234,8 @@ export class HostSystem implements ShotTargets {
   /** The two directions they come from while a player stands at the stat machine. */
   private readonly sides = [0, 0];
   private atMachine = false;
+  /** The directions are those of a chase. */
+  private chasing = false;
   private returnWait = 0;
   /** Seconds until a gate may be heard at full volume again. */
   private tearWait = 0;
@@ -298,6 +304,9 @@ export class HostSystem implements ShotTargets {
     this.returnWait = 0;
     this.tearWait = 0;
     this.atMachine = false;
+    this.chasing = false;
+    this.chaseAngle = null;
+    this.exit = null;
     this.alive = 0;
     this.cloth = 0;
     this.spawnBudget = 0;
@@ -364,7 +373,7 @@ export class HostSystem implements ShotTargets {
 
   /** Steady stream of groups at `rate` Hosts per second while fewer than `cap` are up. */
   public stream(dt: number, rate: number, cap: number, players: readonly THREE.Vector3[], sampler: WorldSampler, params: WorldParams): void {
-    this.frontTimer -= dt;
+    this.frontTimer = this.chasing === (this.chaseAngle !== null) ? this.frontTimer - dt : 0;
     this.bigTimer -= dt;
     this.viewRetry -= dt;
     if (this.viewRetry > 0) return;
@@ -448,7 +457,7 @@ export class HostSystem implements ShotTargets {
   private rollDirection(player: number, big: boolean): number {
     // At the machine: from the left and the right, never behind the player's back or behind the machine
     if (this.atMachine) return this.sides[Math.random() < 0.5 ? 0 : 1];
-    if (big) return this.frontAhead(player);
+    if (big && !this.chasing) return this.frontAhead(player);
     const vx = this.headX[player] ?? 0;
     const vz = this.headZ[player] ?? 0;
     const speed = Math.hypot(vx, vz);
@@ -480,7 +489,8 @@ export class HostSystem implements ShotTargets {
 
   /** Whether a gate can stand at (x, z): level open ground, clear of the stat machine and the Obelisk. */
   private gateFits(x: number, z: number, p: THREE.Vector3, sampler: WorldSampler, params: WorldParams): boolean {
-    const { machines, obelisk, cfg } = this;
+    const { machines, obelisk, exit, cfg } = this;
+    if (exit && Math.hypot(x - exit.x, z - exit.z) < cfg.holdRadius) return false;
     for (const m of machines) if (Math.hypot(x - m.x, z - m.z) < cfg.gateMachineRadius) return false;
     if (obelisk) {
       if (Math.hypot(x - obelisk.x, z - obelisk.z) < cfg.gateObeliskRadius) return false;
@@ -544,7 +554,7 @@ export class HostSystem implements ShotTargets {
     if (stranded.length === 0 || this.returnWait > 0) return;
     if (this.fronts.length === 0) this.rollFronts();
     const player = Math.floor(Math.random() * players.length);
-    const ahead = Math.hypot(this.headX[player], this.headZ[player]) > 2 && !this.atMachine;
+    const ahead = Math.hypot(this.headX[player], this.headZ[player]) > 2 && !this.atMachine && this.chaseAngle === null;
     const angle = ahead ? Math.atan2(this.headZ[player], this.headX[player]) : this.rollDirection(player, false);
     const gate = this.gateFor(player, angle, players[player], sampler, params);
     if (!gate) {
@@ -628,7 +638,16 @@ export class HostSystem implements ShotTargets {
 
   /** New directions for the groups: spread over the circle, except for one open side. */
   private rollFronts(): void {
-    const { hostFronts, hostFrontGapDeg, hostFrontSec } = this.cfg;
+    const { hostFronts, hostFrontGapDeg, hostFrontSec, chaseSideDeg, chaseFrontSec } = this.cfg;
+    this.chasing = this.chaseAngle !== null;
+    if (this.chaseAngle !== null) {
+      const side = chaseSideDeg * (Math.PI / 180);
+      this.fronts.length = 0;
+      this.fronts.push(this.chaseAngle, this.chaseAngle - side, this.chaseAngle + side);
+      this.frontTimer = chaseFrontSec;
+      this.keepFronts();
+      return;
+    }
     const n = Math.max(1, Math.round(hostFronts));
     const arc = Math.PI * 2 - Math.max(0, Math.min(300, hostFrontGapDeg)) * (Math.PI / 180);
     // The middle one lies about where the player looks, which leaves the open side behind them
@@ -638,6 +657,11 @@ export class HostSystem implements ShotTargets {
     this.fronts.length = 0;
     for (let i = 0; i < n; i++) this.fronts.push(start + (n === 1 ? 0 : (arc * i) / (n - 1)));
     this.frontTimer = hostFrontSec * (0.75 + Math.random() * 0.5);
+    this.keepFronts();
+  }
+
+  /** Gates off the new directions close. */
+  private keepFronts(): void {
     if (this.lastX.length > 0 && !this.atMachine) {
       this.spot.x = this.lastX[0];
       this.spot.z = this.lastZ[0];

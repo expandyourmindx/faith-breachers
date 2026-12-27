@@ -33,16 +33,16 @@ export interface RunEventMap {
   'player:kill': { kills: number };
   /** Fired once per level gained. The upgrade draft opens from this. */
   'player:levelup': { level: number };
-  /** Fired when XP past the max level raises the lowest rarity of the altar's relic. `tier` indexes `RELIC_RARITIES`. */
-  'relic:fed': { tier: number };
+  /** Fired each `holdChimeSec` the player has held at the exit, and at the end of it (`full`): the relic's odds cannot get better. */
+  'relic:held': { sec: number; full: boolean };
   /** Fired when a crate opens. `road`: the one on the road, which is no POI. */
   'poi:captured': { name: string; road: boolean };
   /** Fired when enough POIs are captured to wake the Obelisk. The position is the last one's crate. */
   'obelisk:wake': { x: number; y: number; z: number };
-  /** Fired once the exit breach has a location. It is still sealed then. */
+  /** Fired once the relic is taken: the exit stands open. */
   'breach:spawn': { x: number; y: number; z: number };
-  /** Fired when the exit breach unseals. */
-  'breach:open': { x: number; y: number; z: number };
+  /** Fired once, when the player first gets within `holdRadius` of the exit. */
+  'breach:reach': { x: number; y: number; z: number };
   /** Fired after the transition into `victory` or `dead`. */
   'run:end': RunSummary;
 }
@@ -72,10 +72,9 @@ export class RunState {
   /** With stat machines: 1 and one more per pull, and the XP not spent yet. Else levels cost `xpToNext()` and come by themselves. */
   public level = 1;
   public xp = 0;
-  /** With stat machines: XP collected since the exit opened, which goes to the relic. */
-  public fedXp = 0;
-  /** Lowest rarity the altar's relic can have, raised by staying after the exit opens. Indexes `RELIC_RARITIES`. */
-  public relicTier = 0;
+  /** The player has been to the exit, and how many seconds they have held there, at most `holdSec`. */
+  public exitReached = false;
+  public heldSec = 0;
   /** Layers of Heaven already broken (`Ascension`). Set before the run starts. */
   public depth = 0;
   /** POIs captured in this run, and how many this map has. */
@@ -84,8 +83,6 @@ export class RunState {
   /** 0..1, owned by ObjectiveSystem. */
   public captureProgress = 0;
   public extractProgress = 0;
-  /** Seconds until the exit unseals. Only counts during `extract`. */
-  public exitOpensIn = 0;
 
   private listeners = new Map<keyof RunEventMap, Set<(payload: never) => void>>();
 
@@ -119,12 +116,11 @@ export class RunState {
       this.kills = 0;
       this.level = 1;
       this.xp = 0;
-      this.fedXp = 0;
-      this.relicTier = 0;
+      this.exitReached = false;
+      this.heldSec = 0;
       this.poisTaken = 0;
       this.captureProgress = 0;
       this.extractProgress = 0;
-      this.exitOpensIn = 0;
     }
     this.emit('phase:change', { from, to });
     if (to === 'victory' || to === 'dead') {
@@ -143,21 +139,30 @@ export class RunState {
     this.emit('player:kill', { kills: this.kills });
   }
 
-  /** The exit stands open and the player is still here, at the max level if there are levels: XP feeds the relic. */
-  public feeding(cfg: GameplayConfig): boolean {
-    return this.phase === 'extract' && this.exitOpensIn <= 0 && (cfg.statMachines || this.level >= cfg.maxLevel);
-  }
-
-  /** XP the next pull or level costs, or the relic's next rarity while `feeding`. 0 when there is nothing to buy. */
+  /** XP the next pull or level costs. 0 when there is nothing to buy. */
   public nextCost(cfg: GameplayConfig): number {
-    if (cfg.statMachines ? !this.feeding(cfg) : this.level < cfg.maxLevel) return cfg.statMachines ? slotCost(cfg, this.level - 1) : xpToNext(cfg, this.level);
-    if (!this.feeding(cfg) || this.relicTier >= 3) return 0;
-    return Math.max(1, this.relicTier === 0 ? cfg.relicFeedRare : this.relicTier === 1 ? cfg.relicFeedEpic : cfg.relicFeedLegendary);
+    if (cfg.statMachines) return slotCost(cfg, this.level - 1);
+    return this.level < cfg.maxLevel ? xpToNext(cfg, this.level) : 0;
   }
 
-  /** What counts towards `nextCost()`. */
-  public purse(cfg: GameplayConfig): number {
-    return cfg.statMachines && this.feeding(cfg) ? this.fedXp : this.xp;
+  /** How far the dare at the exit has come, 0-1. Sets the odds of the relic. */
+  public held(cfg: GameplayConfig): number {
+    return Math.min(1, this.heldSec / Math.max(0.1, cfg.holdSec));
+  }
+
+  /** The player is `dist` meters from the exit. Only time spent close to it counts, and none of it is lost by stepping out. */
+  public holdExit(dt: number, dist: number, at: { x: number; y: number; z: number }, cfg: GameplayConfig): void {
+    if (this.phase !== 'extract' || dist > cfg.holdRadius) return;
+    if (!this.exitReached) {
+      this.exitReached = true;
+      this.emit('breach:reach', { x: at.x, y: at.y, z: at.z });
+    }
+    const before = this.heldSec;
+    if (before >= cfg.holdSec) return;
+    this.heldSec = Math.min(cfg.holdSec, before + dt);
+    const full = this.heldSec >= cfg.holdSec;
+    const every = Math.max(1, cfg.holdChimeSec);
+    if (full || Math.floor(this.heldSec / every) > Math.floor(before / every)) this.emit('relic:held', { sec: Math.round(this.heldSec), full });
   }
 
   /** Pays for one pull at a stat machine, if there is enough. */
@@ -169,36 +174,16 @@ export class RunState {
     return true;
   }
 
-  /**
-   * Adds XP. With stat machines it is saved up for them, until the exit opens and it feeds the relic. Else it pays for
-   * as many levels as it covers. Past the max level it feeds the relic, or is lost.
-   */
+  /** Adds XP. With stat machines it is saved up for them. Else it pays for as many levels as it covers, and is lost past the max level. */
   public addXp(amount: number, cfg: GameplayConfig): void {
-    if (cfg.statMachines) {
-      if (!this.feeding(cfg)) {
-        this.xp += amount;
-        return;
-      }
-      this.fedXp += amount;
-      for (let cost = this.nextCost(cfg); cost > 0 && this.fedXp >= cost; cost = this.nextCost(cfg)) {
-        this.fedXp -= cost;
-        this.relicTier++;
-        this.emit('relic:fed', { tier: this.relicTier });
-      }
-      return;
-    }
     this.xp += amount;
+    if (cfg.statMachines) return;
     for (let cost = this.nextCost(cfg); cost > 0 && this.xp >= cost; cost = this.nextCost(cfg)) {
       this.xp -= cost;
-      if (this.level < cfg.maxLevel) {
-        this.level++;
-        this.emit('player:levelup', { level: this.level });
-      } else {
-        this.relicTier++;
-        this.emit('relic:fed', { tier: this.relicTier });
-      }
+      this.level++;
+      this.emit('player:levelup', { level: this.level });
     }
-    if (this.nextCost(cfg) === 0) this.xp = 0;
+    if (this.level >= cfg.maxLevel) this.xp = 0;
   }
 
   /** From lighting the altar to the end of the run: the horde's clock races. */
@@ -232,9 +217,8 @@ export class RunState {
     return this.transition('holdout');
   }
 
-  /** Taking the relic starts to unseal the exit. */
-  public takeRelic(cfg: GameplayConfig): boolean {
-    if (this.phase === 'relic_dropped') this.exitOpensIn = cfg.exitOpenSec;
+  /** Taking the relic opens the exit. */
+  public takeRelic(): boolean {
     return this.transition('extract');
   }
 
@@ -243,7 +227,6 @@ export class RunState {
     if (!this.isLive || this.phase === 'reliquary') return;
     this.timeSec += dt;
     this.hordeSec += dt * (this.heavenAwake ? cfg.altarClockRate : 1) * (1 + cfg.depthClockRate * this.depth);
-    if (this.phase === 'extract') this.exitOpensIn = Math.max(0, this.exitOpensIn - dt);
   }
 }
 

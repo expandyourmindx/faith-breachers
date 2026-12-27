@@ -1072,6 +1072,36 @@ body.in-menu #hud {
   color: #b9aea5;
 }
 
+/* The dare at the exit: how likely a Legendary is by now. Read at a glance, in the thick of it */
+#ph-odds {
+  display: none;
+  margin-top: 4px;
+  font-size: 64px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #ffb347;
+}
+
+#ph-odds.on {
+  display: block;
+}
+
+#ph-odds.paused {
+  opacity: 0.45;
+}
+
+#ph-odds small {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+#ph-bar.dare i {
+  background: #ffb347;
+}
+
 #ph-bar {
   height: 8px;
   margin-top: 10px;
@@ -1589,9 +1619,6 @@ body.mode-dev #card-tray {
 
 #poi-marker.pm-exit > svg {
   fill: #7fe3ff;
-}
-
-#poi-marker.pm-exit.pm-open > svg {
   width: 64px;
   height: 64px;
 }

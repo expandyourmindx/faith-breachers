@@ -95,17 +95,23 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   relicInteractRadius: 6, // [E] pickup
   relicWaveFill: 1, // of the most walkers that minute allows: the field fills at once, however empty a rusher left it
   // Exit breach
-  exitBreachMinDist: 120,
-  exitBreachMaxDist: 200,
+  exitRunMin: 350, // meters from the altar to the exit: on foot in a maze, else in a straight line
+  exitRunMax: 450,
   exitBreachRadius: 4.5, // channel zone
-  exitOpenSec: 60, // sealed for this long after the relic is taken
-  exitBlastRadius: 26, // it throws down everyone this close as it opens. Covers the gas circle around it, where the player has to be
+  exitBlastRadius: 32, // it throws down everyone this close as the player arrives. Past `holdRadius`, or those right behind them stay up
   exitBlastPush: 14, // m/s at the center
-  exitBlastDown: 3, // seconds on the ground, before they start getting up. As long as the channel
+  exitBlastDown: 3, // seconds on the ground, before they start getting up. Enough to run in and through the channel
   exitBlastShake: 0.9,
   exitBreachClearance: 6, // required prop-free radius around the breach
-  extractionChannelDuration: 3.0,
+  extractionChannelDuration: 2.0,
   extractionDecayMultiplier: 2.0,
+  // The dare: every second spent this close to the exit makes the relic better. Never needed to leave
+  holdRadius: 25,
+  holdSec: 60, // seconds to the best odds. After that the gas swallows the circle
+  holdChimeSec: 15, // a sound each time this much has been held
+  // The chase: from the relic to the exit the horde comes from ahead, and from this far to both sides of the way
+  chaseSideDeg: 60,
+  chaseFrontSec: 4, // seconds until the directions are worked out again
   // Run
   playerMaxHp: 100,
   exploreEnemyPatrols: false, // seed POI patrols at run start
@@ -282,11 +288,20 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   followSpreadSec: 1.5, // evolved: seconds a Host runs burning before the damage
   followJumps: 2, // evolved: how many bodies away from the trail it can get
   followSpreadMax: 24, // evolved: it stops spreading while this many burn
-  // Relics. The altar rolls a rarity by these weights, then a relic of that rarity
-  relicWeightCommon: 55,
-  relicWeightRare: 28,
-  relicWeightEpic: 13,
-  relicWeightLegendary: 4,
+  // Relics. Extracting rolls a rarity by these weights, then a relic of that rarity. They blend from leaving at once
+  // over half of `holdSec` to all of it
+  relicRushCommon: 85,
+  relicRushRare: 13,
+  relicRushEpic: 2,
+  relicRushLegendary: 0,
+  relicHalfCommon: 40,
+  relicHalfRare: 30,
+  relicHalfEpic: 18,
+  relicHalfLegendary: 12,
+  relicFullCommon: 10,
+  relicFullRare: 12,
+  relicFullEpic: 18,
+  relicFullLegendary: 60,
   // Burning the shelf: what each relic on it is worth, and what the next layer takes
   relicValueCommon: 1,
   relicValueRare: 3,
@@ -297,11 +312,6 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   // Per layer broken
   depthClockRate: 0.15, // the horde's clock runs this much faster, all run long
   depthRarity: 0.5, // Common relics are this much less likely
-  // The dare: once the exit is open, XP past the max level feeds the relic for as long as the player stays.
-  // What it takes to make it at least Rare, then Epic, then Legendary
-  relicFeedRare: 150,
-  relicFeedEpic: 300,
-  relicFeedLegendary: 600,
   // Pocket Testament
   testamentCooldown: 60, // seconds
   testamentRadius: 5, // meters: Hosts in here are thrown back
@@ -413,9 +423,12 @@ export const DEFAULT_GAMEPLAY_CONFIG = {
   gasGrace: 180, // seconds before it starts to move
   gasCloseDuration: 300, // seconds to close in on the Obelisk
   gasHoldRadius: 240,
-  gasExitDuration: 60, // seconds to close in on the exit once the relic is taken. Longer than `exitOpenSec` can leave the exit in the gas
-  gasExitRadius: 25,
-  gasSqueezeSec: 75, // once the exit is open, seconds until the gas has swallowed that circle too
+  // Once the relic is taken it comes up behind the altar and follows the player to the exit, down to `holdRadius`
+  gasChaseStart: 45, // meters behind the altar
+  gasChaseSurge: 2, // seconds it takes to get there
+  gasChaseSpeed: 15, // m/s: between a run without sprinting and one that sprints whenever it can. Slower in a maze, by as much as the way is longer
+  gasExitMargin: 3, // it stops this far outside `holdRadius`
+  gasSqueezeSec: 20, // once the best odds are reached, seconds until it has swallowed that circle too
   gasDamageMin: 4, // HP per second on entering
   gasDamageMax: 10,
   gasDamageRamp: 6, // seconds inside to reach the maximum
@@ -787,17 +800,22 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['relicWaveFill', 'Field filled when taken', 0, 1, 0.05],
   ]),
   ...folder('Relics', [
-    ['relicWeightCommon', 'Drop weight: Common', 0, 100, 1],
-    ['relicWeightRare', 'Drop weight: Rare', 0, 100, 1],
-    ['relicWeightEpic', 'Drop weight: Epic', 0, 100, 1],
-    ['relicWeightLegendary', 'Drop weight: Legendary', 0, 100, 1],
+    ['relicRushCommon', 'Leave at once: Common', 0, 100, 1],
+    ['relicRushRare', 'Leave at once: Rare', 0, 100, 1],
+    ['relicRushEpic', 'Leave at once: Epic', 0, 100, 1],
+    ['relicRushLegendary', 'Leave at once: Legendary', 0, 100, 1],
+    ['relicHalfCommon', 'Half held: Common', 0, 100, 1],
+    ['relicHalfRare', 'Half held: Rare', 0, 100, 1],
+    ['relicHalfEpic', 'Half held: Epic', 0, 100, 1],
+    ['relicHalfLegendary', 'Half held: Legendary', 0, 100, 1],
+    ['relicFullCommon', 'All held: Common', 0, 100, 1],
+    ['relicFullRare', 'All held: Rare', 0, 100, 1],
+    ['relicFullEpic', 'All held: Epic', 0, 100, 1],
+    ['relicFullLegendary', 'All held: Legendary', 0, 100, 1],
     ['relicValueCommon', 'Shelf value: Common', 0, 50, 1],
     ['relicValueRare', 'Shelf value: Rare', 0, 50, 1],
     ['relicValueEpic', 'Shelf value: Epic', 0, 50, 1],
     ['relicValueLegendary', 'Shelf value: Legendary', 0, 100, 1],
-    ['relicFeedRare', 'XP to make it Rare', 0, 3000, 25],
-    ['relicFeedEpic', 'XP to make it Epic', 0, 3000, 25],
-    ['relicFeedLegendary', 'XP to make it Legendary', 0, 5000, 25],
     ['testamentCooldown', 'Testament: cooldown (s)', 1, 180, 1],
     ['testamentRadius', 'Testament: radius', 0, 20, 0.5],
     ['testamentPush', 'Testament: push', 0, 50, 1],
@@ -843,13 +861,17 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['depthRarity', 'Fewer Commons per layer', 0, 5, 0.1],
   ]),
   ...folder('Exit Breach', [
-    ['exitOpenSec', 'Opens after (s)', 0, 180, 5],
+    ['exitRunMin', 'Nearest (m)', 40, 700, 10],
+    ['exitRunMax', 'Farthest (m)', 40, 700, 10],
+    ['chaseSideDeg', 'Chase: sides (degrees)', 0, 150, 5],
+    ['chaseFrontSec', 'Chase: new directions (s)', 0.5, 30, 0.5],
+    ['holdRadius', 'Dare: radius', 8, 60, 1],
+    ['holdSec', 'Dare: best odds after (s)', 5, 180, 5],
+    ['holdChimeSec', 'Dare: sound every (s)', 1, 60, 1],
     ['exitBlastRadius', 'Blast range', 0, 60, 1],
     ['exitBlastPush', 'Blast push (m/s)', 0, 50, 1],
     ['exitBlastDown', 'Blast time down (s)', 0, 10, 0.1],
     ['exitBlastShake', 'Blast shake', 0, 2, 0.05],
-    ['exitBreachMinDist', 'Min distance', 40, 400, 5],
-    ['exitBreachMaxDist', 'Max distance', 40, 400, 5],
     ['exitBreachRadius', 'Channel radius', 2, 12, 0.25],
     ['exitBreachClearance', 'Prop clearance', 2, 15, 0.5],
     ['extractionChannelDuration', 'Channel (s)', 0.5, 20, 0.1],
@@ -861,8 +883,10 @@ export const GAMEPLAY_SLIDERS: GameplaySlider[] = [
     ['gasGrace', 'Grace (s)', 0, 900, 5],
     ['gasCloseDuration', 'Closing (s)', 10, 900, 5],
     ['gasHoldRadius', 'Obelisk radius', 210, 420, 5],
-    ['gasExitDuration', 'Exit closing (s)', 5, 240, 1],
-    ['gasExitRadius', 'Exit radius', 6, 100, 1],
+    ['gasChaseStart', 'Chase: starts behind (m)', 10, 300, 5],
+    ['gasChaseSurge', 'Chase: comes up in (s)', 0.1, 10, 0.1],
+    ['gasChaseSpeed', 'Chase: speed (m/s)', 1, 40, 0.5],
+    ['gasExitMargin', 'Room outside the dare', 0, 30, 1],
     ['gasSqueezeSec', 'Exit swallowed (s)', 5, 300, 5],
     ['gasDamageMin', 'Damage/s, start', 0, 50, 0.5],
     ['gasDamageMax', 'Damage/s, late', 0, 50, 0.5],

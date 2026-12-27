@@ -2,11 +2,11 @@ import { GameplayConfig } from './gameConfig';
 
 export type RelicRarity = 'common' | 'rare' | 'epic' | 'legendary';
 
-export const RELIC_RARITIES: readonly { id: RelicRarity; name: string; color: string; weightKey: 'relicWeightCommon' | 'relicWeightRare' | 'relicWeightEpic' | 'relicWeightLegendary' }[] = [
-  { id: 'common', name: 'Common', color: '#d8d2c6', weightKey: 'relicWeightCommon' },
-  { id: 'rare', name: 'Rare', color: '#6fb6ff', weightKey: 'relicWeightRare' },
-  { id: 'epic', name: 'Epic', color: '#c18cff', weightKey: 'relicWeightEpic' },
-  { id: 'legendary', name: 'Legendary', color: '#ffb347', weightKey: 'relicWeightLegendary' },
+export const RELIC_RARITIES: readonly { id: RelicRarity; name: string; color: string; suffix: 'Common' | 'Rare' | 'Epic' | 'Legendary' }[] = [
+  { id: 'common', name: 'Common', color: '#d8d2c6', suffix: 'Common' },
+  { id: 'rare', name: 'Rare', color: '#6fb6ff', suffix: 'Rare' },
+  { id: 'epic', name: 'Epic', color: '#c18cff', suffix: 'Epic' },
+  { id: 'legendary', name: 'Legendary', color: '#ffb347', suffix: 'Legendary' },
 ];
 
 export type RelicId =
@@ -79,18 +79,40 @@ export function rarityOf(def: RelicDef): (typeof RELIC_RARITIES)[number] {
   return RELIC_RARITIES.find((r) => r.id === def.rarity)!;
 }
 
+/** Rarities with nothing built yet never drop. */
+const DROPS = RELIC_RARITIES.map((t) => RELICS.some((r) => r.built && r.rarity === t.id));
+
+function relicWeight(cfg: GameplayConfig, i: number, held: number, depth: number): number {
+  if (!DROPS[i]) return 0;
+  const t = RELIC_RARITIES[i];
+  const k = Math.max(0, Math.min(1, held)) * 2;
+  const half = cfg[`relicHalf${t.suffix}`];
+  const w = k < 1 ? cfg[`relicRush${t.suffix}`] * (1 - k) + half * k : half * (2 - k) + cfg[`relicFull${t.suffix}`] * (k - 1);
+  return t.id === 'common' ? w / (1 + cfg.depthRarity * depth) : w;
+}
+
 /**
- * The relic an altar drops: rarity first, by its weight, then any built relic of that rarity.
- * Each layer of `depth` makes Commons rarer. `minTier` is the lowest rarity it may be, as an index into `RELIC_RARITIES`: XP past the max level raises it.
+ * The chance of rarity `i` in `RELIC_RARITIES`, 0-1. `held` is the share of the dare at the exit, 0-1. Each layer of
+ * `depth` makes Commons rarer.
  */
-export function rollRelic(cfg: GameplayConfig, minTier = 0, depth = 0, rng: () => number = Math.random): RelicDef | null {
-  const weight = (t: (typeof RELIC_RARITIES)[number]): number => cfg[t.weightKey] / (t.id === 'common' ? 1 + cfg.depthRarity * depth : 1);
-  const tiers = RELIC_RARITIES.filter((t, i) => i >= minTier && RELICS.some((r) => r.built && r.rarity === t.id));
-  const total = tiers.reduce((sum, t) => sum + weight(t), 0);
-  if (total <= 0) return null;
-  let roll = rng() * total;
-  const tier = tiers.find((t) => (roll -= weight(t)) < 0) ?? tiers[tiers.length - 1];
-  const pool = RELICS.filter((r) => r.built && r.rarity === tier.id);
+export function relicChance(cfg: GameplayConfig, i: number, held: number, depth: number): number {
+  let total = 0;
+  for (let k = 0; k < RELIC_RARITIES.length; k++) total += relicWeight(cfg, k, held, depth);
+  return total > 0 ? relicWeight(cfg, i, held, depth) / total : 0;
+}
+
+/** The altar's relic: rarity first, by its chance, then any built relic of that rarity. */
+export function rollRelic(cfg: GameplayConfig, held = 0, depth = 0, rng: () => number = Math.random): RelicDef | null {
+  let roll = rng();
+  let tier = -1;
+  for (let i = 0; i < RELIC_RARITIES.length && roll >= 0; i++) {
+    const chance = relicChance(cfg, i, held, depth);
+    if (chance <= 0) continue;
+    tier = i;
+    roll -= chance;
+  }
+  if (tier < 0) return null;
+  const pool = RELICS.filter((r) => r.built && r.rarity === RELIC_RARITIES[tier].id);
   return pool[Math.floor(rng() * pool.length)];
 }
 

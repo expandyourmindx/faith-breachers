@@ -30,7 +30,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | Path | Role |
 | --- | --- |
 | `src/game/runState.ts` | `RunState`: phases, allowed transitions, events, run stats |
-| `src/game/objectives.ts` | `ObjectiveSystem`: altar, capture, relic, exit breach, extraction |
+| `src/game/objectives.ts` | `ObjectiveSystem`: altar, capture, relic, the run to the exit breach, the dare there, extraction |
 | `src/game/gameConfig.ts` | `GameplayConfig` defaults, slider definitions, `xpToNext`, `scaleByTime` |
 | `src/game/weapons.ts` | Weapon list, rarities, crate rolls |
 | `src/game/loadout.ts` | `Loadout`: held gun, ammo, reload, upgrade stacks, `computeWeaponStats` |
@@ -38,7 +38,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/game/slots.ts` | The stat machines' rules: cost, odds, heat (`SlotLuck`, one per player), prizes, and which stats and wild rolls each kind pays (`MACHINES`) |
 | `src/game/wilds.ts` | Wild rolls: the list, their ranks, and what each rank is worth |
 | `src/game/powers.ts` | Power list, the levels that offer one, power rolls |
-| `src/game/relics.ts` | Relic list with rarities, drop rolls, and `RelicStash`: one player's shelf and the relic they carry |
+| `src/game/relics.ts` | Relic list with rarities, the odds and drop rolls, and `RelicStash`: one player's shelf and the relic they carry |
 | `src/game/ascension.ts` | `Ascension`: layers broken, boons, what a shelf is worth |
 | `src/game/timeline.ts` | The clock: the timeline table and how it blends between rows |
 | `src/game/waveDirector.ts` | `WaveDirector`: run time to spawn rate, limits, pushes and breathers |
@@ -93,7 +93,7 @@ Stack: Three.js r170, TypeScript, Vite. There is no test suite. `lil-gui` comes 
 | `src/world/pois/deadFigures.ts` | `deadFigure`: the hanged, impaled and crawling dead |
 | `src/world/cells.ts` | `Cells`: the plane split among scattered points, for canyons and caves |
 | `src/world/rockMass.ts` | `RockMass`: rock that fills the land, with the open ground cut out of it. Same interface (`Walls`) as `RockWalls` |
-| `src/world/routes.ts` | `Routes`: the way to each player through mazes and trenches |
+| `src/world/routes.ts` | `Routes`: the way to each player through mazes and trenches. `survey` and `WalkMap`: the whole map seen from one place, for the exit |
 | `src/world/atmosphereConfig.ts`, `sceneLook.ts` | The moods and the roll for the next run; the part of a mood that must not touch the HQ |
 | `src/world/prowMesh.ts` | Meshes of the huge leaning slabs |
 | `src/world/mapCheck.ts` | `checkMap`: throws out bad maps, in the game and in `npm run maps` |
@@ -138,7 +138,7 @@ any live phase -> dead -> menu        any live phase -> menu
 | `explore` | Player crosses the breach. The run clock starts |
 | `holdout` | `[E]` at the altar, once the Obelisk is awake. The horde's clock jumps and races from here on, and the field fills; spawning runs without breathers |
 | `relic_dropped` | `captureProgress` reaches 1. Lightning strike |
-| `extract` | Relic picked up (walk-over or `[E]`). The field fills again, and a sealed exit breach appears with the gas closing on it. It opens after `exitOpenSec` |
+| `extract` | Relic picked up (walk-over or `[E]`). The field fills again, the exit breach stands open far off, and the gas follows the player there |
 | `victory` | `extractProgress` reaches 1 |
 | `dead` | HP reaches 0 |
 
@@ -151,11 +151,11 @@ Change phase only through `run.transition(to)`; invalid edges are ignored with a
 | `phase:change` | `{ from, to }` |
 | `player:kill` | `{ kills }` |
 | `player:levelup` | `{ level }`, only with cards (`statMachines` off) |
-| `relic:fed` | `{ tier }`, the altar relic's new lowest rarity |
+| `relic:held` | `{ sec, full }`: another `holdChimeSec` held at the exit. `full`: the odds cannot get better |
 | `poi:captured` | `{ name, road }`, any crate opening; `road` is the one on the road |
 | `obelisk:wake` | `{ x, y, z }` of the crate that woke it |
-| `breach:spawn` | `{ x, y, z }`, still sealed |
-| `breach:open` | `{ x, y, z }`, when it unseals |
+| `breach:spawn` | `{ x, y, z }`, open from the start |
+| `breach:reach` | `{ x, y, z }`, once, when the player first gets within `holdRadius` of it |
 | `run:end` | `{ result, timeSec, kills, level }` |
 
 ### Hooks for the next pass (not implemented yet)
@@ -200,7 +200,7 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
     - They must not copy a power or a relic. Considered and left out for that: Kinetic Shield and Blood Frenzy (Bloodied Grail), Kinetic Burst (Make Way for Royalty), Chain Lightning (Obelisk Shard), Overkill Splash (Corpse Pop).
     - **To add one:** an id and a row in `WILDS`, numbers and sliders in `gameConfig.ts`, an icon in `buildIcons.ts`, its effect in `PlayerWilds`, and its share in the sim. Machine, HUD and dev panel read the list.
   - **Heat** counts pulls since the last jackpot, belongs to the player and not to the machine, and makes better prizes likelier. A jackpot is a wild roll, and resets it. After `slotSureAfter` dry pulls it is certain. With no wild roll left to win it pays a large prize instead, and the heat stays.
-  - `run.level` is 1 plus the pulls made. There is no max level. Once the exit is open, new XP feeds the relic (`run.fedXp`) instead of the bank.
+  - `run.level` is 1 plus the pulls made. There is no max level.
   - **It looks fun on purpose**, the one exception to "no glows on anything new": the user found it too dark. Chasing bulbs (faster once a pull is affordable), lit reels and signs, coins and a light show sized by the prize (`celebrate`, `shine`). It adds no lights: an ember lamp stands in front of it.
   - The HUD says when there is enough for a pull, and which way the closest machine is that still pays.
   - **One at each POI**, dark until its capture turns it on. The user hugged the first one, so these pull the player around the map instead.
@@ -213,8 +213,13 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
   - Red is attack, green is survival, gold is a power, everywhere: machine, prompt, prizes, HUD.
   - The red number is `loadout.firepower` (damage per second against the starting gun, so a better gun counts too), the green one `loadout.toughness` (max HP and armor only). They grow with `STEPS`. Speed, dashes and heals show as icons, not in the number.
   - The bar under an icon is how close to its cap it is; at the cap the tile is filled. A filled power is evolved. The key on a power is the one that uses it.
-- **Levels, only with cards:** level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build with cards. Do not add XP bonuses: with machines they would break the cost curve too. Past it, XP is lost until the exit opens.
-- **The dare** (`run.feeding`, `run.relicTier`, `relicFeed*`): once the exit is open (with cards, also only at the max level), XP makes the relic at least Rare, then Epic, then Legendary. The gas swallows the exit's circle over `gasSqueezeSec`, so there is no room to kite and no way to stay for good. It must only count while the player could leave: when all XP past the max level fed it, waiting was simply the right thing to do and Legendary was guaranteed.
+- **Levels, only with cards:** level `n` costs `xpBase + xpStep * (n - 1)`. `maxLevel` is the hard limit on a build with cards. Do not add XP bonuses: with machines they would break the cost curve too. Past it, XP is lost.
+- **The end run:** chased, then a dare. The user's design: a countdown they have to sit out feels like nothing, so the exit is open the moment the relic is taken, and staying is a choice.
+  - **The run** is `exitRunMin` to `exitRunMax` long. The exit is picked while the map is built (`objectives.planExit`), because a maze has to be walked through twice for it.
+  - **The chase:** nothing on foot can catch a sprinting player from behind, so the horde comes from ahead and from both sides of the way (`hosts.chaseAngle`), with room to dodge, jump and bowl through. The gas is a circle around the exit that shrinks behind them (`gasZone.closeOnExit`): it only gets those who stop. A bot that runs and jumps without shooting arrives with 55 to 95 HP; one that only runs straight often dies in mazes.
+  - **Arriving** within `holdRadius` sets off the blast, once, and the horde comes from everywhere again.
+  - **The dare:** each second within `holdRadius` (`run.holdExit`) makes the relic's odds better, up to `holdSec`. Stepping out pauses it and loses nothing. Leaving is possible at any time. The HUD shows one big number, the chance of a Legendary. After `holdSec` the gas swallows the circle.
+  - **The odds are agreed with the user:** leaving at once must almost always be a Common, so that rushing (about 30 runs a layer) is slower than playing well and holding (about 4). Never make holding a requirement, and never make a Legendary certain.
 - **Draft, only with cards:** most levels offer three stat upgrades, always one offence and one survival while both remain. Picks add to the base value and never multiply each other, and every upgrade has a cap. A run fills about half the list, so builds differ.
 - **Cards never stop the game** (`updateCards` in `main.ts`, `CardTray`). Three new players found the stops too much or did not want them at all. A hand stays along the bottom until 1, 2, 3 (or 4) picks a card, and the next one follows. Because nothing forces a look, the tray has to be loud: big keys that keep pulsing, and a `headline` of a few words. Powers put their `move` there. While cards show, 1-4 pick cards even in Dev Mode. Evolutions (`Q` at a crate) use the same tray. Cards say Attack, Survival or Power in words, and only that label is colored, because colored names read as good or bad.
 - **Powers are taken by running through them.** Two large gold icons float over each POI from the start, so the way there is already the choice. The capture brings them down on both sides of the crate. Running through one takes it, the other is gone, and leaving both is fine. No key, menu or pause: the user turned down cards at crates as more pausing and reading.
@@ -228,7 +233,7 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
   - **Follow Me:** each slide pours a `FuelTrail`, one per player, and the next slide replaces it, burning or not (`controls.getState().slides` tells chained slides apart). `roundHit` lights it. Slides have no real cooldown, so `followAgain` keeps fire from hurting the same enemy again too soon: keep it at or above `followBurnSec`. Evolved, burning Hosts take the damage only when they burn out, and the fire stops after `followJumps` bodies or at `followSpreadMax` burning at once.
 - **Evolutions:** at a POI, by running through the icon with the **+**. Each power evolves once. Check with `loadout.hasEvolved(id)`. One that is not plain to see in the world needs a sign on the HUD: gold ammo count for rounds that go through everyone, a jump and `power:refill` for anything given back.
 - **Relics (the meta loop, like Tarkov):** each player has a shelf of relics (`RelicStash`, `localStorage` `fb-relics-v2`), with any number of copies of each. The shelf is saved up to be burned: see Ascension. A run starts in the nave, facing the player's shelf: `[E]` on a niche takes that relic, on the one in hand puts it back. The relic in hand is already in effect inside the HQ, so it can be tried. It only leaves the shelf at the crossing (`takeChosen`, in `onCrossPortal`), and nothing is chosen at the start of the next run. Extracting brings it home plus the altar's relic, which is marked `fresh` and turns in its niche until taken; dying, quitting or closing the page after the crossing loses it.
-  - **Rarity** belongs to the relic and never changes: Common, Rare, Epic, Legendary. The altar rolls a rarity by `relicWeight*`, then a built relic of it. `run.relicTier` sets the lowest rarity it can be. Rarities with nothing built yet are skipped.
+  - **Rarity** belongs to the relic and never changes: Common, Rare, Epic, Legendary. Extracting rolls a rarity by the odds of the dare (`relicChance`), then a built relic of it. Rarities with nothing built yet are skipped.
   - `RELICS` lists every planned relic so a shelf can show a slot for each; `built: false` ones never drop.
   - **Co-op:** each player brings their own stash from their own machine, and gets their own `PlayerRelics`.
   - `[G]` uses every relic in effect that has a move.
@@ -247,9 +252,9 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **The clock:** the run's time drives the horde, never the player's level. Each row of `timeline` sets the limits and shares at one minute. The order is Hosts, Quicks, the wheel, Toughs. It gets harder through numbers first; health only rises after 10 minutes. Goal: still holding at 10 minutes, overwhelming by 12. The rows for 12 and 15 minutes were raised (rate and health) together with the wild rolls, or a good build would never be overrun.
 - **The Obelisk sleeps until `poisToWake` POIs are captured** (`run.obeliskAwake`): its beam is dim and the altar does nothing. Then light flies from the crate to the Obelisk (`ObjectiveSystem.sendRay`), the ground shakes, `obelisk:awaken` plays and the beam flares (`BEAM_WAKE`). Three runs by two new players ended without a POI, because the biggest signal in the game pointed at its hardest fight. Now the way to it leads past the things that make you stronger.
 - **The first crate** (`placeRoadCrate`) stands in the Roadside Graves, beside the road on every map: few kills, and never the starting gun. It does **not** count towards waking the Obelisk, or nobody would have to leave the road, and it has no powers.
-- **The arrow** (`PoiMarker`) points to the closest crate still closed for all of `explore`, on every map: over it while it is in view, along the edge of the screen while it is not. Crates already opened never get it, and standing at one the HUD says "already opened". Under it are the POI's two powers and the stats of its machine, so the next POI can be picked on the run. New players walked into a ring, saw nothing to do and left, so inside one the objective turns big: "Kill inside the ring to open the crate". While extracting, the same arrow points to the exit in blue, larger once it is open (`updateExit`). It is drawn over everything: the user died a few meters from an open exit because 500 Hosts stood so close that they saw nothing but robes.
+- **The arrow** (`PoiMarker`) points to the closest crate still closed for all of `explore`, on every map: over it while it is in view, along the edge of the screen while it is not. Crates already opened never get it, and standing at one the HUD says "already opened". Under it are the POI's two powers and the stats of its machine, so the next POI can be picked on the run. New players walked into a ring, saw nothing to do and left, so inside one the objective turns big: "Kill inside the ring to open the crate". While extracting, the same arrow points to the exit in blue (`updateExit`); in a maze to a point along the way there (`objectives.exitWay`), with the meters on foot. It is drawn over everything: the user died a few meters from an open exit because 500 Hosts stood so close that they saw nothing but robes.
 - **Lighting the altar wakes Heaven** (`RunState.lightAltar`, `heavenAwake`): the horde's clock jumps to `altarClockMinute` (never back) and runs `altarClockRate` times as fast until the run ends. The field fills to `altarWaveFill` of that minute's limit at once, and to `relicWaveFill` when the relic is taken. It starts at the altar, not at the relic, because the player outruns every walker in the open: with the ramp only on the escape, the user rushed out in 2:48. In the ring they have to stay and kill, and a weak gun makes the holdout longer, which costs three times over on the clock.
-- **The sim's death rates are for comparing settings only.** `-- relic` shows them by when the altar is lit; they should fall until about minute 8 and rise again at 10. It assumes walkers reach the player after `KITE_SEC`, so it overrates how deadly an escape is.
+- **The sim's death rates are for comparing settings only.** `-- relic` shows them by when the altar is lit; they should fall until about minute 8 and rise again at 10. `-- stay` shows what holding at the exit costs and how many hours a layer takes that way. It assumes walkers reach the player after `KITE_SEC`, so it overrates how deadly an escape is.
 - **Two clocks:** `run.hordeSec` drives everything that gets harder with time and is what the HUD shows; `run.timeSec` is real time, for the end screen and rates. New difficulty code reads `hordeSec`.
 - **Ascension** (`Ascension`, `localStorage` `fb-ascension-v1`): once the shelf is worth `ascendCost` + `ascendCostStep` per layer broken, `[E]` at the war table burns **every** relic and breaks one layer deeper. The user decided both rules: nothing on the shelf is kept, and dying still loses the relics carried. Many players will hoard and never carry one, so most boons must be worth taking for them.
   - One boon per ascension, for good: **Old Soldier** (a power at the start of every run), **Open Eyes** (one more heat at stat machines; four choices per draft with cards), **Second Hand** (carry two relics; `relicStash.chosen` is a list).
@@ -278,7 +283,7 @@ Five phases; stop after each for the user to test. **1 Host, 2 XP shards, 4 the 
 - **Souls:** each kill that counts for a crate sends a soul from the body into it (`Souls`, `PoiCrate.takeSoul`), so a new player sees what the ring wants. The crate glows and shakes more the fuller it is, and opens when the last soul is in, not at the last kill. Kills outside any ring send none.
 - **The Obelisk takes souls too:** each kill that counts in the holdout sends one into its burning doorway. The doorway, the slit and the beam get brighter the fuller it is (`obeliskFillGlow`), and each soul shakes the ground harder (`obeliskSoulShake`). The lightning waits for the last soul, like a crate's lid.
 - **Crates:** every POI except the Mega Statues, and one in the Roadside Graves. Rarity is rolled first, then a weapon allowed at that rarity.
-- **Gas:** closes on the altar once it is lit, then on the exit. `gasMainRun` also closes it slowly from the start; it is off. It ignores armor and blocks on-kill healing. Enemies ignore it.
+- **Gas:** closes on the altar once it is lit, then follows the player to the exit. `gasMainRun` also closes it slowly from the start; it is off. It ignores armor and blocks on-kill healing. Enemies ignore it.
 
 The sim does not model powers or evolutions, and only roughly models wild rolls. Its player holds out longer than a real one. `npm run sim` compares builds: random picks should mostly keep up ("time swarmed" under about 10%), and no upgrades should be overrun. Its DPS column says little about Hosts, which die in one hit. "Overrun at" is when a build stops keeping up if it never lights the altar: aim for 10 minutes without upgrades and 11-13 with them. With the POI machines it says 13.5 for random picks and all damage, 10.5 for all survival, 9.6 without upgrades. If it is too easy, lower the jackpot's odds or raise the last two timeline rows.
 
@@ -369,7 +374,7 @@ Every run gets a new map (`newMap()` in `main.ts`): a random place, never the sa
 - **Forests:** a landform with `placeTrunks` fills `sampler.trunks`, once, only for maps that get built. Game and `npm run maps` use the same list. The walls' margins (`roadLane`, `poiMargin` and so on) hold the trees back there. Keep `trunkGap` above about 4 or a sprinting player catches on trunks, and `trunkRadius` below 0.9. Fallen trunks have no collider on purpose.
 - Wheels fly through trees, in every place.
 - **Mazes** (canyons, caves, city): the land says where it is solid (`rock(x, z) > 0`), `RockMass` turns that into walls. Every passage must lead on: the check drops crowds into the map and fails if more than 3% of the spots trap a player (`deadEnds` in `checkMaps.ts`).
-- **`Routes`:** one flood from each player over a 3 m grid, only when they enter another cell, so the size of the horde costs nothing. Hosts and wheels follow it only while something blocks the straight line. Maps with routes show an arrow to the exit while extracting.
+- **`Routes`:** one flood from each player over a 3 m grid, only when they enter another cell, so the size of the horde costs nothing. Hosts and wheels follow it only while something blocks the straight line. Maps with routes show an arrow along the way to the exit while extracting.
 - **Trenches are one-way for Hosts.** `footing()` says floor, wall, ground or ramp, and a Host never steps from a lower one to a higher, except onto a ramp. `Routes` floods the same way. One that is wedged far from the player climbs out after all (`CLIMB_OUT_DIST`). Keep the walls (`FRONT.lean`, `depth`) under the player's `maxSlopeAngleDeg`, and enough ramps that `npm run maps` still sees over 90% of the horde arrive.
 - **Roofs** (`roof` and `holes` of a landform): `sampler.roofHeight()` stops the player's head. The mood's sky light is multiplied by `fill` in dark places.
 - **Lamps:** `lights` puts lanterns or candles along the ways. They only shine because the three ember lights move to the nearest of them, so never add lights for them.
@@ -517,7 +522,7 @@ Huge letters that stand in the landscape at the big moments, like location title
 - Leave out runs with anything in `dev`: dev tools were used. `tuning` lists values that differ from the code's defaults, `build` is the git commit.
 - `hint` and `learned` events say which key hint appeared, and when the player first made a move. Moves first made in the HQ, or known from earlier runs, are in `movesKnown`; hints shown in the HQ are not recorded.
 - `pull`: one pull at a stat machine, with its `machine` (kind), lever, cost, the heat before it, size and prize. Since format 3 size `jackpot` is a wild roll; before, it was a power, and `wild` a wild roll. `wilds` in a run holds their ranks at its end. `level` counts pulls since format 2.
-- `exit_open`: since the blast, `meters` from the player to the exit and how many it threw `down`.
+- `exit_reached`: the player got to the exit, and how many the blast threw `down`. `held`: seconds held there so far; `heldSec` in a run is the total. Since format 4. Before, `exit_open` and `relic_fed`, with an exit that stayed sealed for 60 seconds.
 - `road_crate`: the crate in the Roadside Graves was opened. `poi` is only for real POIs. `obelisk_awake`: the light reached the Obelisk.
 - `power`: one taken at a POI, whether it was an evolution (`evolve`), and the one left behind (`other`). Since format 3.
 - `waited` in a `draft` event: seconds the cards were on show before the pick. `cards_left`: hands never picked when the run ended. Older runs have `cards_asked` instead, for cards opened with `Tab`.
@@ -583,12 +588,13 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `relicPickupRadius` / `relicInteractRadius` | 3.2 / 6 | Walk-over / `[E]` range |
 | `altarClockMinute`, `altarClockRate`, `altarWaveFill` | 8, 3, 0.6 | Once the altar is lit: minute the clock jumps to, its speed, share of the field filled |
 | `relicWaveFill` | 1 | Share of the field filled when the relic is taken |
-| `exitOpenSec` | 60 | Seconds the exit stays sealed. Keep `gasExitDuration` at or below it, or the exit can open inside the gas |
-| `exitBreachMinDist` / `exitBreachMaxDist` | 120 / 200 | Exit distance from the Obelisk |
+| `exitRunMin` / `exitRunMax` | 350 / 450 | Meters from the altar to the exit: on foot in a maze, else straight |
+| `chaseSideDeg`, `chaseFrontSec` | 60, 4 | The chase: angle of the side directions, seconds until they are worked out again. Keep the angle above 50, or side packs use the gate ahead |
+| `holdRadius`, `holdSec`, `holdChimeSec` | 25, 60, 15 | The dare: how close to the exit, seconds to the best odds, seconds between sounds |
 | `exitBreachRadius` | 4.5 | Extraction zone |
-| `exitBlast*` | 26, 14, 3, 0.9 | The exit opening: range in meters, push, seconds down, shake. Keep the range above `gasExitRadius` and the time around `extractionChannelDuration` |
+| `exitBlast*` | 32, 14, 3, 0.9 | The player arriving at the exit: range in meters, push, seconds down, shake. Keep the range above `holdRadius`, and the time enough to run in and extract |
 | `exitBreachClearance` | 6 | Prop-free radius around the exit |
-| `extractionChannelDuration` | 3.0 | Seconds to extract |
+| `extractionChannelDuration` | 2.0 | Seconds to extract |
 | `extractionDecayMultiplier` | 2.0 | Decay speed after leaving the zone |
 | `playerMaxHp` | 100 | Starting HP |
 | `exploreEnemyPatrols` | false | Seed wheel patrols at run start |
@@ -614,9 +620,9 @@ Later sources win: `DEFAULT_GAMEPLAY_CONFIG`, then `savedGameplay.json`, then `l
 | `lastRites*`, `emptyHand*`, `ramDash*`, `hammer*`, `harvest*`, `dieFirst*`, `faith*`, `follow*` | | One group per power |
 | `lastRitesRefillPerRound`, `emptyHandBowlDown`, `ramDashRefund`, `hammerLaunch` | 5, 1.5, 10, 7 | The evolutions |
 | `melee*` | | Shove with `F`: range, push, gap between swings |
-| `relicWeight*` | 55, 28, 13, 4 | Altar relic rarity odds |
-| `relicFeedRare`, `relicFeedEpic`, `relicFeedLegendary` | 150, 300, 600 | XP at the open exit for each step of the relic's lowest rarity |
-| `gasSqueezeSec` | 75 | Seconds after the exit opens until the gas has swallowed its circle |
+| `relicRush*`, `relicHalf*`, `relicFull*` | 85/13/2/0, 40/30/18/12, 10/12/18/60 | Relic odds (Common/Rare/Epic/Legendary) for leaving at once, after half of `holdSec` and after all of it. Blended in between |
+| `gasChaseStart`, `gasChaseSurge`, `gasChaseSpeed`, `gasExitMargin` | 45, 2, 15, 3 | The gas behind the player: meters behind the altar, seconds to come up there, m/s, meters it stops outside `holdRadius` |
+| `gasSqueezeSec` | 20 | Seconds after the best odds are reached until the gas has swallowed the exit |
 | `testament*`, `candlePickup`, `filter*`, `rosaryGrace`, `seraph*`, `halo*`, `trumpet*`, `grail*`, `ophanim*` | | One group per relic |
 | `relicValue*` | 1, 3, 6, 15 | What each relic adds to the shelf's worth, by rarity |
 | `ascendCost`, `ascendCostStep` | 40, 20 | Shelf worth to break the next layer, and more per layer |
@@ -690,7 +696,7 @@ Maybe: leaning rocks you can run up and leap from.
 
 **How the player gets stronger:** machines at the POIs and powers to run through are built, and the user has yet to play them. The look of machines, boards and icons is theirs to judge. If they like it, remove the level cards (`statMachines` off brings them back until then); do not polish the tray. Then the closing sound of the gates.
 
-**The crowd at the exit:** in the user's run the horde stood at its limit of 500 for the whole escape, and they died 4 seconds after the exit opened. Since then the arrow shows where it is, and the exit throws down every walker within `exitBlastRadius` as it opens (`breach:open` in `main.ts`), once. Whoever hesitates finds the gap closed. The user has yet to play it. The 60 seconds stay: they said so.
+**The end run** (far exit, chase, dare) is built and the user has yet to play it. To judge: is the chase dense enough or too dense in the Canyons, Caves and City, is the gas noticed at all by someone who keeps sprinting (`gasChaseSpeed`), and does 60 seconds with a good build feel like a fair gamble? The sim says about three of four die trying, which is likely too high for a real player.
 
 **POIs cover the capture ring:** some take up about half of the ring, which has bothered the user for a while. They want to come back to it: ask before changing it.
 

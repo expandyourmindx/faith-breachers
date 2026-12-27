@@ -66,7 +66,7 @@ import { Ascension, BOONS, shelfValue } from './game/ascension';
 import { clashWith, isPowerLevel, POWERS, rollPowers } from './game/powers';
 import { PlayerPowers } from './player/powers';
 import { PlayerRelics } from './player/relics';
-import { noRelics, RelicDef, RelicId, RelicStash, relicDef, rollRelic } from './game/relics';
+import { noRelics, RelicDef, RelicId, RELIC_RARITIES, RelicStash, relicChance, relicDef, rollRelic } from './game/relics';
 import { MachineDef, MACHINES, slotCost, SlotLever, SlotLuck, SlotPrize } from './game/slots';
 import { WaveDirector } from './game/waveDirector';
 import { WEAPONS } from './game/weapons';
@@ -1251,16 +1251,7 @@ function titleToward(id: keyof typeof TITLE_TURN, x: number, z: number): void {
 
 /** The relic is taken. In a maze the text stands along the way to the exit, not where the rock hides it. */
 run.on('breach:spawn', (exit) => {
-  const p = camera.position;
-  let { x, z } = exit;
-  const far = (): number => Math.hypot(x - p.x, z - p.z);
-  for (let i = 0; sampler.routes && i < 200 && far() > EXIT_AIM; i++) {
-    const way = sampler.routes.toward(0, p.x, p.z, x, z);
-    // Off the known part of the map: straight on until it is
-    const step = 3 / (way ? 1 : far());
-    x += (way ? way.x : p.x - x) * step;
-    z += (way ? way.z : p.z - z) * step;
-  }
+  const { x, z } = objectives.wayFrom(camera.position.x, camera.position.z, EXIT_AIM) ?? exit;
   titleToward('exit', x, z);
 });
 
@@ -1314,12 +1305,15 @@ run.on('phase:change', ({ from, to }) => {
   else runLog.finish('quit', from, runFacts(null));
 });
 run.on('player:levelup', ({ level }) => runLog.event('level', { level }));
-run.on('relic:fed', ({ tier }) => runLog.event('relic_fed', { tier }));
-// The exit throws down everyone around it as it opens: one clear moment to get in, however dense the horde is
-run.on('breach:open', ({ x, y, z }) => {
+run.on('relic:held', ({ sec, full }) => {
+  runLog.event('held', { sec });
+  if (full) gasZone.swallow();
+});
+// The exit throws down everyone around it as the player arrives: one clear moment to get in, however dense the horde is
+run.on('breach:reach', ({ x, y, z }) => {
   const { exitBlastRadius: radius, exitBlastPush, exitBlastDown, exitBlastShake } = gameplay;
   const down = hosts.knockDown(x, z, radius, exitBlastPush, exitBlastDown);
-  runLog.event('exit_open', { meters: Math.round(Math.hypot(camera.position.x - x, camera.position.z - z)), down });
+  runLog.event('exit_reached', { down });
   if (radius <= 0) return;
   puffs.ring(x, y, z, radius);
   if (Math.hypot(camera.position.x - x, camera.position.z - z) <= radius) controls.addShake(exitBlastShake);
@@ -1329,6 +1323,8 @@ run.on('breach:open', ({ x, y, z }) => {
 window.addEventListener('pagehide', () => runLog.finish('quit', run.phase, runFacts(null)));
 
 const ownedIds = (owned: Record<string, boolean>): string[] => Object.keys(owned).filter((id) => owned[id]);
+
+const LEGENDARY = RELIC_RARITIES.findIndex((r) => r.id === 'legendary');
 
 /** What the run log keeps about the player and the game as they are now. */
 function runFacts(relicFound: string | null): RunFacts {
@@ -1347,6 +1343,7 @@ function runFacts(relicFound: string | null): RunFacts {
     gun: loadout.weapon.def.id,
     rarity: loadout.weapon.rarity.id,
     relicFound,
+    heldSec: Math.round(run.heldSec),
     tuning: {
       gameplay: changedValues(gameplay, DEFAULT_GAMEPLAY_CONFIG),
       movement: changedValues(controls.stats, DEFAULT_PLAYER_STATS),
@@ -1356,7 +1353,11 @@ function runFacts(relicFound: string | null): RunFacts {
   };
 }
 
-run.on('breach:spawn', ({ x, z }) => gasZone.closeOnExit(x, z));
+run.on('breach:spawn', ({ x, z }) => {
+  const a = objectives.altar.position;
+  gasZone.closeOnExit(x, z, a.x, a.z, objectives.exitWalk);
+  hosts.exit = { x, z };
+});
 run.on('player:levelup', () => {
   if (!relics.active.bloodiedGrail) healPlayer(gameplay.levelUpHeal);
   cardsPending++;
@@ -1723,7 +1724,10 @@ const devPanel = new DevPanel(gameplay, marksRun({
     devSkipToHoldout();
     if (run.phase === 'holdout') run.transition('relic_dropped');
     if (run.phase === 'relic_dropped') objectives.pickUpRelic();
-    else if (run.phase === 'extract') objectives.spawnBreach();
+    else if (run.phase === 'extract') {
+      objectives.planExit();
+      objectives.spawnBreach();
+    }
   },
   onSetLevel: (level) => {
     while (run.isLive && run.level < Math.min(level, gameplay.maxLevel)) {
@@ -2101,7 +2105,7 @@ run.on('run:end', (summary) => {
   const carried = carriedRelics.map(relicDef);
   let found: RelicDef | null = null;
   if (summary.result === 'victory') {
-    found = rollRelic(gameplay, run.relicTier, run.depth);
+    found = rollRelic(gameplay, run.held(gameplay), run.depth);
     if (found) relicStash.add(found.id, 1, true);
     for (const r of carried) relicStash.add(r.id);
   }
@@ -2353,7 +2357,9 @@ const playerHudFrame: PlayerHudFrame = {
   survivalOpen: true,
   machineMeters: -1,
   machineDir: 0,
-  feeding: false,
+  inDare: false,
+  held: 0,
+  legendary: 0,
   poiName: null,
   poiProgress: 0,
   poiInRing: false,
@@ -2595,6 +2601,9 @@ function animate(now: number): void {
     relics.update(dt, feetTmp.copy(camera.position).setY(camera.position.y - controls.stats.eyeHeight), camera.position, sampler, params);
     if (playerShield > 0) playerShield = Math.max(0, playerShield - gameplay.grailDecay * dt);
     applyDirector();
+    // Once at the exit they come from everywhere again
+    const chased = run.phase === 'extract' && !run.exitReached;
+    hosts.chaseAngle = chased ? Math.atan2(objectives.exitWay.z - camera.position.z, objectives.exitWay.x - camera.position.x) : null;
     hosts.stream(dt, spawnRate, director.maxActive, players, sampler, params);
     hosts.update(dt, players, sampler, params, chunkManager.collisions);
     shards.update(dt, players);
@@ -2686,9 +2695,11 @@ function animate(now: number): void {
   playerHudFrame.shield = playerShield;
   playerHudFrame.maxHp = playerMaxHp();
   playerHudFrame.hqLine = hqLine;
-  playerHudFrame.xp = run.purse(gameplay);
+  playerHudFrame.xp = run.xp;
   playerHudFrame.xpToNext = run.nextCost(gameplay);
-  playerHudFrame.feeding = run.feeding(gameplay);
+  playerHudFrame.inDare = objectives.inDare;
+  playerHudFrame.held = run.held(gameplay);
+  playerHudFrame.legendary = run.exitReached ? relicChance(gameplay, LEGENDARY, playerHudFrame.held, run.depth) : 0;
   const nearCrate = poiCaptures.nearCrate;
   weaponCard.update(
     isPlaying() ? nearCrate?.drop ?? null : null, nearCrate?.crate.weaponPos ?? null, camera, loadout, gameplay
@@ -2717,7 +2728,7 @@ function animate(now: number): void {
   playerHudFrame.targetDistance = objectives.targetDistance;
   playerHudFrame.poiDone = poiCaptures.doneHere;
   const closest = run.phase === 'explore' && !poiCaptures.inRing ? poiCaptures.nearestClosed(camera.position) : null;
-  if (run.phase === 'extract' && !objectives.inZone) poiMarker.updateExit(objectives.breach.position, run.exitOpensIn, camera, 1 - titles.strength);
+  if (run.phase === 'extract' && !objectives.inZone) poiMarker.updateExit(objectives.exitWay, objectives.targetDistance, camera, 1 - titles.strength);
   else poiMarker.update(closest, loadout.powers, camera, 1 - titles.strength);
   updateQuietHud();
   const asleep = run.phase === 'explore' && !run.obeliskAwake(gameplay);
@@ -2725,7 +2736,7 @@ function animate(now: number): void {
   // The arrow on the screen already says how far the crate is
   if (asleep) playerHudFrame.targetDistance = 0;
   // Where rock hides the exit's light, an arrow has to do
-  playerHudFrame.targetDir = sampler.routes && run.phase === 'extract' ? eighthTo(objectives.breach.position) : -1;
+  playerHudFrame.targetDir = sampler.routes && run.phase === 'extract' ? eighthTo(objectives.exitWay) : -1;
   playerHudFrame.inZone = objectives.inZone;
   playerHud.update(run, playerHudFrame);
   hints.enabled = settings.values.tutorials;

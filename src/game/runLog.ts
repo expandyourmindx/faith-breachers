@@ -8,7 +8,8 @@ const SAMPLE_SEC = 30;
 const SLOW_FRAME_SEC = 0.025;
 /** Bump when the meaning of a field changes. */
 /** 2: `level` counts pulls at stat machines, and `upgrades` can hold parts of a pick. */
-const FORMAT = 3;
+/** 4: the exit is never sealed. `exit_reached` and `held` replace `exit_open` and `relic_fed`. */
+const FORMAT = 4;
 
 /** What took health: a crowd's touch, a wheel, the gas, or the player's own fuel. */
 export type HurtBy = 'touch' | 'wheel' | 'gas' | 'fire';
@@ -37,6 +38,8 @@ export interface RunFacts {
   gun: string;
   rarity: string;
   relicFound: string | null;
+  /** Seconds held at the exit. */
+  heldSec: number;
   /** Values that differ from the defaults in the code, per config. */
   tuning: Record<string, Record<string, unknown>>;
   graphics: Record<string, unknown>;
